@@ -2,15 +2,23 @@
 namespace bob
 
 const COMMON: str = r#"
-struct Frame { view: mat4x4f, shade: mat4x4f, eye: vec4f, sun: vec4f, light: vec4f, sky: vec4f, ground: vec4f, low: vec4f, high: vec4f }
+struct Frame { view: mat4x4f, shade: mat4x4f, eye: vec4f, sun: vec4f, light: vec4f, sky: vec4f, ground: vec4f, low: vec4f, high: vec4f, side: vec4f, up: vec4f, ahead: vec4f }
 @group(0) @binding(0) var<uniform> F: Frame;
 struct In { @location(0) p: vec4f, @location(1) n: vec4f, @location(2) at: vec4f, @location(3) turn: vec4f, @location(4) own: vec4f }
 fn spin(q: vec4f, p: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, p); return p + t * q.w + cross(q.xyz, t); }
+fn air(d: vec3f) -> vec3f { return mix(F.low.rgb, F.high.rgb, smoothstep(-0.05, 0.35, d.y)); }
 fn place(i: In) -> vec3f { return i.at.xyz + spin(i.turn, i.p.xyz * i.at.w); }
 "#
 
 const SHADE: str = r#"
 @vertex fn vs(i: In) -> @builtin(position) vec4f { return F.shade * vec4f(place(i), 1.0); }
+"#
+
+/// Behind everything: the same air that far things fade into, so the horizon has no line.
+const SKY: str = r#"
+struct Out { @builtin(position) clip: vec4f, @location(0) at: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let q = vec2f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0); return Out(vec4f(q, 1.0, 1.0), q); }
+@fragment fn fs(i: Out) -> @location(0) vec4f { return vec4f(air(normalize(F.ahead.xyz + F.side.xyz * i.at.x + F.up.xyz * i.at.y)), 1.0); }
 "#
 
 const LIT: str = r#"
@@ -29,7 +37,6 @@ fn unfold(q: vec2f) -> vec3f { let z = 1.0 - abs(q.x) - abs(q.y); let t = max(-z
     var o: Out; o.p = place(i); o.clip = F.view * vec4f(o.p, 1.0); o.lp = i.p.xyz * i.at.w; o.own = i.own;
     o.a = vec4u(pack2x16snorm(i.turn.xy), pack2x16snorm(i.turn.zw), pack2x16snorm(fold(i.n.xyz)), u32(i.p.w + 0.5) | (u32(i.n.w + 0.5) << 8u)); return o;
 }
-fn air(d: vec3f) -> vec3f { return mix(F.low.rgb, F.high.rgb, smoothstep(-0.05, 0.35, d.y)); }
 fn sunlit(p: vec3f, n: vec3f) -> f32 {
     let q = F.shade * vec4f(p + n * F.sun.w * 2.0, 1.0); let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
     if (any(abs(q.xy) > vec2f(0.995))) { return 1.0; }

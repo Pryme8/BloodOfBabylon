@@ -17,6 +17,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '' }
   const four = o => ({ shaderLocation: o, offset: 0, format: 'float32x4' }), verts = [{ arrayStride: 32, attributes: [four(0), { ...four(1), offset: 16 }] }, { arrayStride: 48, stepMode: 'instance', attributes: [four(2), { ...four(3), offset: 16 }, { ...four(4), offset: 32 }] }];
   const depth = more => ({ format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', ...more });
   const pipes = await Promise.all(shaders.map((module, i) => dev.createRenderPipelineAsync(i === 1 ? { layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] } }
+    : i === 2 ? { layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format: glow }] }, depthStencil: { ...depth(), depthWriteEnabled: false, depthCompare: 'less-equal' }, multisample: { count: 4 } }
     : i === 0 ? { layout: 'auto', vertex: { module, buffers: verts }, primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth({ depthBias: 1, depthBiasSlopeScale: 2 }) }
     : { layout: 'auto', vertex: { module, buffers: verts }, fragment: { module, targets: [{ format: glow }] }, primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth(), multisample: { count: 4 } })));
   const samplers = { compare: dev.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' }), smooth: dev.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 }) };
@@ -35,13 +36,14 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '' }
       case 1: dev.queue.writeBuffer(buffers[C[i]], C[i + 1], mem, dataAt + C[i + 2] * 4, C[i + 3] * 4); i += 4; break;
       case 2: { const p = C[i++], T = timing && { timestampWrites: { querySet: timing.set, beginningOfPassWriteIndex: p * 2, endOfPassWriteIndex: p * 2 + 1 } };
         pass = enc.beginRenderPass(p === 0 ? { colorAttachments: [], depthStencilAttachment: { view: screens[0].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...T }
-          : p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: S.clear ?? [.15, .13, .11, 1], loadOp: 'clear', storeOp: 'discard' }], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' }, ...T }
+          : p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' }, ...T }
           : { colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }], ...T }); break; }
       case 3: pass.setPipeline(pipes[C[i++]]); break;
       case 4: pass.setBindGroup(C[i], groups[C[i + 1]]); i += 2; break;
       case 5: pass.setVertexBuffer(C[i], buffers[C[i + 1]], C[i + 2]); i += 3; break;
       case 6: if (ordered) pass.drawIndexed(C[i], C[i + 1], 0, 0, C[i + 2]); else pass.draw(C[i], C[i + 1], 0, C[i + 2]); i += 3; break;
       case 8: pass.setIndexBuffer(buffers[C[i++]], 'uint32'); ordered = true; break;
+      case 9: pass.draw(C[i++]); break;
       case 7: pass.end(); ordered = false; break;
       default: throw Error('bad command at ' + (i - 1));
     }

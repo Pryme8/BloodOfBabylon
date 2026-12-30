@@ -4,7 +4,13 @@
 use (scenes, cameras, meshes, instances, materials, lights, shadows) and is written fresh for Blood. It is not a port, and it is not made or
 endorsed by the Babylon.js team.
 
-Early days: one scene, one sun with a shadow, crowds of instances, your own materials in WGSL.
+![A street of 120 gateways, drawn by this engine in the browser](pictures/street.jpg)
+
+> **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
+> there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
+
+What it has today: one sun with shadows, sky and haze, crowds of instances, packed textures, and your own materials in WGSL. What it lacks: smooth
+shading, more lights, animation, transparency, loading of model files, and much else Babylon.js has had for years.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
@@ -14,25 +20,54 @@ Early days: one scene, one sun with a shadow, crowds of instances, your own mate
 Blood runs as WebAssembly on one thread in the browser.
 
 ## The race
-100,000 boxes, every one moving every frame, one sun with a 2048 shadow map, 1280 x 720, four samples a pixel. Middle of 200 frames, in milliseconds.
-Chrome 156, an NVIDIA Blackwell card, 2026-12-30.
+Boxes on a plain, every one moving every frame, one sun with a 2048 shadow map, 1280 x 720, four samples a pixel.
+
+![The same boxes in Blood of Babylon, Babylon Lite and Babylon.js](pictures/race.jpg)
+
+*Left to right: Blood of Babylon, Babylon Lite, Babylon.js. The boxes stand in the same places; each engine shades them its own way.*
+
+Milliseconds a frame, less is better. Each figure is the middle of 200 frames; a range covers all the runs we made (two to six each).
+
+**100,000 boxes**
 
 | | graphics card | processor, all | moving the boxes | the engine's own part |
 |---|---|---|---|---|
-| Blood of Babylon | **0.46** | **2.5 to 3.0** | 0.8 to 1.0 | 1.7 to 2.0 |
-| Babylon Lite 1.27, thin instances | 0.85 | 7.3 | 6.5 | **0.8** |
-| Babylon Lite 1.27, culling on the card | 0.80 | 7.1 to 8.2 | 6.2 to 6.9 | 0.9 to 1.3 |
-| Babylon.js 9.40, thin instances | 0.79 | 7.8 | 7.1 | **0.7** |
+| Blood of Babylon | **0.46 to 0.52** | **2.5 to 3.0** | **0.8 to 1.0** | 1.7 to 2.0 |
+| Babylon Lite 1.27, thin instances | 0.84 to 0.88 | 6.1 to 8.6 | 4.9 to 7.3 | 0.8 to 1.3 |
+| Babylon Lite 1.27, culling on the card | 0.76 to 1.30 | 6.6 to 8.9 | 5.9 to 7.4 | 0.7 to 1.5 |
+| Babylon.js 9.40, thin instances | 0.79 to 1.70 | 7.2 to 7.8 | 6.8 to 7.1 | **0.4 to 0.7** |
+
+**20,000 boxes**
+
+| | graphics card | processor, all |
+|---|---|---|
+| Blood of Babylon | **0.13** | **1.1 to 1.3** |
+| Babylon Lite 1.27, thin instances | 0.20 to 0.29 | 2.0 to 2.4 |
+| Babylon Lite 1.27, culling on the card | 0.20 | 2.1 |
+| Babylon.js 9.40, thin instances | 0.20 | 2.1 to 2.9 |
+| Babylon.js 9.40, an InstancedMesh for each box | 0.20 | 98 to 111 |
+
+Chrome 156, an NVIDIA Blackwell card, Windows 11, 2026-12-30.
 
 Read it with care:
-- It is one scene on one machine, chosen by the people who wrote this engine. The looks are close, not the same: each engine uses its own shader.
+- It is one scene, chosen by the people who wrote this engine, and we know our own engine better than we know theirs.
 - Most of the processor win is the game's own sums, done four at a time in WebAssembly against plain JavaScript loops. In the engine's own part
   Babylon does less and is quicker: it uploads everything, while this engine first throws out what can't be seen.
-- Much of the graphics card win comes from flat faces sharing corners, so a box has 8 and not 24. Smooth shapes gain less, and this engine
+- Much of the graphics card win comes from flat faces sharing corners, so a box has 8 and not 24. Smooth shapes would gain less, and this engine
   does not do smooth shapes yet.
+- Every engine had slow spells, and two of the Babylon runs came out up to twice as slow as the rest. Other programs share this card, and we have
+  not pinned the cause down, so compare the low ends of the ranges.
 - Browsers round graphics card times to steps of about 0.07 ms.
 
 To download, compressed: 46 KB for this engine and the scene, 133 KB for the same scene in Babylon Lite, 2 MB for the whole of Babylon.js.
+
+## A scene with real materials
+![One gateway in three finishes](pictures/gateway.jpg)
+
+One plain test gateway in three finishes, all from one material of under a hundred lines of WGSL: plates, chipped paint that wears from the edges in,
+rust that runs down from the bolts, and soot. The street at the top is 120 of them. At 1920 x 1080 it takes **0.26 ms** on the graphics card and
+about **0.1 ms** on the processor, on the same machine as above, with 50 MB of textures. There is no Babylon version of this scene to compare with.
+The scene and its textures are not in this repository.
 
 ## Run it
 You need Blood 0.0.27, an LLVM `wasm-ld`, and Python for the little file server.
