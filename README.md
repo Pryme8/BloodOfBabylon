@@ -50,3 +50,6 @@ cp node_modules/babylonjs/babylon.js build/
 npx esbuild race/lite.js --bundle --minify --format=esm --splitting --outdir=build --entry-names=lite --chunk-names=lite-[hash]
 ```
 and use `who=thin`, `who=meshes`, `who=lite` or `who=litecull`.
+
+## License
+Copyright 2026 Pryme8. [Apache 2.0](LICENSE), the same as Babylon.js.
