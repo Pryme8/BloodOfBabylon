@@ -2,11 +2,10 @@
 namespace bob
 
 const COMMON: str = r#"
-struct Frame { view: mat4x4f, shade: mat4x4f, eye: vec4f, sun: vec4f, light: vec4f, sky: vec4f, ground: vec4f, low: vec4f, high: vec4f, side: vec4f, up: vec4f, ahead: vec4f, square: array<vec4f, 4>, grid: array<vec4f, 5>, past: vec4f, turn: vec4f }
+struct Frame { view: mat4x4f, shade: mat4x4f, eye: vec4f, sun: vec4f, light: vec4f, sky: vec4f, ground: vec4f, low: vec4f, high: vec4f, side: vec4f, up: vec4f, ahead: vec4f, square: array<vec4f, 4>, clouds: vec4f, flash: vec4f, flash_to: vec4f, grid: array<vec4f, 5>, past: vec4f, turn: vec4f }
 @group(0) @binding(0) var<uniform> F: Frame;
 struct In { @location(0) p: vec4f, @location(1) n: vec4f, @location(2) at: vec4f, @location(3) turn: vec4f, @location(4) own: vec4f }
 fn spin(q: vec4f, p: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, p); return p + t * q.w + cross(q.xyz, t); }
-fn air(d: vec3f) -> vec3f { return mix(F.low.rgb, F.high.rgb, smoothstep(-0.05, 0.35, d.y)); }
 fn place(i: In) -> vec3f { return i.at.xyz + spin(i.turn, i.p.xyz * i.at.w); }
 "#
 
@@ -66,10 +65,10 @@ fn lit(i: Out) -> Lit {
     let r = max(k.rough, 0.05); let a2 = r * r * r * r; let q = nh * nh * (a2 - 1.0) + 1.0; let d = a2 / (3.14159 * q * q); let g = (r + 1.0) * (r + 1.0) / 8.0;
     let v = 1.0 / ((nl * (1.0 - g) + g) * (nv * (1.0 - g) + g) * 4.0); let f0 = mix(vec3f(k.spec), k.colour, k.metal); let f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     let body = k.colour * (1.0 - k.metal);
-    var c = vec3f(0.0); if (nl > 0.0 && dot(s.n, l) > 0.0) { c = (body / 3.14159 + f * min(d * v, 40.0)) * F.light.rgb * nl * 3.14159 * sunlit(i.p, s.n); }
-    let about = round_at(i.p, s.n); var soft = body * round_from(about, n) * k.open_;
-    let ry = 2.0 * dot(n, e) * n.y - e.y; let fr = f0 + (1.0 - f0) * pow(1.0 - saturate(nv), 5.0) * (1.0 - 0.8 * r);
-    soft += fr * mix(F.ground.rgb, F.sky.rgb, smoothstep(-0.06 - 0.7 * r, 0.05 + 0.4 * r, ry)) * 1.35 * k.open_ * round_tint(about, 2.0 * dot(n, e) * n - e); c += soft + k.glow;
+    var c = vec3f(0.0); if (nl > 0.0 && dot(s.n, l) > 0.0) { c = (body / 3.14159 + f * min(d * v, 40.0)) * F.light.rgb * nl * 3.14159 * sunlit(i.p, s.n) * cloud_shade(i.p); }
+    let about = round_at(i.p, s.n); var soft = body * (round_from(about, n) + open_flash(n)) * k.open_;
+    let back = 2.0 * dot(n, e) * n - e; let fr = f0 + (1.0 - f0) * pow(1.0 - saturate(nv), 5.0) * (1.0 - 0.8 * r);
+    soft += fr * open_shine(back, r) * k.open_ * round_tint(about, back); c += soft + k.glow;
     let clear = exp(-far * F.sky.w); return Lit(mix(air(-e), c * F.light.w, clear), soft * F.light.w * clear);
 }
 "#

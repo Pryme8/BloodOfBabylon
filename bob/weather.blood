@@ -1,0 +1,603 @@
+/// A simulated sky. Air moves in a box 24 km wide and 12 km high that repeats sideways: warm air rises from places on the ground, pressure keeps the flow
+/// from piling up, and the water it carries forms clouds, drifts and dries. Rivers of wind wander through it at six heights, sweep lanes clear and roll up
+/// cloud along their rims; two great slow storms wind shelves of cloud round themselves. Under one a tornado comes and goes, and lightning strikes. The clouds are lit by the sun through a clear sky that scatters light, and
+/// drawn for every direction into a picture of the whole sky, a band a frame. One turn takes 16 frames, and what is shown fades from the last whole
+/// picture to the newest. The sky then lights the scene: its colour is the fill light and the haze, and its clouds cast shadows. Units: kilometres.
+namespace bob
+
+/// Frames a turn takes, and width of the sky's picture.
+const TURN: u32 = 16
+const DOME: u32 = 2048
+const SPRINGS: u32 = 24
+
+/// mood: the clouds and what comes out of them, see Mood. haze: 1 clean air, 5 thick. dust: colour of the haze. wind: metres a second. speed: how much faster than life.
+/// strange: 0 weather as on Earth, 1 rivers of wind, corkscrew storms and mother-of-pearl edges. pale: how
+/// strongly the air itself scatters red, green and blue, for each kilometre; Earth's is 0.0058, 0.0135, 0.0331.
+/// volatile: 0 keeps `mood` as set, everywhere; 1 lets the weather change about every minute, faster above 1. Each region is then at its own point
+/// of the round calm, building, storm, clearing, calm, dust, storm, clearing, so fronts roll through. start: the point the sky begins at, 0 to 8.
+/// The rest is where the simulation stands.
+@derive(Copy)
+pub struct Weather { on: bool, mood: Mood, haze: f32, dust: V3, wind: V3, speed: f32, strange: f32, volatile: f32, start: f32, pale: V3, frame: u32, cur: u32, next: u32, at: f32, dt: f32, began: f32, warm: u32, turns: u32, strike: u32, struck: f32, bolt: V3, bolt_to: V3, kind: u32, seed: f32, twist: f32 }
+
+pub fn Weather.new() -> Weather {
+    Weather { on: false, mood: mood_of([0.4, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.5], [0.0, 0.2, 0.0, 0.0]), haze: 1.5, dust: v3(1.0, 1.0, 1.0), wind: v3(9.0, 0.0, 4.0), speed: 3.0, strange: 0.0, volatile: 0.0, start: 0.0, pale: v3(0.0058, 0.0135, 0.0331), frame: 0, cur: 0, next: 2, at: 0.0, dt: 1.6, began: 0.0, warm: 0, turns: 0, strike: 0, struck: 0.0, bolt: v3(0.0, 4.0, 10.0), bolt_to: v3(0.0, 0.0, 10.0), kind: 0, seed: 0.0, twist: 0.0 }
+}
+
+/// The weather in one place, every part 0 to 1. cover: heaped cloud (cumulus). storm: towers with anvils (cumulonimbus) and lightning. dust: lifted by the
+/// wind. rain: out of thick cloud. Low sheets: stratus, flat; lumpy, in rolls and cells (stratocumulus); nimbo, thick and dark (nimbostratus). In the middle:
+/// alto, a grey sheet (altostratus); fleece, small heaps in rows (altocumulus). High, of ice: ripple, tiny grains (cirrocumulus); veil, milky with a ring round
+/// the sun (cirrostratus); cirrus, long threads.
+@derive(Copy)
+pub struct Mood { cover: f32, storm: f32, dust: f32, rain: f32, stratus: f32, lumpy: f32, nimbo: f32, cirrus: f32, alto: f32, fleece: f32, ripple: f32, veil: f32 }
+
+priv fn mood_of(a: [f32; 4], b: [f32; 4], c: [f32; 4]) -> Mood {
+    Mood { cover: a[0], storm: a[1], dust: a[2], rain: a[3], stratus: b[0], lumpy: b[1], nimbo: b[2], cirrus: b[3], alto: c[0], fleece: c[1], ripple: c[2], veil: c[3] }
+}
+
+/// The eight kinds of weather a changing sky goes round.
+pub fn Mood.round(i: u32) -> Mood {
+    // calm
+    if i == 0 { return mood_of([0.10, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.9], [0.0, 0.25, 0.5, 0.0]) }
+    // building
+    if i == 1 { return mood_of([0.60, 0.25, 0.0, 0.10], [0.0, 0.2, 0.0, 0.5], [0.25, 0.8, 0.0, 0.5]) }
+    // storm
+    if i == 2 || i == 6 { return mood_of([1.0, 1.0, 0.0, 1.0], [0.0, 0.3, 0.42, 0.2], [0.35, 0.3, 0.0, 0.3]) }
+    // clearing
+    if i == 3 { return mood_of([0.30, 0.05, 0.0, 0.2], [0.1, 0.9, 0.0, 0.6], [0.0, 0.5, 0.2, 0.0]) }
+    // calm under ice
+    if i == 4 { return mood_of([0.18, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.5], [0.0, 0.0, 0.9, 0.9]) }
+    // dust
+    if i == 5 { return mood_of([0.35, 0.25, 1.0, 0.0], [0.0, 0.0, 0.0, 0.5], [0.3, 0.3, 0.0, 0.2]) }
+    // clearing, with low grey
+    mood_of([0.10, 0.0, 0.0, 0.15], [0.9, 0.0, 0.0, 0.6], [0.0, 0.3, 0.3, 0.2])
+}
+
+priv fn mood_slot(w: Weather, i: u32) -> Mood { if w.volatile <= 0.0 { w.mood } else { Mood.round(i) } }
+
+priv fn part(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Where the round stands (x) and how the fronts lie (y, z). The time before the first picture does not count.
+priv fn front(w: Weather, at: f32) -> V3 { v3(w.start + std.f32.max(at - 614.0, 0.0) * w.volatile / 200.0, at * 0.0016, at * 0.0011) }
+
+/// The weather over a place in kilometres. The shaders have the same sum.
+pub fn Weather.over(w: Weather, x: f32, z: f32, at: f32) -> Mood {
+    let f = front(w, at)
+    let k: f32 = 0.261_799_4
+    let g = f.x + 0.75 * (std.f32.sin(k * x + f.y) + 0.7 * std.f32.sin(k * z - f.z) + 0.4 * std.f32.sin(2.0 * k * (x + z) + f.y * 1.7))
+    let r = g - std.f32.floor(g / 8.0) * 8.0
+    let i = std.f32.floor(r).to_u32() % 8
+    let h = std.f32.clamp((r - std.f32.floor(r) - 0.25) * 2.0, 0.0, 1.0)
+    let t = h * h * (3.0 - 2.0 * h)
+    let a = mood_slot(w, i)
+    let b = mood_slot(w, (i + 1) % 8)
+    Mood { cover: part(a.cover, b.cover, t), storm: part(a.storm, b.storm, t), dust: part(a.dust, b.dust, t), rain: part(a.rain, b.rain, t), stratus: part(a.stratus, b.stratus, t), lumpy: part(a.lumpy, b.lumpy, t), nimbo: part(a.nimbo, b.nimbo, t), cirrus: part(a.cirrus, b.cirrus, t), alto: part(a.alto, b.alto, t), fleece: part(a.fleece, b.fleece, t), ripple: part(a.ripple, b.ripple, t), veil: part(a.veil, b.veil, t) }
+}
+/// Frames at the start in which the weather runs ahead, 24 steps of 1.6 seconds in each.
+const WARM: u32 = 16
+
+const AIR: str = r#"
+struct Air { step: vec4f, more: vec4f, sun: vec4f, light: vec4f, shape: vec4f, flow: vec4f, wind: vec4f, eye: vec4f, dust: vec4f, pale: vec4f, twist: vec4f, bolt: vec4f, bolt_to: vec4f, front: vec4f, mood: array<vec4f, 24>, great: array<vec4f, 2>, river: array<vec4f, 6>, spring: array<vec4f, 24> }
+@group(0) @binding(0) var<uniform> u: Air;
+const BOX = vec3f(24.0, 12.0, 24.0);
+fn uvw(p: vec3f) -> vec3f { return vec3f(p.x / BOX.x + 0.5, p.y / BOX.y, p.z / BOX.z + 0.5); }
+// a direction above the horizon and its place in a square picture
+fn dome_of(d: vec3f) -> vec2f { let q = d / (abs(d.x) + abs(d.y) + abs(d.z)); return vec2f(q.x + q.z, q.x - q.z) * 0.5 + 0.5; }
+fn dome_way(uv: vec2f) -> vec3f { let c = uv * 2.0 - 1.0; let q = vec2f(c.x + c.y, c.x - c.y) * 0.5; return normalize(vec3f(q.x, max(1.0 - abs(q.x) - abs(q.y), 0.0), q.y)); }
+"#
+
+/// The weather over a place, in the order of Mood, four to a column.
+const MOODS: str = r#"
+fn moods(q: vec2f) -> mat3x4f { let k = 0.2617994; let f = u.front; let g = f.x + 0.75 * (sin(k * q.x + f.y) + 0.7 * sin(k * q.y - f.z) + 0.4 * sin(2.0 * k * (q.x + q.y) + f.y * 1.7)); let h = g - floor(g / 8.0) * 8.0; let i = (u32(h) % 8u) * 3u; let j = (i + 3u) % 24u; let t = smoothstep(0.25, 0.75, fract(h));
+    return mat3x4f(mix(u.mood[i], u.mood[j], t), mix(u.mood[i + 1u], u.mood[j + 1u], t), mix(u.mood[i + 2u], u.mood[j + 2u], t)); }
+"#
+
+/// What shapes the air besides warmth. wind: where it is pushed. core: inside a river, swept clear. rim: along its edge, where cloud rolls up.
+/// shelf: the ledges that wind up round a great storm.
+const SHAPES: str = r#"
+struct Push { wind: vec3f, hold: f32, core: f32, rim: f32, shelf: f32 }
+fn near_side(d: f32) -> f32 { return d - round(d / 24.0) * 24.0; }
+fn push_at(p: vec3f) -> Push {
+    var o = Push(vec3f(0.0), 0.0, 0.0, 0.0, 0.0); let k = 0.2617994; let T = u.step.y;
+    for (var i = 0; i < 6; i++) {
+        let s = u.river[i]; let odd = (i & 1) == 1; let f = f32(i) * 2.1; let a = select(p.x, p.z, odd); let c = select(p.z, p.x, odd);
+        let mid = s.y + 2.8 * sin(k * a + f + T * 0.0021) + 1.2 * sin(k * 2.0 * a - f * 1.7 - T * 0.0033); let high = s.x + 0.55 * sin(k * a * 2.0 + f * 1.3 + T * 0.0027);
+        let d = vec2f(near_side(c - mid), (p.y - high) * 1.35) / s.z; let r = length(d); let e = exp(-r * r * 1.3); let bend = 2.8 * k * cos(k * a + f + T * 0.0021);
+        // along the river, and round it like a screw
+        let on = vec2f(1.0, bend) / sqrt(1.0 + bend * bend); var w = vec3f(on.x, 0.0, on.y); let turn = vec2f(-d.y, d.x) * 0.55; w += vec3f(0.0, turn.y, turn.x); if (odd) { w = w.zyx; }
+        o.wind += w * s.w * e; o.hold += e; o.core += e; let q = (r - 1.3) / 0.27; o.rim += exp(-q * q);
+    }
+    for (var i = 0; i < 2; i++) {
+        let g = u.great[i]; let d = vec2f(near_side(p.x - g.x), near_side(p.z - g.y)); let r = length(d) / g.z; let e = exp(-r * r) * smoothstep(0.3, 1.2, p.y) * (1.0 - smoothstep(9.0, 11.0, p.y));
+        o.wind += vec3f(-d.y, 0.012 / max(abs(g.w), 0.001) * 1.5, d.x) / g.z * g.w * e; o.hold += e * min(abs(g.w) * 100.0, 1.0);
+        // two ledges wind round it on the way up, wider with height
+        let coil = 0.5 + 0.5 * cos(p.y * 4.6 - 2.0 * atan2(d.y, d.x) + T * g.w * 0.35); let wide = 0.35 + 0.085 * p.y; o.shelf += coil * coil * coil * (1.0 - smoothstep(wide * 0.8, wide * 1.35, r)) * smoothstep(1.0, 1.8, p.y) * (1.0 - smoothstep(7.5, 9.5, p.y)) * min(abs(g.w) * 100.0, 1.0);
+    }
+    o.core = min(o.core, 1.0); o.hold = min(o.hold, 1.0); return o;
+}
+"#
+
+/// The simulated water gives the columns, rounded noise the lobes on them. Above 0 inside a cloud.
+const CLOUD: str = r#"
+@group(0) @binding(1) var wrap: sampler;
+@group(0) @binding(2) var water: texture_3d<f32>;
+@group(0) @binding(3) var noise: texture_3d<f32>;
+@group(0) @binding(4) var tile: sampler;
+fn water_at(p: vec3f) -> f32 { return textureSampleLevel(water, wrap, uvw(p), 0.0).r; }
+fn body(p: vec3f, e: f32, fine: f32) -> f32 {
+    let q = p - vec3f(u.wind.x, u.wind.w, u.wind.z) * u.step.y; let a = textureSampleLevel(noise, tile, q / 4.0, 0.0).r;
+    var s = e * 1.25 - 0.20 - u.shape.x * (1.0 - a) * smoothstep(0.0, 0.55, e);
+    if (fine > 0.0) { let b = textureSampleLevel(noise, tile, q.zyx / 1.6 + vec3f(0.31, 0.0, 0.17), 0.0).g; let c = textureSampleLevel(noise, tile, q.yxz / 0.4, 0.0).g; s -= u.shape.y * fine * ((1.0 - b) * 0.65 + (1.0 - c) * 0.35) * smoothstep(0.1, 0.5, e); }
+    return s - 0.05 - 0.12 * (1.0 - smoothstep(0.25, 0.7, p.y));
+}
+"#
+
+const NOISE: str = r#"
+@group(0) @binding(0) var dst: texture_storage_3d<rgba8unorm, write>;
+fn hash(c: vec3i, n: i32, s: u32) -> vec3f { let w = vec3u(((c % n) + n) % n); var h = (w.x * 73856093u) ^ (w.y * 19349663u) ^ (w.z * 83492791u) ^ (s * 2654435761u); var o = vec3f(0.0);
+    for (var i = 0; i < 3; i++) { h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u; o[i] = f32(h & 0xffffffu) / 16777215.0; h += 0x9e3779b9u; } return o; }
+fn billow(p: vec3f, n: i32, s: u32) -> f32 { let q = p * f32(n); let c = vec3i(floor(q)); var m = 9.0; for (var i = 0; i < 27; i++) { let g = c + vec3i(i % 3, (i / 3) % 3, i / 9) - 1; let d = vec3f(g) + 0.12 + 0.76 * hash(g, n, s) - q; m = min(m, dot(d, d)); } return saturate(1.0 - m * 1.15); }
+fn value(p: vec3f, n: i32, s: u32) -> f32 { let q = p * f32(n); let c = vec3i(floor(q)); let f = fract(q); let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); var r = 0.0; for (var i = 0; i < 8; i++) { let o = vec3i(i & 1, (i >> 1) & 1, (i >> 2) & 1); let k = mix(1.0 - w, w, vec3f(o)); r += k.x * k.y * k.z * hash(c + o, n, s).x; } return r; }
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let p = (vec3f(id) + 0.5) / 128.0;
+    let r = billow(p, 4, 1u) * 0.62 + billow(p, 8, 2u) * 0.26 + billow(p, 16, 3u) * 0.12; let g = billow(p, 7, 4u) * 0.6 + billow(p, 14, 5u) * 0.4;
+    let b = value(p, 4, 6u) * 0.65 + value(p, 9, 7u) * 0.35; let a = value(p, 4, 8u) * 0.65 + value(p, 9, 9u) * 0.35; textureStore(dst, id, vec4f(r, g, b, a)); }
+"#
+
+const FLOW: str = r#"
+@group(0) @binding(1) var wrap: sampler; @group(0) @binding(2) var vel: texture_3d<f32>; @group(0) @binding(3) var water: texture_3d<f32>; @group(0) @binding(4) var noise: texture_3d<f32>; @group(0) @binding(5) var tile: sampler; @group(0) @binding(6) var dst: texture_storage_3d<rgba16float, write>;
+fn swirl(p: vec3f) -> vec3f { let a = textureSampleLevel(noise, tile, p, 0.0).ba; let b = textureSampleLevel(noise, tile, p.yzx + 0.37, 0.0).b; return vec3f(a, b); }
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) {
+    let dt = u.step.x; let uv = (vec3f(id) + 0.5) / vec3f(96.0, 48.0, 96.0); let v0 = textureSampleLevel(vel, wrap, uv, 0.0).xyz;
+    var v = textureSampleLevel(vel, wrap, uv - v0 * dt / BOX, 0.0).xyz; let q = textureSampleLevel(water, wrap, uv, 0.0); let y = uv.y * BOX.y;
+    v.y += dt * u.flow.x * q.g; let place = vec3f((uv.x - 0.5) * BOX.x, y, (uv.z - 0.5) * BOX.z); let shove = push_at(place); let mood = moods(place.xz)[0];
+    // turbulence, strongest inside the clouds
+    let s = uv * vec3f(3.0, 1.5, 3.0) + vec3f(0.0, -u.step.y * 0.0035, u.step.y * 0.0011); let e = 0.012;
+    let dx = swirl(s + vec3f(e, 0.0, 0.0)) - swirl(s - vec3f(e, 0.0, 0.0)); let dy = swirl(s + vec3f(0.0, e, 0.0)) - swirl(s - vec3f(0.0, e, 0.0)); let dz = swirl(s + vec3f(0.0, 0.0, e)) - swirl(s - vec3f(0.0, 0.0, e));
+    v += dt * u.flow.y * vec3f(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x) / (2.0 * e) * (0.25 + q.r);
+    v *= exp(-dt * u.flow.z); let w = u.wind.xz * (0.4 + 0.12 * y) * (1.0 + 0.5 * mood.y + mood.z); v = vec3f(mix(v.xz, w, 1.0 - exp(-dt * 0.004)), v.y).xzy; v = mix(v, shove.wind, (1.0 - exp(-dt * 0.06)) * shove.hold);
+    let fast = length(v); v *= min(1.0, 0.16 / max(fast, 1e-5)); if (id.y == 0u || id.y == 47u) { v.y = 0.0; }
+    textureStore(dst, id, vec4f(v, 0.0));
+}
+"#
+
+const NEXT_TO: str = r#"
+fn at(c: vec3i) -> vec3i { return vec3i((c.x + 96) % 96, clamp(c.y, 0, 47), (c.z + 96) % 96); }
+const X = vec3i(1, 0, 0); const Y = vec3i(0, 1, 0); const Z = vec3i(0, 0, 1); const H = 0.25;
+"#
+const PILE: str = r#"
+@group(0) @binding(0) var vel: texture_3d<f32>; @group(0) @binding(1) var dst: texture_storage_3d<r32float, write>;
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let c = vec3i(id); let d = textureLoad(vel, at(c + X), 0).x - textureLoad(vel, at(c - X), 0).x + textureLoad(vel, at(c + Y), 0).y - textureLoad(vel, at(c - Y), 0).y + textureLoad(vel, at(c + Z), 0).z - textureLoad(vel, at(c - Z), 0).z; textureStore(dst, id, vec4f(d / (2.0 * H))); }
+"#
+const PRESS: str = r#"
+@group(0) @binding(0) var p: texture_3d<f32>; @group(0) @binding(1) var pile: texture_3d<f32>; @group(0) @binding(2) var dst: texture_storage_3d<r32float, write>;
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let c = vec3i(id); let s = textureLoad(p, at(c + X), 0).x + textureLoad(p, at(c - X), 0).x + textureLoad(p, at(c + Y), 0).x + textureLoad(p, at(c - Y), 0).x + textureLoad(p, at(c + Z), 0).x + textureLoad(p, at(c - Z), 0).x; textureStore(dst, id, vec4f((s - H * H * textureLoad(pile, c, 0).x) / 6.0)); }
+"#
+const SETTLE: str = r#"
+@group(0) @binding(0) var p: texture_3d<f32>; @group(0) @binding(1) var vel: texture_3d<f32>; @group(0) @binding(2) var dst: texture_storage_3d<rgba16float, write>;
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let c = vec3i(id); let g = vec3f(textureLoad(p, at(c + X), 0).x - textureLoad(p, at(c - X), 0).x, textureLoad(p, at(c + Y), 0).x - textureLoad(p, at(c - Y), 0).x, textureLoad(p, at(c + Z), 0).x - textureLoad(p, at(c - Z), 0).x) / (2.0 * H); var v = textureLoad(vel, c, 0).xyz - g; if (c.y == 0 || c.y == 47) { v.y = 0.0; } textureStore(dst, id, vec4f(v, 0.0)); }
+"#
+
+/// r: water, g: warmth. Both ride on the air. Springs feed them from below, and with much cover a whole layer forms by itself.
+const WATER: str = r#"
+@group(0) @binding(1) var wrap: sampler; @group(0) @binding(2) var vel: texture_3d<f32>; @group(0) @binding(3) var water: texture_3d<f32>; @group(0) @binding(4) var noise: texture_3d<f32>; @group(0) @binding(5) var tile: sampler; @group(0) @binding(6) var dst: texture_storage_3d<rgba16float, write>;
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) {
+    let dt = u.step.x; let uv = (vec3f(id) + 0.5) / vec3f(192.0, 96.0, 192.0); let v = textureSampleLevel(vel, wrap, uv, 0.0).xyz; let old = textureSampleLevel(water, wrap, uv - v * dt / BOX, 0.0); var q = old.rg;
+    let p = vec3f((uv.x - 0.5) * BOX.x, uv.y * BOX.y, (uv.z - 0.5) * BOX.z); var feed = 0.0; var tower = 0.0; var anvil = 0.0;
+    for (var i = 0; i < 24; i++) { let e = u.spring[i]; var d = p.xz - e.xy; d -= round(d / BOX.xz) * BOX.xz; let h = (p.y - 1.1) / 0.60; feed += e.w * exp(-dot(d, d) / (e.z * e.z) - h * h);
+        // every fifth grows into a tower that spreads out under the lid
+        if (i % 5 == 0) { let r = 0.95 * e.z; let far = d - u.wind.xz * 130.0; let rise = (p.y - 8.7) / 0.5; tower += e.w * exp(-dot(d, d) / (r * r)) * smoothstep(0.9, 1.4, p.y) * (1.0 - smoothstep(8.2, 9.0, p.y)); anvil += e.w * exp(-dot(far, far) / 11.0 - rise * rise); } }
+    let k = 1.0 - exp(-dt * 0.05 * feed); q = mix(q, max(q, vec2f(1.0)), min(k, 1.0));
+    let all = moods(p.xz); let mood = all[0]; let low = all[1]; let sheet = textureSampleLevel(noise, tile, vec3f(uv.xz * 2.0 + u.step.y * 0.00003, 0.37), 0.0).b; let cells = textureSampleLevel(noise, tile, vec3f(uv.x * 4.0 + sheet * 0.2, 0.7, uv.z * 3.0), 0.0).r;
+    q.r = mix(q.r, max(q.r, 0.92), 1.0 - exp(-dt * 0.03 * mood.y * tower)); q.r = mix(q.r, max(q.r, 0.62), 1.0 - exp(-dt * 0.03 * mood.y * min(anvil, 1.0)));
+    let h0 = (p.y - 0.95) / 0.20; let h1 = (p.y - 1.7) / (0.20 + 0.30 * cells); let h2 = (p.y - 2.5 + 0.9 * (cells - 0.4)) / 0.95;
+    q.r = mix(q.r, max(q.r, 0.80), 1.0 - exp(-dt * 0.04 * low.x * smoothstep(0.75 - 0.6 * low.x, 1.0 - 0.6 * low.x, sheet) * exp(-h0 * h0 * h0 * h0)));
+    q.r = mix(q.r, max(q.r, 0.38 + 0.40 * cells), 1.0 - exp(-dt * 0.04 * low.y * smoothstep(0.2, 0.55, cells) * exp(-h1 * h1)));
+    q.r = mix(q.r, max(q.r, 0.90), 1.0 - exp(-dt * 0.03 * low.z * smoothstep(0.75 - 0.6 * low.z, 1.0 - 0.6 * low.z, sheet) * exp(-h2 * h2 * h2 * h2)));
+    // broken stretches of cloud roll up along the rivers, and ledges round the storms
+    let shove = push_at(p); let patchy = textureSampleLevel(noise, tile, uv * vec3f(2.0, 1.0, 2.0) + vec3f(0.0, 0.2, 0.0), 0.0).a; let roll = shove.rim * smoothstep(0.70 - 0.28 * mood.x, 0.85 - 0.23 * mood.x, patchy) * u.more.x;
+    q.r = mix(q.r, max(q.r, min(0.35 + 0.6 * roll, 0.85)), 1.0 - exp(-dt * 0.035 * roll)); q.r = mix(q.r, max(q.r, 0.95), 1.0 - exp(-dt * 0.05 * shove.shelf * smoothstep(0.15, 0.7, mood.x + 0.5 * mood.y)));
+    // rising air cools, and a lid near 9 km flattens the tops
+    q.g -= v.y * dt * mix(0.03, 0.75, smoothstep(8.0, 10.0, p.y));
+    let dry = u.flow.w * (0.6 + 2.0 * (1.0 - mood.x) + 60.0 * max(-v.y, 0.0) + 3.0 * smoothstep(9.0, 11.0, p.y) + 7.0 * shove.core * u.more.x * (1.0 - min(shove.shelf * 2.0, 1.0))); q.r *= exp(-dt * dry); q.g *= exp(-dt * 0.0045); if (p.y < 0.3) { q *= exp(-dt * 0.05); }
+    // dust lifted off the ground in heaps, and rain that falls out of thick cloud and is blown aside on the way down
+    let heap = textureSampleLevel(noise, tile, vec3f(uv.x * 3.0 + u.step.y * 0.0006, 0.6, uv.z * 3.0), 0.0).b; let tall = p.y / (0.45 + 1.1 * heap);
+    let dust = mix(old.b, max(old.b, mood.z), 1.0 - exp(-dt * 0.05 * mood.z * exp(-tall * tall))) * exp(-dt * (0.006 + 0.02 * smoothstep(1.2, 2.5, p.y)));
+    let above = textureSampleLevel(water, wrap, uv - (v - vec3f(0.0, 0.03, 0.0)) * dt / BOX, 0.0).a; let clear_ = vec2f(near_side(p.x - u.twist.x), near_side(p.z - u.twist.y)); let curtain = textureSampleLevel(noise, tile, vec3f(uv.x * 2.0 + u.step.y * 0.0002, 0.15, uv.z * 3.0), 0.0).b;
+    let wet = mood.w * smoothstep(0.48, 0.66, curtain) * mix(1.0, smoothstep(1.5, 3.5, length(clear_)), u.twist.z) * smoothstep(0.55, 0.9, q.r) * smoothstep(0.6, 1.0, p.y) * (1.0 - smoothstep(2.5, 4.0, p.y));
+    let rain = mix(above, max(above, wet), 1.0 - exp(-dt * 0.08 * wet)) * exp(-dt * 0.006);
+    textureStore(dst, id, vec4f(clamp(q, vec2f(0.0, -0.6), vec2f(1.0)), dust, rain));
+}
+"#
+
+/// How much cloud lies between each place and the sun (r), and straight above it (g), as optical depth.
+const DEPTH: str = r#"
+@group(0) @binding(5) var dst: texture_storage_3d<rgba16float, write>;
+fn dense(p: vec3f) -> f32 { if (p.y > BOX.y) { return 0.0; } let w = textureSampleLevel(water, wrap, uvw(p), 0.0); let thin = w.b * 0.9 + w.a * 0.3; if (w.r < 0.04) { return thin; } return thin + smoothstep(0.0, 0.16, body(p, w.r, 0.0)) * u.shape.z; }
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id0: vec3u) {
+    let id = vec3u(id0.xy, id0.z + u32(u.step.z)); let uv = (vec3f(id) + 0.5) / vec3f(128.0, 64.0, 128.0); let p = vec3f((uv.x - 0.5) * BOX.x, uv.y * BOX.y, (uv.z - 0.5) * BOX.z);
+    var a = 0.0; var t = 0.06; var ds = 0.11; for (var i = 0; i < 16; i++) { a += dense(p + u.sun.xyz * t) * ds; t += ds; ds *= 1.2; }
+    var b = 0.0; t = 0.15; ds = 0.28; for (var i = 0; i < 6; i++) { b += dense(p + vec3f(0.0, t, 0.0)) * ds; t += ds; ds *= 1.4; }
+    textureStore(dst, id, vec4f(a, b, 0.0, 1.0));
+}
+"#
+
+/// The clear sky: light scattered once by air and haze, and a plain guess for what was scattered more often.
+const CLEAR: str = r#"
+@group(0) @binding(1) var dst: texture_storage_2d<rgba16float, write>;
+fn stuff(h: f32) -> vec2f { return vec2f(exp(-h / 8.0), exp(-h / 1.2) * u.light.w); }
+fn dims(s: vec2f, h: f32) -> vec3f { return u.pale.rgb * s.x + 0.0055 * s.y + vec3f(0.00065, 0.00188, 0.00009) * max(0.0, 1.0 - abs(h - 25.0) / 15.0); }
+fn up_at(d: vec3f, t: f32) -> f32 { return max(0.02 + d.y * t + t * t * (1.0 - d.y * d.y) / 12742.0, 0.0); }
+fn through(h0: f32, d: vec3f) -> vec3f { var a = vec3f(0.0); var t = 0.0; for (var i = 0; i < 10; i++) { let e = 120.0 * pow(f32(i + 1) / 10.0, 2.5); let h = h0 + up_at(d, (t + e) * 0.5); a += dims(stuff(h), h) * (e - t); t = e; } return exp(-a); }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+    let d = dome_way((vec2f(id.xy) + 0.5) / 128.0); let s = normalize(vec3f(u.sun.x, max(u.sun.y, 0.03), u.sun.z)); let m = dot(d, s); let first = u.light.rgb / max(through(0.0, s), vec3f(0.03));
+    let p1 = 0.1875 * (1.0 + m * m); let g = 0.76; let p2 = 0.25 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * m, 1.5); var a = vec3f(1.0); var o = vec3f(0.0); var t = 0.0; let far = select(140.0, 90.0, d.y > 0.2);
+    for (var i = 0; i < 28; i++) { let e = far * pow(f32(i + 1) / 28.0, 2.2); let ds = e - t; let h = up_at(d, (t + e) * 0.5); let k = stuff(h); let x = dims(k, h); let pass_ = exp(-x * ds);
+        let sun = through(h, s) * first; let once = sun * (u.pale.rgb * k.x * p1 + 0.004 * u.dust.rgb * k.y * p2); let again = first * (u.pale.rgb * k.x + 0.004 * u.dust.rgb * k.y) * 0.13 * saturate(s.y * 2.0 + 0.1);
+        o += a * (once + again) * (1.0 - pass_) / max(x, vec3f(1e-7)); a *= pass_; t = e; }
+    textureStore(dst, id.xy, vec4f(o, 1.0));
+}
+"#
+
+/// The clouds, seen from the camera, over the clear sky. a: how much of what is behind them comes through.
+const PAINT_SKY: str = r#"
+@group(0) @binding(5) var depth_: texture_3d<f32>; @group(0) @binding(6) var clear_: texture_2d<f32>; @group(0) @binding(7) var edge_: sampler; @group(0) @binding(8) var dst: texture_storage_2d<rgba16float, write>;
+fn lobe(m: f32, g: f32) -> f32 { return 0.25 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * m, 1.5); }
+// a funnel from the cloud to the ground that sways and turns, and the dust it lifts
+fn funnel(p: vec3f) -> f32 {
+    let d = vec2f(near_side_(p.x - u.twist.x), near_side_(p.z - u.twist.y)) - vec2f(sin(p.y * 1.3 + u.step.y * 0.05), cos(p.y * 1.1 - u.step.y * 0.04)) * 0.16 * (2.6 - p.y); let y = max(p.y, 0.0); let r = length(d); let wide = (0.06 + 0.04 * y + 0.05 * y * y) * (0.4 + 0.6 * u.twist.z);
+    let a = atan2(d.y, d.x) / 6.2831853; let n = textureSampleLevel(noise, tile, vec3f(a * 2.0 + u.step.y * 0.06 + y * 0.8, y * 0.5 - u.step.y * 0.01, 0.4), 0.0).r; let reach = smoothstep(2.4 * (1.0 - u.twist.z) - 0.2, 2.4 * (1.0 - u.twist.z) + 0.2, y);
+    let skirt = exp(-y / 0.10) * smoothstep(0.55, 0.1, r) * 0.35 * smoothstep(0.6, 1.0, u.twist.z); return (smoothstep(1.0, 0.45, r / wide) * (0.45 + 0.55 * n) * reach * (1.0 - smoothstep(2.2, 3.8, y)) + skirt * n) * 14.0;
+}
+fn near_side_(d: f32) -> f32 { return d - round(d / 24.0) * 24.0; }
+fn along(d: vec3f, h: f32) -> f32 { return max(6371.0 * (-d.y + sqrt(d.y * d.y + 2.0 * max(h, 0.0) / 6371.0)), 0.0); }
+// the thin clouds, lowest first: grey sheet, fleece, ripples, veil, threads. colour and how much it hides, at a distance q
+fn grain_at(p: vec2f, h: f32) -> vec4f { return textureSampleLevel(noise, tile, vec3f(p.x, h, p.y), 0.0); }
+fn thin(k: i32, d: vec3f, q: f32, m: f32, glow: vec4f, top: vec3f, sky: vec3f) -> vec4f {
+    let here = u.eye.xz + d.xz * q; let all = moods(here); let slip = u.wind.xz * u.step.y * (1.4 + 0.5 * f32(k)); let p = here - slip; let far = smoothstep(18.0, 55.0, q); var hide = 0.0; var deep = 0.0; var ring = 0.0;
+    let wind = normalize(u.wind.xz + vec2f(1e-4, 0.0)); let c = vec2f(dot(p, wind), dot(p, vec2f(-wind.y, wind.x)));
+    if (k == 0) { let a = all[2].x; let n = grain_at(p / 16.0, 0.2).b * 0.6 + grain_at(c / vec2f(9.0, 3.5), 0.6).b * 0.4; hide = 0.92 * smoothstep(0.72 - 0.62 * a, 1.0 - 0.55 * a, n) * min(a * 3.0, 1.0); deep = 1.5 + 5.0 * n * a; }
+    else if (k == 1) { let a = all[2].y; let mask = grain_at(p / 13.0, 0.45).b; let bend = grain_at(p / 7.0, 0.8).ab * 0.5; let n = mix(grain_at((c + bend) / vec2f(2.2, 3.4), 0.1).r, 0.55, far); let to = mix(grain_at((c + bend) / vec2f(2.2, 3.4) + vec2f(dot(u.sun.xz, wind), dot(u.sun.xz, vec2f(-wind.y, wind.x))) * 0.05, 0.1).r, 0.55, far);
+        hide = 0.85 * smoothstep(0.30, 0.68, n) * smoothstep(0.78 - 0.5 * a, 0.92 - 0.42 * a, mask) * min(a * 4.0, 1.0); deep = max(0.4 + 3.4 * n + 5.0 * (to - n), 0.1); }
+    else if (k == 2) { let a = all[2].z; let mask = grain_at(p / 17.0, 0.3).a; let bend = grain_at(p / 5.0, 0.15).ab * 0.35; let n = mix(grain_at((c + bend) / vec2f(1.5, 2.6), 0.55).g, 0.5, far); hide = 0.42 * smoothstep(0.32, 0.72, n) * smoothstep(0.72 - 0.4 * a, 0.88 - 0.34 * a, mask) * min(a * 4.0, 1.0); deep = 0.5 * n; }
+    else if (k == 3) { let a = all[2].w; hide = a * 0.30 * (0.55 + 0.9 * grain_at(p / 21.0, 0.7).b); deep = 0.3; let off = acos(clamp(m, -1.0, 1.0)); let e = (off - 0.384) / 0.014; let e2 = (off - 0.42) / 0.05; ring = hide * (exp(-e * e) + 0.25 * exp(-e2 * e2) * step(0.384, off)); }
+    else { let a = all[1].w; let bend = (grain_at(p / 37.0, 0.9).ab - 0.5) * vec2f(4.0, 7.0); let w = c + bend; let tuft = grain_at(w / vec2f(15.0, 6.0), 0.35).b; let fibre = mix(grain_at(w / vec2f(17.0, 1.1), 0.65).a * 0.6 + grain_at(w / vec2f(11.0, 0.45), 0.05).b * 0.4, 0.5, far * 0.7); let mask = grain_at(p / 31.0, 0.5).b;
+        hide = 0.60 * a * smoothstep(0.62 - 0.30 * a, 0.85 - 0.12 * a, tuft * 0.55 + mask * 0.45) * (0.15 + 0.85 * smoothstep(0.30, 0.72, fibre)); deep = 0.25; }
+    if (hide <= 0.0) { return vec4f(0.0); }
+    let pearl = vec3f(0.5) + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + hide * 1.8 + m * 5.0)); let shine = mix(vec3f(1.0), 0.45 + 1.1 * pearl, u.more.x * smoothstep(0.55, 0.93, m) * 0.5);
+    let lit = u.light.rgb * (dot(glow, exp(-deep * vec4f(1.0, 0.42, 0.17, 0.07))) * shine + ring * vec3f(3.4, 2.8, 2.5)) + top * (0.35 + 0.45 * exp(-deep * 0.3)); return vec4f(mix(sky, lit, exp(-q * (0.008 + 0.005 * u.light.w))), hide);
+}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id0: vec3u) {
+    let id = vec2u(id0.x, id0.y + u32(u.step.w)); let d = dome_way((vec2f(id) + 0.5) / 2048.0); let sky = textureSampleLevel(clear_, edge_, dome_of(d), 0.0).rgb; let m = dot(d, u.sun.xyz);
+    let top = textureSampleLevel(clear_, edge_, vec2f(0.5), 0.0).rgb * 0.6 + textureSampleLevel(clear_, edge_, vec2f(0.75, 0.5), 0.0).rgb * 0.2 + textureSampleLevel(clear_, edge_, vec2f(0.25, 0.5), 0.0).rgb * 0.2; let under = (u.light.rgb * max(u.sun.y, 0.0) * 0.7 + top) * 0.18;
+    // light that has bounced about in a cloud goes deeper, weaker and more evenly each time
+    var glow = vec4f(0.0); var g = 1.0; var w = 1.0; for (var i = 0; i < 4; i++) { glow[i] = w * mix(lobe(m, 0.8 * g), lobe(m, -0.3 * g), 0.3) * 2.4; g *= 0.55; w *= 0.62; }
+    let grain = fract(52.9829189 * fract(dot(vec2f(id), vec2f(0.06711056, 0.00583715))));
+    var t = max(along(d, 0.35 - u.eye.y), 0.15); let end = min(along(d, 11.6 - u.eye.y), 95.0); var col = vec3f(0.0); var a = 1.0; t += grain * (0.06 + t * 0.008);
+    // rain and dust hang in front, below the clouds
+    let low_end = max(min(along(d, 3.4 - u.eye.y), 45.0), 0.2); let grow = pow(low_end / 0.1, 1.0 / 72.0); var q0 = 0.1;
+    for (var i = 0; i < 72; i++) { let ds = q0 * (grow - 1.0); let q = q0 + ds * grain; q0 += ds; let p = u.eye.xyz + d * q + vec3f(0.0, q * q / 12742.0, 0.0); let w = textureSampleLevel(water, wrap, uvw(p), 0.0).ba; if (w.x + w.y < 0.02) { continue; }
+        let lump = textureSampleLevel(noise, tile, (p - vec3f(u.wind.x, 0.0, u.wind.z) * u.step.y) / 2.5, 0.0).r; let dusty = smoothstep(0.0, 0.35, w.x - 0.6 * (1.0 - lump)) * 2.4;
+        let streak = mix(textureSampleLevel(noise, tile, vec3f(p.x / 1.7, p.y * 0.05 + u.step.y * 0.012, p.z / 1.7), 0.0).b, 0.5, smoothstep(6.0, 16.0, q)); let wet = w.y * smoothstep(0.25, 0.75, streak) * 0.6; let n = dusty + wet; if (n <= 0.0) { continue; }
+        let under_ = textureSampleLevel(depth_, wrap, uvw(p), 0.0).x; let shade = 0.22 + 0.78 * exp(-under_ * 0.22); let earth = (u.light.rgb * (lobe(m, 0.55) * 1.6 + 0.16) * shade + top * 0.45 * (0.4 + 0.9 * lump)) * u.dust.rgb * vec3f(0.80, 0.62, 0.45);
+        let k = 1.0 - exp(-n * ds); let c = mix(sky, mix(u.light.rgb * lobe(m, 0.7) * (0.04 + 0.96 * exp(-under_ * 0.15)) + top * 0.22, earth, dusty / n), exp(-q * (0.012 + 0.008 * u.light.w))); col += a * k * c; a *= 1.0 - k; }
+    let front_ = col; let left = a;
+    if (u.twist.z > 0.0) {
+        let away = vec2f(near_side_(u.twist.x - u.eye.x), near_side_(u.twist.y - u.eye.z)); let flat_ = max(length(d.xz), 1e-3); let mid = dot(away, d.xz) / (flat_ * flat_); let side = abs(away.x * d.z - away.y * d.x) / flat_;
+        if (mid > 0.0 && side < 1.1 && d.y * mid + u.eye.y < 5.0) { for (var i = 0; i < 48; i++) { let q = mid - 1.0 + (f32(i) + grain) / 24.0; if (q < 0.05) { continue; } let p = u.eye.xyz + d * q; let k = 1.0 - exp(-funnel(p) / 24.0 * 1.6);
+            let c = mix(sky, (u.light.rgb * lobe(m, 0.3) * 0.10 + top * 0.16 + under * 0.25) * vec3f(0.36, 0.32, 0.29) * (0.7 + 0.6 * grain_at(vec2f(atan2(p.z - u.twist.y, p.x - u.twist.x) * 0.32 + u.step.y * 0.05 + p.y * 0.6, p.y * 0.4), 0.3).r), exp(-q * (0.006 + 0.004 * u.light.w))); col += a * k * c; a *= 1.0 - k; } }
+    }
+    var reach = array<f32, 5>(along(d, 4.4 - u.eye.y), along(d, 5.3 - u.eye.y), along(d, 8.3 - u.eye.y), along(d, 9.3 - u.eye.y), along(d, 10.2 - u.eye.y)); var sheet = 0;
+    // a grey sheet overhead takes light from what is under it
+    let over_ = moods(u.eye.xz); let dull = exp(-1.2 * over_[2].x - 0.9 * over_[1].z);
+    for (var i = 0; i < 170; i++) {
+        if (t > end || a < 0.01) { break; }
+        while (sheet < 5 && t >= reach[sheet]) { if (reach[sheet] > 0.0) { let c = thin(sheet, d, reach[sheet], m, glow, top, sky); col += a * c.a * c.rgb; a *= 1.0 - c.a; } sheet++; }
+        let wide = 0.09 + t * 0.014; let p = u.eye.xyz + d * t + vec3f(0.0, t * t / 12742.0, 0.0); let e = water_at(p); if (e < 0.05) { t += wide; continue; }
+        var s = body(p, e, 1.0 - smoothstep(18.0, 45.0, t)); if (t < 14.0 && s > -0.05) { s -= 0.10 * (1.0 - t / 14.0) * (1.0 - textureSampleLevel(noise, tile, (p - vec3f(u.wind.x, u.wind.w, u.wind.z) * u.step.y).yzx / 0.7, 0.0).g); } if (s <= 0.0) { t += wide * 0.6; continue; }
+        let ds = 0.028 + t * 0.0062; let k = 1.0 - exp(-u.shape.z * smoothstep(0.0, 0.16, s) * ds); let q = textureSampleLevel(depth_, wrap, uvw(p), 0.0).xy;
+        let sun = dot(glow, exp(-q.x * vec4f(1.0, 0.42, 0.17, 0.07))); let high = saturate((p.y - 0.6) / 5.0);
+        // the hollows between lobes see less of the sky
+        let w_ = p - vec3f(u.wind.x, u.wind.w, u.wind.z) * u.step.y; let bump = textureSampleLevel(noise, tile, w_ / 4.0, 0.0).r * 0.6 + textureSampleLevel(noise, tile, w_.zyx / 1.6 + vec3f(0.31, 0.0, 0.17), 0.0).g * 0.4; let hollow = smoothstep(0.25, 0.85, bump);
+        // thin cloud near the sun splits its light like mother-of-pearl
+        let pearl = vec3f(0.5) + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + s * 2.2 + m * 5.0)); let shine = mix(vec3f(1.0), 0.45 + 1.1 * pearl, u.more.x * smoothstep(0.55, 0.93, m) * exp(-q.x * 0.5) * 0.8);
+        var c = u.light.rgb * mix(dull, 1.0, smoothstep(3.0, 5.0, p.y)) * sun * shine * (0.45 + 0.75 * hollow) + top * (0.12 + 0.68 * exp(-q.y * 0.10)) * mix(0.5, 1.0, high) * (0.25 + 0.95 * hollow) + under * (0.4 + 0.7 * hollow) * (1.0 - high) * exp(-max(p.y - 1.0, 0.0) * 0.8);
+        c = mix(sky, c, exp(-t * (0.012 + 0.011 * u.light.w))); col += a * k * c; a *= 1.0 - k; t += ds;
+    }
+    while (sheet < 5) { if (reach[sheet] > 0.0) { let c = thin(sheet, d, reach[sheet], m, glow, top, sky); col += a * c.a * c.rgb; a *= 1.0 - c.a; } sheet++; }
+    // the last strip above the horizon is all haze
+    a = max(a - 0.02, 0.0) / 0.98; let near = smoothstep(0.002, 0.03, d.y); col = front_ + mix(sky * max(left - a, 0.0) * 0.96, col - front_, near); textureStore(dst, id, vec4f(col + a * sky, a));
+}
+"#
+
+/// What a strike would light up from four places along it in the clouds, worked out before it strikes, so that the flash itself can flicker as fast as it likes.
+const FLASH: str = r#"
+@group(0) @binding(8) var dst: texture_storage_2d<rgba16float, write>;
+fn along(d: vec3f, h: f32) -> f32 { return max(6371.0 * (-d.y + sqrt(d.y * d.y + 2.0 * max(h, 0.0) / 6371.0)), 0.0); }
+fn thick(p: vec3f) -> f32 { let e = water_at(p); if (e < 0.05) { return 0.0; } return smoothstep(0.0, 0.16, body(p, e, 0.0)) * u.shape.z; }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id0: vec3u) {
+    let id = vec2u(id0.x, id0.y + u32(u.step.w) / 4u); let d = dome_way((vec2f(id) + 0.5) / 512.0); let here = (u.bolt.xyz + u.bolt_to.xyz) * 0.5; let mid = max(dot(here - u.eye.xyz, d), 0.0); let wide = 8.0 + length(u.bolt_to.xyz - u.bolt.xyz) * 0.5;
+    var t = max(along(d, 0.35 - u.eye.y), max(mid - wide, 0.15)); let end = min(along(d, 11.6 - u.eye.y), mid + wide); var o = vec4f(0.0); var a = 1.0;
+    for (var i = 0; i < 90; i++) { if (t > end || a < 0.01) { break; } let ds = 0.10 + t * 0.006; let p = u.eye.xyz + d * t; let n = thick(p); if (n > 0.0) {
+        let k = 1.0 - exp(-n * ds); for (var l = 0; l < 4; l++) { let v = mix(u.bolt.xyz, u.bolt_to.xyz, f32(l) / 3.0) - p; let r = length(v); if (r > 9.0) { continue; } var x = 0.0; for (var j = 0; j < 3; j++) { x += thick(p + v * (f32(j) + 0.5) / 3.0); } x *= r / 3.0;
+            o[l] += a * k * (exp(-x * 0.35) + 0.35 * exp(-x * 0.05)) / (0.25 + r * r) * exp(-t * 0.02); } a *= 1.0 - k; } t += ds; }
+    textureStore(dst, id, o);
+}
+"#
+
+/// A small, soft copy of the sky as shown now: what far things fade into.
+const SOFTEN: str = r#"
+@group(0) @binding(1) var one: texture_2d<f32>; @group(0) @binding(2) var two: texture_2d<f32>; @group(0) @binding(3) var edge_: sampler; @group(0) @binding(4) var dst: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+    var o = vec4f(0.0); for (var i = 0; i < 64; i++) { let q = (vec2f(id.xy) + (vec2f(vec2i(i & 7, i >> 3)) + 0.5) - 3.5) / 64.0; o += mix(textureSampleLevel(one, edge_, q, 0.0), textureSampleLevel(two, edge_, q, 0.0), u.more.w); }
+    textureStore(dst, id.xy, o / 64.0);
+}
+"#
+
+/// Light on the ground under the clouds, for the whole box, following slowly.
+const UNDER: str = r#"
+@group(0) @binding(1) var depth_: texture_3d<f32>; @group(0) @binding(2) var wrap: sampler; @group(0) @binding(3) var was: texture_2d<f32>; @group(0) @binding(4) var dst: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+    let uv = (vec2f(id.xy) + 0.5) / 256.0; let a = exp(-0.45 * textureSampleLevel(depth_, wrap, vec3f(uv.x, 0.06, uv.y), 0.0).x); let over_ = moods((uv - 0.5) * 24.0)[2]; let b = textureLoad(was, id.xy, 0).x; textureStore(dst, id.xy, vec4f(mix(b, a * exp(-1.3 * over_.x - 0.25 * over_.y - 0.12 * over_.w), u.more.z)));
+}
+"#
+
+/// The light of the whole sky and of the ground below it as a slope and a mean for each colour.
+const SUM_UP: str = r#"
+@group(0) @binding(1) var soft_: texture_2d<f32>; @group(0) @binding(2) var under_: texture_2d<f32>; @group(0) @binding(3) var<storage, read_write> sum: array<vec4f, 3>;
+var<workgroup> part: array<mat3x4f, 64>;
+var<workgroup> open_: array<f32, 64>;
+@compute @workgroup_size(64) fn main(@builtin(local_invocation_index) me: u32) {
+    var m = mat3x4f(); var lit = 0.0; let i = vec2i(vec2u(me & 7u, me >> 3u)) * 4;
+    for (var k = 0; k < 16; k++) { let q = i + vec2i(k & 3, k >> 2); let y = 1.0 - (f32(q.y * 32 + q.x) + 0.5) / 1024.0; let a = f32(q.y * 32 + q.x) * 2.3999632; let r = sqrt(1.0 - y * y); let d = vec3f(cos(a) * r, y, sin(a) * r);
+        let c = textureLoad(soft_, vec2i(clamp(dome_of(d) * 64.0, vec2f(0.0), vec2f(63.0))), 0).rgb; let w = vec4f(d * 3.0, 1.0) / 2048.0; m += mat3x4f(w * c.r, w * c.g, w * c.b); lit += textureLoad(under_, q * 8, 0).x / 1024.0; }
+    part[me] = m; open_[me] = lit; workgroupBarrier(); if (me != 0u) { return; }
+    for (var k = 1; k < 64; k++) { m += part[k]; lit += open_[k]; }
+    // what comes up from the ground: a fifth of all that falls on it
+    let fall = vec3f(dot(m[0], vec4f(0.0, 0.6667, 0.0, 1.0)), dot(m[1], vec4f(0.0, 0.6667, 0.0, 1.0)), dot(m[2], vec4f(0.0, 0.6667, 0.0, 1.0))); let g = (fall + u.light.rgb * max(u.sun.y, 0.0) * lit) * vec3f(0.20, 0.185, 0.165); let w = vec4f(0.0, -0.75, 0.0, 0.5);
+    sum[0] = m[0] + w * g.r; sum[1] = m[1] + w * g.g; sum[2] = m[2] + w * g.b;
+}
+"#
+
+/// What stands behind everything: the picture of the sky, and the sun itself where clouds let it through.
+const SKY_SHOWN: str = r#"
+@group(0) @binding(1) var one: texture_2d<f32>; @group(0) @binding(2) var two: texture_2d<f32>; @group(0) @binding(3) var edge_: sampler; @group(0) @binding(4) var flash_: texture_2d<f32>;
+struct Out { @builtin(position) clip: vec4f, @location(0) at: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let q = vec2f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0); return Out(vec4f(q, 1.0, 1.0), q); }
+fn dice(x: f32) -> f32 { return fract(sin(x * 91.7 + F.clouds.z * 13.1) * 43758.5); }
+fn jag(y: f32) -> f32 { let i = floor(y); return mix(dice(i), dice(i + 1.0), y - i) - 0.5; }
+fn path(y: f32) -> f32 { return jag(y * 1.1) * 1.1 + jag(y * 4.3 + 40.0) * 0.34 + jag(y * 15.0 + 90.0) * 0.09; }
+// a bolt between two places, with branches that give out on the way; between clouds it crawls
+fn bolt(d: vec3f) -> f32 {
+    let kind = F.clouds.w; if (kind < 0.5 || F.flash.w <= 0.0) { return 0.0; }
+    let a = F.flash.xyz; let l = length(F.flash_to.xyz - a); let on = (F.flash_to.xyz - a) / max(l, 1e-3); let mid = a + on * l * 0.5; let off = normalize(cross(on, mid)); let n = cross(off, on); let t = dot(a, n) / dot(d, n);
+    if (dot(d, mid) <= 0.0 || !(t > 0.05 && t < 200.0)) { return 0.0; }
+    let p = d * t - a; let s = dot(p, on); let x = dot(p, off); if (s < 0.0 || s > l || abs(x) > 5.0) { return 0.0; } if (kind > 1.5 && s > F.clouds.y / 0.4 * l) { return 0.0; }
+    let w = 0.014 + t * 0.0007; var o = w * w / (w * w + pow(x - path(s) * min(s * 1.5, 1.0), 2.0));
+    for (var i = 0; i < 5; i++) { let f = f32(i); if (f > 2.0 && kind < 1.5) { break; } let s0 = l * (0.12 + 0.6 * dice(f + 200.0)); let reach = l * (0.14 + 0.24 * dice(f + 300.0)); let run = s - s0; if (run > 0.0 && run < reach) {
+        let c = path(s0) * min(s0 * 1.5, 1.0) + run * select(-1.0, 1.0, dice(f + 400.0) > 0.5) * (0.45 + 0.7 * dice(f + 500.0)) + jag(s * 6.0 + 20.0 * f + 7.0) * 0.35 * min(run * 2.0, 1.0); let v = w * 0.65 * (1.0 - run / reach); o += v * v / (w * w + pow(x - c, 2.0)); } }
+    // both ends are lost in cloud, the ground end is not
+    return o * smoothstep(0.0, 0.5, s) * select(1.0, smoothstep(0.0, 0.5, l - s), kind > 1.5);
+}
+fn behind(i: Out) -> vec4f {
+    let d = normalize(F.ahead.xyz + F.side.xyz * i.at.x + F.up.xyz * i.at.y); let h = normalize(vec3f(d.x, max(d.y, 0.003), d.z)); let q = h / (abs(h.x) + h.y + abs(h.z)); let uv = vec2f(q.x + q.z, q.x - q.z) * 0.5 + 0.5;
+    let c = mix(textureSampleLevel(one, edge_, uv, 0.0), textureSampleLevel(two, edge_, uv, 0.0), F.clouds.x); let off = acos(min(dot(d, F.sun.xyz), 1.0));
+    let lamps = select(vec4f(0.4, 0.3, 0.2, 0.1), smoothstep(vec4f(0.0), vec4f(0.08), vec4f(F.clouds.y) - vec4f(0.0, 0.13, 0.27, 0.40)) * 0.45, F.clouds.w > 1.5); let flash = (dot(textureSampleLevel(flash_, edge_, uv, 0.0), lamps) * 9.0 + bolt(d) * mix(0.25, 1.0, c.a) * 14.0) * F.flash.w * vec3f(0.72, 0.80, 1.0);
+    return vec4f((c.rgb + flash + F.light.rgb * c.a * 30.0 * (1.0 - smoothstep(0.0042, 0.0056, off)) * step(0.0, d.y)) * F.light.w, 1.0);
+}
+"#
+
+/// Light from all round, and the haze, where the sky is only two colours.
+const OPEN_PLAIN: str = r#"
+fn air(d: vec3f) -> vec3f { return mix(F.low.rgb, F.high.rgb, smoothstep(-0.05, 0.35, d.y)); }
+fn open_from(n: vec3f) -> vec3f { return mix(F.ground.rgb, F.sky.rgb, n.y * 0.5 + 0.5); }
+fn open_shine(d: vec3f, r: f32) -> vec3f { return mix(F.ground.rgb, F.sky.rgb, smoothstep(-0.06 - 0.7 * r, 0.05 + 0.4 * r, d.y)) * 1.35; }
+fn open_round() -> mat3x4f { let m = (F.sky.rgb + F.ground.rgb) * 0.5; let k = (F.sky.rgb - F.ground.rgb) * 0.75; return mat3x4f(vec4f(0.0, k.r, 0.0, m.r), vec4f(0.0, k.g, 0.0, m.g), vec4f(0.0, k.b, 0.0, m.b)); }
+fn cloud_shade(p: vec3f) -> f32 { return 1.0; }
+fn open_flash(n: vec3f) -> vec3f { return vec3f(0.0); }
+"#
+
+/// The same from the simulated sky.
+const OPEN_SKY: str = r#"
+@group(0) @binding(15) var haze_map: texture_2d<f32>;
+@group(0) @binding(16) var cloud_map: texture_2d<f32>;
+@group(0) @binding(17) var<uniform> open_sum: array<vec4f, 3>;
+@group(0) @binding(18) var cloud_tile: sampler;
+@group(0) @binding(19) var haze_edge: sampler;
+fn open_seen(d: vec3f) -> vec3f { let h = normalize(vec3f(d.x, max(d.y, 0.01), d.z)); let q = h / (abs(h.x) + h.y + abs(h.z)); return textureSampleLevel(haze_map, haze_edge, vec2f(q.x + q.z, q.x - q.z) * 0.5 + 0.5, 0.0).rgb; }
+fn air(d: vec3f) -> vec3f { return open_seen(d) * F.light.w; }
+fn open_from(n: vec3f) -> vec3f { let d = vec4f(n * 0.6667, 1.0); return max(vec3f(dot(open_sum[0], d), dot(open_sum[1], d), dot(open_sum[2], d)), vec3f(0.0)); }
+fn open_shine(d: vec3f, r: f32) -> vec3f { return mix(mix(open_from(vec3f(0.0, -1.0, 0.0)), open_seen(d), smoothstep(-0.03 - 0.3 * r, 0.03 + 0.3 * r, d.y)), open_from(d), smoothstep(0.1, 0.8, r)); }
+fn open_round() -> mat3x4f { return mat3x4f(open_sum[0], open_sum[1], open_sum[2]); }
+fn cloud_shade(p: vec3f) -> f32 { let q = p * 0.001; let at = q.xz + F.sun.xz / max(F.sun.y, 0.1) * (0.72 - q.y); return textureSampleLevel(cloud_map, cloud_tile, at / 24.0 + 0.5, 0.0).x; }
+// a flash lights everything that faces it
+fn open_flash(n: vec3f) -> vec3f { let v = mix(F.flash.xyz, F.flash_to.xyz, select(0.3, saturate(F.clouds.y * 2.5), F.clouds.w > 1.5)); let r = length(v); return vec3f(0.72, 0.80, 1.0) * F.flash.w * (0.35 + 0.65 * max(dot(n, v / max(r, 0.01)), 0.0)) * 14.0 / (12.0 + r * r); }
+"#
+
+/// Where a spring stands (x, z) and how wide it is (y): six by four places over the box, pushed about.
+priv fn spring(w: Weather, i: u32) -> V3 {
+    let a = std.f32.fract(i.to_f32() * 0.618_034 + 0.13)
+    let b = std.f32.fract(i.to_f32() * 0.414_214 + 0.41)
+    v3((i % 6).to_f32() * 4.0 + a * 3.8 - 12.0, (0.7 + 1.1 * a) * (0.6 + w.mood.cover), (i / 6).to_f32() * 6.0 + b * 5.8 - 12.0)
+}
+/// The two great storms wander slowly.
+priv fn great(w: Weather, i: u64) -> V3 {
+    let f = i.to_f32()
+    v3(4.5 - 13.0 * f + 1.5 * std.f32.sin(w.at * 0.0011 + f), 0.0, 9.5 - 14.0 * f + 1.5 * std.f32.cos(w.at * 0.0013 + f))
+}
+/// The copy of a place that lies nearest, in a world that repeats every 24 km.
+priv fn nearest(x: f32, here: f32) -> f32 { x - std.f32.floor((x - here) / 24.0 + 0.5) * 24.0 }
+
+/// Calls down lightning between two places, in kilometres. kind: 0 inside a cloud, 1 to the ground, 2 from cloud to cloud. It strikes about a turn later.
+pub fn Weather.strike_at(mut w: Weather, kind: u32, a: V3, b: V3) {
+    w.kind = kind
+    w.seed = (w.turns % 97).to_f32()
+    w.bolt = a
+    w.bolt_to = b
+    w.strike = 3
+}
+
+/// How bright the flash is now: three strokes, each fading fast.
+priv fn flash_now(w: Weather, time: f32) -> f32 {
+    if w.strike != 2 { return 0.0 }
+    let t = time - w.struck
+    let o: f32 = 0.0
+    // from cloud to cloud it burns while it crawls, flares once it has arrived, and dies away
+    if w.kind == 2 { return if t < 0.4 { 0.45 + 0.15 * std.f32.sin(t * 90.0) } else { std.f32.exp((0.4 - t) * 6.0) } }
+    for stroke in [[0.0f32, 1.0, 16.0], [0.13, 0.7, 20.0], [0.34, 0.9, 9.0]] {
+        if t >= stroke[0] { o += stroke[1] * std.f32.exp((stroke[0] - t) * stroke[2]) }
+    }
+    o
+}
+
+/// The commands that move the weather on by a frame. pipe, group, buffer, volume: where the weather's own things start in their lists.
+pub fn Scene.weather_step(mut s: Scene, pipe: u32, group: u32, buffer: u32, volume: u32, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let w = s.weather
+    if w.strike == 2 && s.time - w.struck > 1.2 { w.strike = 0 }
+    let warming = w.warm < WARM
+    if w.frame == 0 && !warming {
+        // as much time as the last turn took, so the sky keeps pace with the clock
+        w.dt = std.f32.clamp((s.time - w.began) * w.speed, 0.02, 1.6)
+        w.began = s.time
+    }
+    if w.frame == 0 && !warming {
+        w.turns += 1
+        // a strike is made ready for a whole turn, then let go
+        if w.strike == 3 {
+            w.strike = 1
+        } else if w.strike == 1 {
+            w.strike = 2
+            w.struck = s.time
+        } else if w.strike == 0 {
+            // over one of the springs, if there is a storm there
+            let i = (w.turns * 7) % SPRINGS
+            let a = std.f32.fract(w.turns.to_f32() * 0.569_84)
+            let b = std.f32.fract(w.turns.to_f32() * 0.438_58 + 0.3)
+            let c = spring(w, i)
+            if std.f32.fract(w.turns.to_f32() * 0.754_877 + 0.2) < w.over(c.x, c.z, w.at).storm * 0.45 {
+                let x = nearest(c.x + (a - 0.5) * 3.0, s.camera.eye.x * 0.001)
+                let z = nearest(c.z + (0.5 - a) * 2.0, s.camera.eye.z * 0.001)
+                w.kind = if b < 0.34 { 0 } else if b < 0.68 { 1 } else { 2 }
+                w.seed = (w.turns % 97).to_f32()
+                w.bolt = v3(x, 2.6 + 1.6 * a, z)
+                w.bolt_to = if w.kind == 0 { v3(x + 2.0, 4.5, z - 1.5) } else if w.kind == 1 { v3(x + 1.6 * (b - 0.5), 0.0, z + 1.2 * (a - 0.5)) } else {
+                    // to the next tower
+                    let to = spring(w, (i + (if a < 0.5 { 1u32 } else { 6 })) % SPRINGS)
+                    v3(nearest(to.x, x), 3.4 + 2.4 * b, nearest(to.z, z))
+                }
+                w.strike = 1
+            }
+        }
+    }
+    let under = great(w, 0)
+    // the tornado grows, stands and dies away again
+    w.twist = std.f32.clamp((std.f32.sin(w.at * 0.021 + 0.4) + 0.35) * 1.4, 0.0, 1.0) * std.f32.min(1.0, w.over(under.x - 2.3, under.z - 2.8, w.at).storm * 2.0)
+    let first = w.warm == 0
+    let from = at.d
+    put4(mut data, mut at, v3(w.dt, w.at, if w.frame >= 2 { (w.frame - 2).to_f32() * 16.0 } else { 0.0 }), (w.frame * (DOME / TURN)).to_f32())
+    put4(mut data, mut at, v3(w.strange, w.mood.cover, if w.warm <= WARM { 1.0 } else { 0.06 }), w.frame.to_f32() / TURN.to_f32())
+    put4(mut data, mut at, s.sun.from, 0.0)
+    let here = w.over(s.camera.eye.x * 0.001, s.camera.eye.z * 0.001, w.at)
+    put4(mut data, mut at, s.sun.colour, w.haze * (1.0 + 1.5 * here.dust + 0.5 * here.rain))
+    put4(mut data, mut at, v3(0.60, 0.20, 16.0), 0.0)
+    put4(mut data, mut at, v3(0.0052, 0.00045, 0.035), 0.0050)
+    put4(mut data, mut at, w.wind.mul(0.001), 0.006)
+    put4(mut data, mut at, s.camera.eye.mul(0.001), 0.0)
+    put4(mut data, mut at, w.dust, 0.0)
+    put4(mut data, mut at, w.pale, 0.0)
+    put4(mut data, mut at, v3(under.x - 2.3, under.z - 2.8, w.twist), 0.0)
+    put4(mut data, mut at, w.bolt, 0.0)
+    put4(mut data, mut at, w.bolt_to, 0.0)
+    put4(mut data, mut at, front(w, w.at), 0.0)
+    for i in 0u32..8 {
+        let m = mood_slot(w, i)
+        put4(mut data, mut at, v3(m.cover, m.storm, m.dust), m.rain)
+        put4(mut data, mut at, v3(m.stratus, m.lumpy, m.nimbo), m.cirrus)
+        put4(mut data, mut at, v3(m.alto, m.fleece, m.ripple), m.veil)
+    }
+    for i in 0u64..2 {
+        let g = great(w, i)
+        put4(mut data, mut at, v3(g.x, g.z, 3.6 - i.to_f32() * 0.6), (if i == 0 { 0.055 } else { -0.045 }) * w.strange)
+    }
+    for i in 0u32..6 {
+        let f = i.to_f32()
+        put4(mut data, mut at, v3(1.3 + f * 1.25, std.f32.fract(f * 0.381_966 + 0.1) * 24.0 - 12.0, 0.75 + 0.13 * f), (if i % 4 < 2 { 0.055 + 0.010 * f } else { -0.050 - 0.010 * f }) * w.strange)
+    }
+    for i in 0u32..SPRINGS {
+        let pulse = 0.62 + 0.38 * std.f32.sin(w.at * 0.0085 * (1.0 + 0.13 * (i % 5).to_f32()) + i.to_f32() * 1.9)
+        let c = spring(w, i)
+        let on = std.f32.clamp(w.over(c.x, c.z, w.at).cover * 30.0 + 5.0 - ((i * 7) % SPRINGS).to_f32(), 0.0, 1.0)
+        put4(mut data, mut at, v3(c.x, c.z, c.y), on * pulse)
+    }
+    op(mut cmd, mut at, [1, buffer, 0, from.to_u32(), (at.d - from).to_u32()])
+    op(mut cmd, mut at, [10, 6])
+    if first { op(mut cmd, mut at, [3, pipe, 4, 0, group, 11, 32, 32, 32]) }
+    let steps: u32 = if warming { 24 } else { 1 }
+    for _ in 0..steps {
+        if warming || w.frame == 0 {
+            op(mut cmd, mut at, [3, pipe + 1, 4, 0, group + 1 + w.cur, 11, 24, 12, 24, 3, pipe + 2, 4, 0, group + 3, 11, 24, 12, 24, 3, pipe + 3])
+            for i in 0u32..12 { op(mut cmd, mut at, [4, 0, group + 4 + i % 2, 11, 24, 12, 24]) }
+        }
+        if warming || w.frame == 1 {
+            op(mut cmd, mut at, [3, pipe + 3])
+            for i in 0u32..12 { op(mut cmd, mut at, [4, 0, group + 4 + i % 2, 11, 24, 12, 24]) }
+            op(mut cmd, mut at, [3, pipe + 4, 4, 0, group + 6, 11, 24, 12, 24, 3, pipe + 5, 4, 0, group + 7 + w.cur, 11, 48, 24, 48])
+        }
+        if warming {
+            w.cur = 1 - w.cur
+            w.at += w.dt
+        }
+    }
+    if warming {
+        w.warm += 1
+        // the last of them draws everything once, whole
+        if w.warm == WARM { op(mut cmd, mut at, [3, pipe + 6, 4, 0, group + 9 + w.cur, 11, 32, 16, 32, 3, pipe + 7, 4, 0, group + 11, 11, 16, 16, 1, 3, pipe + 8, 4, 0, group + 12 + w.cur * 3, 11, 256, 256, 1, 4, 0, group + 13 + w.cur * 3, 11, 256, 256, 1]) }
+        w.began = s.time
+    } else {
+        if w.frame == 0 { op(mut cmd, mut at, [3, pipe + 7, 4, 0, group + 11, 11, 16, 16, 1]) }
+        if w.frame >= 2 && w.frame < 10 { op(mut cmd, mut at, [3, pipe + 6, 4, 0, group + 9 + 1 - w.cur, 11, 32, 16, 4]) }
+        op(mut cmd, mut at, [3, pipe + 8, 4, 0, group + 12 + w.cur * 3 + w.next, 11, 256, DOME / TURN / 8, 1])
+        if w.warm == WARM { w.warm += 1 }
+    }
+    if !warming && w.strike == 1 { op(mut cmd, mut at, [3, pipe + 12, 4, 0, group + 24 + w.cur, 11, 64, 4, 1]) }
+    // shown: the two pictures after next, in order
+    op(mut cmd, mut at, [3, pipe + 9, 4, 0, group + 18 + w.next, 11, 8, 8, 1, 3, pipe + 10, 4, 0, group + 21 + w.cur, 11, 32, 32, 1, 7])
+    op(mut cmd, mut at, [13, volume + 16, volume + 15, 0, 10, 7, 3, pipe + 11, 4, 0, group + 23, 11, 1, 1, 1, 7])
+    if !warming {
+        w.frame += 1
+        if w.frame == TURN {
+            w.frame = 0
+            w.at += w.dt
+            w.cur = 1 - w.cur
+            w.next = (w.next + 1) % 3
+        }
+    }
+    s.weather = w
+}
+
+/// The weather's textures: 0, 1 velocity, 2, 3 pressure, 4 what piles up, 5, 6 water, 7, 8 depth of cloud, 9 noise, 10 to 12 the sky, 13 clear sky,
+/// 14 the soft sky, 15 light under the clouds, 16 the same being made, 17 what a flash lights.
+const WEATHER_VOLUMES: str = "[96,48,96],[96,48,96],[96,48,96,\"r32float\"],[96,48,96,\"r32float\"],[96,48,96,\"r32float\"],[192,96,192],[192,96,192],[128,64,128],[128,64,128],[128,128,128,\"rgba8unorm\"],[$DOME,$DOME,0],[$DOME,$DOME,0],[$DOME,$DOME,0],[128,128,0],[64,64,0],[256,256,0],[256,256,0],[512,512,0]"
+
+priv fn weather_shaders() -> [str; 13] {
+    [NOISE.clone(), "$AIR$MOODS$SHAPES$FLOW", "$NEXT_TO$PILE", "$NEXT_TO$PRESS", "$NEXT_TO$SETTLE", "$AIR$MOODS$SHAPES$WATER", "$AIR$CLOUD$DEPTH", "$AIR$CLEAR", "$AIR$MOODS$CLOUD$PAINT_SKY", "$AIR$SOFTEN", "$AIR$MOODS$UNDER", "$AIR$SUM_UP", "$AIR$CLOUD$FLASH"]
+}
+
+/// What each of the weather's programs is given, in the order weather_step counts them, each with a comma before it.
+priv fn weather_groups(mut o: std.bytes.Bytes, p: u64, b: u64, v: u64) {
+    let u = "[\"buffer\",$b]"
+    o.push_str(",[$p,0,[[\"volume\",${v + 9}]]]")
+    for c in 0u64..2 { o.push_str(",[${p + 1},0,[$u,[\"wrap\",0],[\"volume\",$v],[\"volume\",${v + 5 + c}],[\"volume\",${v + 9}],[\"tile\",0],[\"volume\",${v + 1}]]]") }
+    o.push_str(",[${p + 2},0,[[\"volume\",${v + 1}],[\"volume\",${v + 4}]]]")
+    for c in 0u64..2 { o.push_str(",[${p + 3},0,[[\"volume\",${v + 2 + c}],[\"volume\",${v + 4}],[\"volume\",${v + 3 - c}]]]") }
+    o.push_str(",[${p + 4},0,[[\"volume\",${v + 2}],[\"volume\",${v + 1}],[\"volume\",$v]]]")
+    for c in 0u64..2 { o.push_str(",[${p + 5},0,[$u,[\"wrap\",0],[\"volume\",$v],[\"volume\",${v + 5 + c}],[\"volume\",${v + 9}],[\"tile\",0],[\"volume\",${v + 6 - c}]]]") }
+    for c in 0u64..2 { o.push_str(",[${p + 6},0,[$u,[\"wrap\",0],[\"volume\",${v + 5 + c}],[\"volume\",${v + 9}],[\"tile\",0],[\"volume\",${v + 7 + c}]]]") }
+    o.push_str(",[${p + 7},0,[$u,[\"volume\",${v + 13}]]]")
+    for c in 0u64..2 {
+        for k in 0u64..3 { o.push_str(",[${p + 8},0,[$u,[\"wrap\",0],[\"volume\",${v + 5 + c}],[\"volume\",${v + 9}],[\"tile\",0],[\"volume\",${v + 7 + c}],[\"volume\",${v + 13}],[\"edge\",0],[\"volume\",${v + 10 + k}]]]") }
+    }
+    for k in 0u64..3 { o.push_str(",[${p + 9},0,[$u,[\"volume\",${v + 10 + (k + 1) % 3}],[\"volume\",${v + 10 + (k + 2) % 3}],[\"edge\",0],[\"volume\",${v + 14}]]]") }
+    for c in 0u64..2 { o.push_str(",[${p + 10},0,[$u,[\"volume\",${v + 7 + c}],[\"wrap\",0],[\"volume\",${v + 15}],[\"volume\",${v + 16}]]]") }
+    o.push_str(",[${p + 11},0,[$u,[\"volume\",${v + 14}],[\"volume\",${v + 15}],[\"buffer\",${b + 1}]]]")
+    for c in 0u64..2 { o.push_str(",[${p + 12},0,[$u,[\"wrap\",0],[\"volume\",${v + 5 + c}],[\"volume\",${v + 9}],[\"tile\",0],[\"volume\",${v + 17},8]]]") }
+    for k in 0u64..3 { o.push_str(",[2,0,[[\"buffer\",0],[\"volume\",${v + 10 + (k + 1) % 3}],[\"volume\",${v + 10 + (k + 2) % 3}],[\"edge\",0],[\"volume\",${v + 17}]]]") }
+}

@@ -15,7 +15,7 @@ const CELL_BYTES: u32 = 20
 const EVEN: str = r#"
 struct Round { none: f32 }
 fn round_at(p: vec3f, n: vec3f) -> Round { return Round(0.0); }
-fn round_from(q: Round, n: vec3f) -> vec3f { return mix(F.ground.rgb, F.sky.rgb, n.y * 0.5 + 0.5); }
+fn round_from(q: Round, n: vec3f) -> vec3f { return open_from(n); }
 fn round_tint(q: Round, d: vec3f) -> vec3f { return vec3f(1.0); }
 "#
 
@@ -26,9 +26,9 @@ const BOUNCED: str = r#"
 @group(0) @binding(7) var bounce_b: texture_3d<f32>;
 @group(0) @binding(8) var bounce_known: texture_3d<f32>;
 struct Round { r: vec4f, g: vec4f, b: vec4f }
-fn round_open() -> Round { let m = (F.sky.rgb + F.ground.rgb) * 0.5; let k = (F.sky.rgb - F.ground.rgb) * 0.75; return Round(vec4f(0.0, k.r, 0.0, m.r), vec4f(0.0, k.g, 0.0, m.g), vec4f(0.0, k.b, 0.0, m.b)); }
+fn round_open() -> Round { let m = open_round(); return Round(m[0], m[1], m[2]); }
 fn round_from(q: Round, n: vec3f) -> vec3f { let d = vec4f(n * 0.6667, 1.0); return max(vec3f(dot(q.r, d), dot(q.g, d), dot(q.b, d)), vec3f(0.0)); }
-fn round_tint(q: Round, d: vec3f) -> vec3f { return clamp(round_from(q, d) / max(mix(F.ground.rgb, F.sky.rgb, d.y * 0.5 + 0.5), vec3f(1e-4)), vec3f(0.0), vec3f(2.0)); }
+fn round_tint(q: Round, d: vec3f) -> vec3f { return clamp(round_from(q, d) / max(open_from(d), vec3f(1e-4)), vec3f(0.0), vec3f(2.0)); }
 // how far a point can see one way, from a mean (w) and a slope; w 0: the point is of no use
 fn round_sight(k: vec4f, d: vec3f) -> f32 { return k.w + dot(k.xyz, d); }
 fn round_at(p: vec3f, n: vec3f) -> Round {
@@ -128,7 +128,7 @@ fn cell_at(i: u32) -> Cell {
 }
 fn lit_cell(k: Cell, p: vec3f, n: vec3f, l: u32) -> vec3f {
     var light = round_from(round_near(p, n, l), n); let nl = dot(n, F.sun.xyz);
-    if (nl > 0.0) { if (!walk(p + (n * 1.3 + F.sun.xyz * 0.5) * F.grid[l].w, F.sun.xyz, l).hit) { light += F.light.rgb * nl; } }
+    if (nl > 0.0) { if (!walk(p + (n * 1.3 + F.sun.xyz * 0.5) * F.grid[l].w, F.sun.xyz, l).hit) { light += F.light.rgb * nl * cloud_shade(p); } }
     return k.colour * light + k.glow;
 }
 "#
@@ -164,7 +164,7 @@ fn look_about(k: vec3i, mine: bool, me: u32) {
     if (good) { for (var i = i32(me); i < LINES; i += 64) {
         let y = 1.0 - (f32(i) * 2.0 + 1.0) / f32(LINES); let a = f32(i) * 2.3999632; let q = sqrt(1.0 - y * y); let d = vec3f(cos(a) * q, y, sin(a) * q); var c = vec3f(0.0);
         let h = walk(p, d, l); sight += vec4f(d * 3.0, 1.0) * min(select(2.0, h.t / gap, h.hit), 2.0) / f32(LINES);
-        if (!h.hit) { c = max(vec3f(sky.r.w + sky.r.y * d.y, sky.g.w + sky.g.y * d.y, sky.b.w + sky.b.y * d.y), vec3f(0.0)); }
+        if (!h.hit) { let e = vec4f(d, 1.0); c = max(vec3f(dot(sky.r, e), dot(sky.g, e), dot(sky.b, e)), vec3f(0.0)); }
         else {
             let j = index_of(h.l, h.at); let v = lamps[j];
             if (v.y >= 0x80000000u) {

@@ -13,7 +13,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const given = (await Promise.all(loads)).flatMap(b => { const p = room(Math.max(1, b.byteLength)); new Uint8Array(x.memory.buffer, p, b.byteLength).set(new Uint8Array(b)); return [p, b.byteLength]; });
   const h = x[app + '_new'](...given, ...args), textAt = room(262144), n = x[app + '_start'](h, textAt, 262144), S = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, textAt, n)));
   const words = 65536, cmdAt = room(words * 4), dataAt = room(data * 4);
-  const buffers = S.buffers.map(([size, use]) => dev.createBuffer({ size, usage: GPUBufferUsage[use.toUpperCase()] | GPUBufferUsage.COPY_DST }));
+  const buffers = S.buffers.map(([size, use]) => dev.createBuffer({ size, usage: use.split('+').reduce((a, u) => a | GPUBufferUsage[u.toUpperCase()], GPUBufferUsage.COPY_DST) }));
   const files = await Promise.all(S.files.map(([url, format, size, layers, mips, at]) => loadFile(dev, base + url, format, size, layers, mips, at)));
   const glow = want.includes('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float'; for (const s of S.screens) if (s[0] === 'rgba16float') s[0] = glow;   // half the size where the card can draw to it
   const shaders = S.shaders.map(code => dev.createShaderModule({ code }));
@@ -27,15 +27,15 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
     lit: (m, i) => ({ vertex: { module: m, buffers: S.levelled[i - 3] ? [...verts, extra] : verts }, fragment: { module: m, targets: light }, ...solid, ...four_ }),
     corner: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rg16float' }] } }), cells: m => ({ vertex: { module: m, buffers: verts }, fragment: { module: m, targets: [{ format: 'r8unorm', writeMask: 0 }] } }) };
   const pipes = await Promise.all(shaders.map((module, i) => S.roles[i] === 'compute' ? dev.createComputePipelineAsync({ layout: 'auto', compute: { module } }) : dev.createRenderPipelineAsync({ layout: 'auto', ...make[S.roles[i]](module, i) })));
-  const T3 = GPUTextureUsage, volumes = S.volumes.map((size, i) => dev.createTexture({ size, dimension: '3d', format: 'rgba16float', usage: i < 4 ? T3.TEXTURE_BINDING | T3.COPY_DST : T3.STORAGE_BINDING | T3.COPY_SRC }));
-  const samplers = { compare: dev.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' }), smooth: dev.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 }) };
+  const T3 = GPUTextureUsage, volumes = S.volumes.map(([w, h, d, format = 'rgba16float']) => dev.createTexture({ size: [w, h, d || 1], dimension: d ? '3d' : '2d', format, usage: T3.TEXTURE_BINDING | T3.STORAGE_BINDING | T3.COPY_DST | T3.COPY_SRC }));
+  const samplers = { compare: dev.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' }), smooth: dev.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 }), ...Object.fromEntries([['wrap', 'repeat', 'clamp-to-edge'], ['tile', 'repeat', 'repeat'], ['edge', 'clamp-to-edge', 'clamp-to-edge']].map(([k, a, b]) => [k, dev.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: a, addressModeV: b, addressModeW: a })])) };
   let screens = [], groups = [], W = 0, H = 0;
   const resize = () => {
     const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; x[app + '_size']?.(h, W, H); screens.forEach(t => t.destroy());
     screens = S.screens.map(([f, size, count, layers = 1]) => dev.createTexture({ size: size > 0 ? [size, size, layers] : size < 0 ? [Math.ceil(w / 2), Math.ceil(hh / 2)] : [w, hh], format: f, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !(S.corners && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
     groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'shadow' ? screens[i].createView({ dimension: '2d-array' }) : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
   };
-  const timing = want.includes('timestamp-query') && { set: dev.createQuerySet({ type: 'timestamp', count: 12 }), buf: dev.createBuffer({ size: 96, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), free: [] };
+  const timing = want.includes('timestamp-query') && { set: dev.createQuerySet({ type: 'timestamp', count: 14 }), buf: dev.createBuffer({ size: 112, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), free: [] };
   const stats = { move: 0, blood: 0, play: 0, gpu: 0, shade: 0, main: 0, film: 0, drawn: 0, commands: 0 };
   const frame = t => {
     resize(); const z = performance.now(); x[app + '_move'](h, t); const a = performance.now(), count = x[app + '_frame'](h, t, W / H, cmdAt, words, dataAt, data), b = performance.now(), mem = x.memory.buffer, C = new Uint32Array(mem, cmdAt, count + 1), enc = dev.createCommandEncoder();
@@ -53,7 +53,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
       case 6: if (ordered) pass.drawIndexed(C[i], C[i + 1], 0, 0, C[i + 2]); else pass.draw(C[i], C[i + 1], 0, C[i + 2]); i += 3; break;
       case 8: pass.setIndexBuffer(buffers[C[i++]], 'uint32'); ordered = true; break;
       case 9: pass.draw(C[i++]); break;
-      case 10: { const p = C[i++]; pass = enc.beginComputePass(timing ? { timestampWrites: { querySet: timing.set, beginningOfPassWriteIndex: p * 2, endOfPassWriteIndex: p * 2 + 1 } } : {}); break; }
+      case 10: { const p = C[i++]; pass = enc.beginComputePass(timing && p < 7 ? { timestampWrites: { querySet: timing.set, beginningOfPassWriteIndex: p * 2, endOfPassWriteIndex: p * 2 + 1 } } : {}); break; }
       case 11: pass.dispatchWorkgroups(C[i], C[i + 1], C[i + 2]); i += 3; break;
       case 12: enc.clearBuffer(buffers[C[i]], C[i + 1], C[i + 2]); i += 3; break;
       case 13: { const a = volumes[C[i]]; enc.copyTextureToTexture({ texture: a }, { texture: volumes[C[i + 1]], origin: [0, C[i + 2], 0] }, [a.width, a.height, a.depthOrArrayLayers]); i += 3; break; }
@@ -63,9 +63,9 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
       default: throw Error('bad command at ' + (i - 1));
     }
     let read = null;
-    if (timing && (read = timing.free.pop() ?? (timing.made = (timing.made ?? 0) + 1, timing.made < 6 ? dev.createBuffer({ size: 96, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null))) { enc.resolveQuerySet(timing.set, 0, S.volumes.length ? 12 : S.corners ? 8 : 6, timing.buf, 0); enc.copyBufferToBuffer(timing.buf, 0, read, 0, 96); }
+    if (timing && (read = timing.free.pop() ?? (timing.made = (timing.made ?? 0) + 1, timing.made < 6 ? dev.createBuffer({ size: 112, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null))) { enc.resolveQuerySet(timing.set, 0, S.volumes.length ? 14 : S.corners ? 8 : 6, timing.buf, 0); enc.copyBufferToBuffer(timing.buf, 0, read, 0, 112); }
     dev.queue.submit([enc.finish()]);
-    if (read) read.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(read.getMappedRange()); const ms = (a, b) => Number(q[b] - q[a]) / 1e6; stats.gpu = ms(0, 5); stats.shade = ms(0, 1); stats.main = ms(2, 3); stats.film = ms(4, 5); if (S.corners) stats.corner = ms(6, 7); if (S.volumes.length) { stats.cells = ms(8, 9); stats.bounce = ms(10, 11); } read.unmap(); timing.free.push(read); });
+    if (read) read.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(read.getMappedRange()); const ms = (a, b) => Number(q[b] - q[a]) / 1e6; stats.gpu = ms(0, 5); stats.shade = ms(0, 1); stats.main = ms(2, 3); stats.film = ms(4, 5); if (S.corners) stats.corner = ms(6, 7); if (S.volumes.length) { stats.cells = ms(8, 9); stats.bounce = ms(10, 11); stats.sky = ms(12, 13); } read.unmap(); timing.free.push(read); });
     stats.move = a - z; stats.blood = b - a; stats.play = performance.now() - b; stats.drawn = C[count]; stats.commands = count; return stats;
   };
   resize(); return { frame, stats, dev, x, h, memory: () => x.memory.buffer.byteLength };

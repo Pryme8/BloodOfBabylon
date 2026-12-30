@@ -48,7 +48,7 @@ test "a still crowd is sent once and drawn only when in view" {
     let two = s.frame(0.0, 1.6, mut cmd, mut data)
     assert s.drawn == 3
     // only the frame's own numbers are left to send
-    assert two.d == 88
+    assert two.d == 100
     assert one.d > two.d
     s.camera.ahead = v3(0.0, 0.0, -1.0)
     let _ = s.frame(0.0, 1.6, mut cmd, mut data)

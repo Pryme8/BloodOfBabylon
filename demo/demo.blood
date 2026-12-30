@@ -24,7 +24,7 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
 /// detail. 4: balls with the same level twice, so that a change must not show at all.
 /// 5: a yard with coloured walls and a covered walk, lit with bounced light. 6: the same without. 7 and 8: the same two
 /// with no shine and no haze, to hold against a picture worked out by brute force. 9: a city of plain
-/// blocks two kilometres across, with shadows all the way. 10: the same with shadows close by only.
+/// blocks two kilometres across, with shadows all the way. 10: the same with shadows close by only. 11: the same city under a strange simulated sky. 12: under an earthly one.
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
@@ -82,7 +82,22 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
         s.camera = bob.Camera { eye: bob.v3(8.0, 58.0, -70.0), ahead: bob.v3(0.0, -0.16, 1.0).unit(), fov: 0.95, near: 0.5, far: 6000.0 }
         s.air.thick = 0.0007
         s.sun.reach = 60.0
-        if kind == 9 { s.shadows = 1600.0 }
+        if kind != 10 { s.shadows = 1600.0 }
+        if kind >= 11 {
+            s.weather.on = true
+            s.air.thick = 0.00022
+            s.sun.from = bob.v3(-0.30, 0.34, 0.86).unit()
+            s.camera.ahead = bob.v3(0.12, 0.20, 1.0).unit()
+            s.camera.fov = 1.15
+        }
+        if kind == 11 {
+            s.weather.strange = 1.0
+            s.weather.volatile = 1.0
+            s.weather.pale = bob.v3(0.0105, 0.0190, 0.0215)
+            s.weather.dust = bob.v3(1.0, 0.62, 0.40)
+            s.sun.colour = bob.v3(3.0, 1.75, 0.95)
+            s.sun.from = bob.v3(-0.45, 0.20, 0.87).unit()
+        }
         return Demo { scene: s, sun_turns: false }
     }
     if kind >= 5 {
@@ -171,6 +186,44 @@ pub fn demo_walk(h: u64, metres: f32) -> u32 {
     let n = r.scene.triangles.to_u32()
     std.hot.box_put(h, move r)
     n
+}
+
+/// Which weather the sky starts with, 0 to 8, and how fast it changes. Before the first frame.
+@export("demo_weather")
+pub fn demo_weather(h: u64, start: f32, volatile: f32) {
+    let r = std.hot.box_take<Demo>(h)
+    r.scene.weather.start = start
+    r.scene.weather.volatile = volatile
+    std.hot.box_put(h, move r)
+}
+
+/// One kind of weather everywhere, 0 to 7 as in Mood.round. Before the first frame.
+@export("demo_mood")
+pub fn demo_mood(h: u64, i: u32) {
+    let r = std.hot.box_take<Demo>(h)
+    r.scene.weather.mood = bob.Mood.round(i)
+    r.scene.weather.volatile = 0.0
+    std.hot.box_put(h, move r)
+}
+
+/// Lightning ahead: 0 inside a cloud, 1 to the ground, 2 from cloud to cloud.
+@export("demo_strike")
+pub fn demo_strike(h: u64, kind: u32) {
+    let r = std.hot.box_take<Demo>(h)
+    let e = r.scene.camera.eye.mul(0.001)
+    if kind == 1 { r.scene.weather.strike_at(1, bob.v3(e.x + 1.0, 2.6, e.z + 6.0), bob.v3(e.x + 0.4, 0.0, e.z + 6.3)) } else if kind == 2 { r.scene.weather.strike_at(2, bob.v3(e.x - 2.6, 1.9, e.z + 6.0), bob.v3(e.x + 3.4, 2.5, e.z + 7.5)) } else { r.scene.weather.strike_at(0, bob.v3(e.x - 1.0, 3.2, e.z + 6.0), bob.v3(e.x + 1.5, 4.5, e.z + 7.0)) }
+    std.hot.box_put(h, move r)
+}
+
+/// Turns the camera: angle from the avenue, angle up, and how wide it sees, in radians.
+@export("demo_look")
+pub fn demo_look(h: u64, turn: f32, up: f32, fov: f32) {
+    let r = std.hot.box_take<Demo>(h)
+    let (s, c) = std.f32.sin_cos(turn)
+    let (u, f) = std.f32.sin_cos(up)
+    r.scene.camera.ahead = bob.v3(s * f, u, c * f)
+    r.scene.camera.fov = fov
+    std.hot.box_put(h, move r)
 }
 
 @export("demo_move")
