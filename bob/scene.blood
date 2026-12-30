@@ -37,7 +37,8 @@ pub struct Sun { from: V3, colour: V3, reach: f32 }
 @derive(Copy)
 pub struct Air { sky: V3, ground: V3, low: V3, high: V3, thick: f32, exposure: f32 }
 
-pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, drawn: u64, hidden: Vec<u32>, beyond: Vec<u32> }
+/// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
+pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, drawn: u64, hidden: Vec<u32>, beyond: Vec<u32>, corners: f32 }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -47,7 +48,7 @@ pub fn Scene.new() -> Scene {
         camera: Camera { eye: v3(0.0, 2.0, -10.0), ahead: v3(0.0, 0.0, 1.0), fov: 0.9, near: 0.3, far: 2000.0 }
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
-        meshes: [], materials: [], crowds: [], drawn: 0, hidden: [], beyond: []
+        meshes: [], materials: [], crowds: [], drawn: 0, hidden: [], beyond: [], corners: 0.0
     }
 }
 
@@ -196,9 +197,9 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     let f = cam.ahead.unit()
     let r = v3(0.0, 1.0, 0.0).cross(f).unit()
     let h = std.f32.tan(cam.fov * 0.5)
-    put4(mut data, mut at, r.mul(h * wide), 0.0)
-    put4(mut data, mut at, f.cross(r).mul(h), 0.0)
-    put4(mut data, mut at, f, 0.0)
+    put4(mut data, mut at, r.mul(h * wide), cam.near * cam.far / (cam.far - cam.near))
+    put4(mut data, mut at, f.cross(r).mul(h), cam.far / (cam.far - cam.near))
+    put4(mut data, mut at, f, s.corners)
     op(mut cmd, mut at, [1, 0, 0, 0, at.d.to_u32()])
     for i in 0..s.meshes.len() {
         if s.meshes[i].sent { continue }
@@ -306,7 +307,12 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     }
     // the sky last, only where nothing else was drawn
     op(mut cmd, mut at, [3, 2, 4, 0, 2, 9, 3])
-    op(mut cmd, mut at, [7, 2, 2, 3, 1, 4, 0, 1, 9, 3, 7])
+    op(mut cmd, mut at, [7])
+    if s.corners > 0.0 {
+        let n = s.materials.len().to_u32()
+        op(mut cmd, mut at, [2, 3, 3, 3 + n, 4, 0, 3 + 2 * n, 9, 3, 7])
+    }
+    op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7])
     at
 }
 
@@ -333,8 +339,12 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     for m in s.materials {
         for n in m.numbers { o.push_str(",[${std.num.max(16, n.len() * 4)},\"storage\"]") }
     }
-    // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour
-    o.push_str("],\"screens\":[[\"depth32float\",$SHADOW,1],[\"rgba16float\",0,4],[\"depth32float\",0,4],[\"rgba16float\",0,1]],\"files\":[")
+    let soft = s.corners > 0.0
+    // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
+    // 6 the corners, half size
+    o.push_str("],\"screens\":[[\"depth32float\",$SHADOW,1],[\"rgba16float\",0,4],[\"depth32float\",0,4],[\"rgba16float\",0,1]")
+    if soft { o.push_str(",[\"rgba16float\",0,4],[\"rgba16float\",0,1],[\"rg16float\",-1,1]") }
+    o.push_str("],\"corners\":$soft,\"files\":[")
     let first = true
     for m in s.materials {
         for p in m.pictures {
@@ -346,14 +356,20 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     o.push_str("],\"shaders\":[")
     std.json.push_str(mut o, "$COMMON$SHADE")
     o.push_str(",")
-    std.json.push_str(mut o, "$FILM")
+    if soft { std.json.push_str(mut o, "$COMMON$DEEP$FILM_TWO$FILM") } else { std.json.push_str(mut o, "$FILM_ONE$FILM") }
     o.push_str(",")
-    std.json.push_str(mut o, "$COMMON$SKY")
+    if soft { std.json.push_str(mut o, "$COMMON$SKY$SKY_TWO") } else { std.json.push_str(mut o, "$COMMON$SKY$SKY_ONE") }
     for m in s.materials {
         o.push_str(",")
-        std.json.push_str(mut o, "$COMMON$LIT${m.wgsl}")
+        if soft { std.json.push_str(mut o, "$COMMON$LIT$LIT_TWO${m.wgsl}") } else { std.json.push_str(mut o, "$COMMON$LIT$LIT_ONE${m.wgsl}") }
     }
-    o.push_str("],\"groups\":[[0,0,[[\"buffer\",0]]],[1,0,[[\"screen\",3]]],[2,0,[[\"buffer\",0]]]")
+    if soft {
+        o.push_str(",")
+        std.json.push_str(mut o, "$COMMON$DEEP$CORNER")
+    }
+    o.push_str("],\"groups\":[[0,0,[[\"buffer\",0]]],[1,0,[")
+    o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
+    o.push_str("]],[2,0,[[\"buffer\",0]]]")
     let file: u64 = 0
     for i in 0..s.materials.len() {
         // the browser refuses a sampler the shader never reads, so only materials with pictures get one
@@ -373,6 +389,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         }
         o.push_str("]]")
     }
+    if soft { o.push_str(",[${3 + s.materials.len()},0,[[\"buffer\",0],[\"screen\",2]]]") }
     o.push_str("]}")
     o
 }

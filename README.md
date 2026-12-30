@@ -9,7 +9,7 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: one sun with shadows, sky and haze, crowds of instances, packed textures, and your own materials in WGSL. What it lacks: smooth
+What it has today: one sun with shadows, soft shadows in corners, sky and haze, crowds of instances, packed textures, and your own materials in WGSL. What it lacks: smooth
 shading, more lights, animation, transparency, loading of model files, and much else Babylon.js has had for years.
 
 ## How it fits together
@@ -66,7 +66,8 @@ To download, compressed: 46 KB for this engine and the scene, 133 KB for the sam
 
 One plain test gateway in three finishes, all from one material of under a hundred lines of WGSL: plates, chipped paint that wears from the edges in,
 rust that runs down from the bolts, and soot. The street at the top is 120 of them. At 1920 x 1080 it takes **0.26 ms** on the graphics card and
-about **0.1 ms** on the processor, on the same machine as above, with 50 MB of textures. There is no Babylon version of this scene to compare with.
+about **0.1 ms** on the processor, on the same machine as above, with 50 MB of textures. The soft shadows in corners, on in these pictures, add
+about **0.13 ms** to that; they are off in the race, since the other engines do not draw them there. There is no Babylon version of this scene to compare with.
 The scene and its textures are not in this repository.
 
 ## Run it

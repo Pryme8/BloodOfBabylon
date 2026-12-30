@@ -54,3 +54,22 @@ test "a still crowd is sent once and drawn only when in view" {
     let _ = s.frame(0.0, 1.6, mut cmd, mut data)
     assert s.drawn == 0
 }
+
+test "corners add one pass and its pictures, and leave a scene without them alone" {
+    let passes: Vec<u64> = []
+    for reach in [0.0f32, 2.0] {
+        let s = Scene.new()
+        s.corners = reach
+        let m = s.mesh(cube())
+        let p = s.material(plain())
+        let c = s.crowd(m, p, 1, false, true)
+        s.crowds[c].list.push(Inst { x: 0.0, y: 0.0, z: 20.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 })
+        let cmd: Vec<u32> = Vec.filled(4096, 0)
+        let data: Vec<f32> = Vec.filled(4096, 0.0)
+        passes.push(s.frame(0.0, 1.6, mut cmd, mut data).c)
+        passes.push(s.start().len())
+    }
+    // PASS 3, PIPE, BIND, FILL, END
+    assert passes[2] == passes[0] + 10
+    assert passes[3] > passes[1]
+}
