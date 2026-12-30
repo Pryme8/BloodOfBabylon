@@ -9,7 +9,7 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: flat and smooth shapes, one sun with shadows, soft shadows in corners, bounced light, sky and haze, crowds of instances, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
+What it has today: flat and smooth shapes, one sun with shadows near and far, soft shadows in corners, bounced light, sky and haze, crowds of instances, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
 more lights, animation, transparency, loading of model files, and much else Babylon.js has had for years.
 
 ## How it fits together
@@ -69,6 +69,13 @@ A mesh says which it is by its normals: the same on all three corners of every f
 normals at one place make a hard edge, like the rims of the tubes. `bob.smooth(corners, crease)` works normals out for shapes that come without them.
 5,000 balls of 528 triangles take about **0.39 ms** on the graphics card either way.
 
+## Shadows, near and far
+![A city of plain blocks two kilometres deep, with shadows across the whole avenue](pictures/city.jpg)
+
+`scene.shadows = 1600.0` lets shadows reach 1,600 m. Four shadow pictures of 2048 pixels, each covering a wider square than the last by the same factor, blend
+into one another, the usual cascades. The two widest are drawn in turn, one a frame, so far shadows of moving things run up to two frames late. In this city of about
+3,000 blocks that costs **0.035 ms** more on the graphics card than shadows close by only (0.054 to 0.089 ms a frame, at 1280 x 720). Left at 0, there is one square as before.
+
 ## Bounced light
 ![A yard with a red and a green wall and a covered walk: on the left with one flat light from the sky, on the right with bounced light](pictures/bounce.jpg)
 
@@ -112,7 +119,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

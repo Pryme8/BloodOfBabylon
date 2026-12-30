@@ -2,7 +2,7 @@
 namespace bob
 
 const COMMON: str = r#"
-struct Frame { view: mat4x4f, shade: mat4x4f, eye: vec4f, sun: vec4f, light: vec4f, sky: vec4f, ground: vec4f, low: vec4f, high: vec4f, side: vec4f, up: vec4f, ahead: vec4f, grid: array<vec4f, 5>, past: vec4f, turn: vec4f }
+struct Frame { view: mat4x4f, shade: mat4x4f, eye: vec4f, sun: vec4f, light: vec4f, sky: vec4f, ground: vec4f, low: vec4f, high: vec4f, side: vec4f, up: vec4f, ahead: vec4f, square: array<vec4f, 4>, grid: array<vec4f, 5>, past: vec4f, turn: vec4f }
 @group(0) @binding(0) var<uniform> F: Frame;
 struct In { @location(0) p: vec4f, @location(1) n: vec4f, @location(2) at: vec4f, @location(3) turn: vec4f, @location(4) own: vec4f }
 fn spin(q: vec4f, p: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, p); return p + t * q.w + cross(q.xyz, t); }
@@ -11,7 +11,8 @@ fn place(i: In) -> vec3f { return i.at.xyz + spin(i.turn, i.p.xyz * i.at.w); }
 "#
 
 const SHADE: str = r#"
-@vertex fn vs(i: In) -> @builtin(position) vec4f { return F.shade * vec4f(place(i), 1.0); }
+@group(0) @binding(1) var<uniform> which: vec4u;
+@vertex fn vs(i: In) -> @builtin(position) vec4f { let q = F.shade * vec4f(place(i), 1.0); let c = F.square[which.x]; return vec4f(q.xy * c.z + c.xy, q.z + c.w, 1.0); }
 "#
 
 /// Behind everything: the same air that far things fade into, so the horizon has no line.
@@ -22,7 +23,7 @@ fn behind(i: Out) -> vec4f { return vec4f(air(normalize(F.ahead.xyz + F.side.xyz
 "#
 
 const LIT: str = r#"
-@group(0) @binding(1) var shadow: texture_depth_2d;
+@group(0) @binding(1) var shadow: texture_depth_2d_array;
 @group(0) @binding(2) var nearer: sampler_comparison;
 @group(0) @binding(3) var smooth_: sampler;
 // p world, n world. lp, ln: the same in the mesh's own space, so marks stay put when it moves. own: the copy's four numbers. foot: size of a pixel on the surface, metres. at: the pixel's place on screen.
@@ -35,14 +36,22 @@ fn hand(i: In) -> Out {
     var o: Out; o.p = place(i); o.clip = F.view * vec4f(o.p, 1.0); o.lp = i.p.xyz * i.at.w; o.own = i.own; keep(i, &o);
     o.a = vec4u(pack2x16snorm(i.turn.xy), pack2x16snorm(i.turn.zw), pack2x16snorm(fold(i.n.xyz)), u32(i.p.w + 0.5) | (u32(i.n.w + 0.5) << 8u)); return o;
 }
+// how much of the sun reaches a place: from the narrowest square it lies in, blended into the next one near the edge
 fn sunlit(p: vec3f, n: vec3f) -> f32 {
-    // a step of one and a half shadow pixels off the surface covers the blur below at any slope, so no other margin is needed
-    let q = F.shade * vec4f(p + n * F.sun.w * 1.5, 1.0); let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
-    // past the edges or the far end of what the sun's picture covers, nothing is known to be in the way
-    if (any(abs(q.xy) > vec2f(0.995)) || q.z >= 1.0) { return 1.0; }
-    // four looks, each already a blend of four neighbours, cover the same three by three patch as nine
-    let e = 0.5 / 2048.0; let z = q.z - 0.00002;
-    return 0.25 * (textureSampleCompareLevel(shadow, nearer, uv + vec2f(-e, -e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(e, -e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(-e, e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(e, e), z));
+    var sum = 0.0; var left = 1.0;
+    for (var k = 0; k < SQUARES; k++) {
+        // a step of one and a half shadow pixels off the surface covers the blur below at any slope, so no other margin is needed
+        let c = F.square[k]; let o = F.shade * vec4f(p + n * (F.sun.w / c.z) * 1.5, 1.0); let q = vec3f(o.xy * c.z + c.xy, o.z + c.w); let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
+        let edge = max(abs(q.x), abs(q.y)); if (edge > 0.995) { continue; }
+        // past the far end of what the sun's picture covers, nothing is known to be in the way
+        var s = 1.0; if (q.z < 1.0) {
+            // four looks, each already a blend of four neighbours, cover the same three by three patch as nine
+            let e = 0.5 / 2048.0; let z = q.z - F.ground.w;
+            s = 0.25 * (textureSampleCompareLevel(shadow, nearer, uv + vec2f(-e, -e), k, z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(e, -e), k, z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(-e, e), k, z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(e, e), k, z));
+        }
+        var w = left; if (k + 1 < SQUARES) { w *= 1.0 - smoothstep(0.88, 0.99, edge); } sum += w * s; left -= w; if (left < 0.001) { break; }
+    }
+    return sum + left;
 }
 fn spot_of(i: Out, turn: vec4f) -> Spot {
     var s: Spot; s.at = i.clip.xy; s.p = i.p; s.lp = i.lp; s.ln = normal(i); s.n = spin(turn, s.ln); s.own = i.own; s.part = i.a.w & 255u; s.id = i.a.w >> 8u;

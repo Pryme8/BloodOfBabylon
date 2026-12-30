@@ -23,7 +23,8 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
 /// kind 0: the shapes, flat in front and smooth behind. 1: many smooth balls. 2: the same balls with flat faces. 3: balls with four levels of
 /// detail. 4: balls with the same level twice, so that a change must not show at all.
 /// 5: a yard with coloured walls and a covered walk, lit with bounced light. 6: the same without. 7 and 8: the same two
-/// with no shine and no haze, to hold against a picture worked out by brute force.
+/// with no shine and no haze, to hold against a picture worked out by brute force. 9: a city of plain
+/// blocks two kilometres across, with shadows all the way. 10: the same with shadows close by only.
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
@@ -61,6 +62,28 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
         s.camera = bob.Camera { eye: bob.v3(0.0, 30.0, -80.0), ahead: bob.v3(0.0, -0.36, 1.0).unit(), fov: 0.9, near: 0.5, far: 2000.0 }
         s.sun.reach = 120.0
         return Demo { scene: s, sun_turns: true }
+    }
+    if kind >= 9 {
+        let tall: Vec<u64> = []
+        // a crowd has one size for all three ways, so towers are a few meshes of different shapes
+        for h in [1.0f32, 1.8, 3.2, 6.0] { tall.push(s.crowd(s.mesh(bob.block(1.0, h, 1.0)), plain, 4000, true, true)) }
+        for x in 0u32..56 {
+            for z in 0u32..56 {
+                let a = ((x * 73 + z * 179 + x * z * 31) % 97).to_f32() / 97.0
+                let b = ((x * 151 + z * 57 + x * z * 17) % 89).to_f32() / 89.0
+                if (x == 28 || x == 27) && z < 40 { continue }
+                let kind_: u64 = if a > 0.965 { 3 } else if a > 0.75 { 2 } else if a > 0.4 { 1 } else { 0 }
+                let size = 15.0 + b * 11.0
+                let h: [f32; 4] = [1.0, 1.8, 3.2, 6.0]
+                s.crowds[tall[kind_]].list.push(bob.Inst { x: (x.to_f32() - 27.5) * 36.0 + b * 6.0, y: size * h[kind_] * 0.5, z: z.to_f32() * 36.0 + a * 6.0, scale: size, turn: bob.yaw((b - 0.5) * 0.3), a: 0.30 + a * 0.14, b: 0.27 + a * 0.12, c: 0.22 + b * 0.10, d: 0.85 })
+            }
+        }
+        s.sun.from = bob.v3(-0.62, 0.42, 0.25).unit()
+        s.camera = bob.Camera { eye: bob.v3(8.0, 58.0, -70.0), ahead: bob.v3(0.0, -0.16, 1.0).unit(), fov: 0.95, near: 0.5, far: 6000.0 }
+        s.air.thick = 0.0007
+        s.sun.reach = 60.0
+        if kind == 9 { s.shadows = 1600.0 }
+        return Demo { scene: s, sun_turns: false }
     }
     if kind >= 5 {
         let matte = s.material(bob.Material { wgsl: "fn surface(s: Spot) -> Skin { return Skin(s.own.rgb, s.ln, 1.0, 0.0, 1.0, 0.0, vec3f(0.0)); }", numbers: [], pictures: [], sent: false })

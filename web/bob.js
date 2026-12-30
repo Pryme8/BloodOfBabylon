@@ -32,8 +32,8 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   let screens = [], groups = [], W = 0, H = 0;
   const resize = () => {
     const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; x[app + '_size']?.(h, W, H); screens.forEach(t => t.destroy());
-    screens = S.screens.map(([f, size, count]) => dev.createTexture({ size: size > 0 ? [size, size] : size < 0 ? [Math.ceil(w / 2), Math.ceil(hh / 2)] : [w, hh], format: f, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !(S.corners && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
-    groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
+    screens = S.screens.map(([f, size, count, layers = 1]) => dev.createTexture({ size: size > 0 ? [size, size, layers] : size < 0 ? [Math.ceil(w / 2), Math.ceil(hh / 2)] : [w, hh], format: f, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !(S.corners && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
+    groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'shadow' ? screens[i].createView({ dimension: '2d-array' }) : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
   };
   const timing = want.includes('timestamp-query') && { set: dev.createQuerySet({ type: 'timestamp', count: 12 }), buf: dev.createBuffer({ size: 96, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), free: [] };
   const stats = { move: 0, blood: 0, play: 0, gpu: 0, shade: 0, main: 0, film: 0, drawn: 0, commands: 0 };
@@ -43,8 +43,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
     for (let i = 0; i < count;) switch (C[i++]) {
       case 1: dev.queue.writeBuffer(buffers[C[i]], C[i + 1], mem, dataAt + C[i + 2] * 4, C[i + 3] * 4); i += 4; break;
       case 2: { const p = C[i++], T = timing && { timestampWrites: { querySet: timing.set, beginningOfPassWriteIndex: p * 2, endOfPassWriteIndex: p * 2 + 1 } };
-        pass = enc.beginRenderPass(p === 0 ? { colorAttachments: [], depthStencilAttachment: { view: screens[0].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...T }
-          : p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }, ...(S.corners ? [{ view: screens[4].createView(), resolveTarget: screens[5].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }] : [])], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: S.corners ? 'store' : 'discard' }, ...T }
+        pass = enc.beginRenderPass(p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }, ...(S.corners ? [{ view: screens[4].createView(), resolveTarget: screens[5].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }] : [])], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: S.corners ? 'store' : 'discard' }, ...T }
           : p === 4 ? { colorAttachments: [{ view: screens[S.wall].createView(), loadOp: 'clear', storeOp: 'discard' }], ...T }
           : p === 3 ? { colorAttachments: [{ view: screens[6].createView(), loadOp: 'clear', storeOp: 'store' }], ...T }
           : { colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }], ...T }); break; }
@@ -58,6 +57,8 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
       case 11: pass.dispatchWorkgroups(C[i], C[i + 1], C[i + 2]); i += 3; break;
       case 12: enc.clearBuffer(buffers[C[i]], C[i + 1], C[i + 2]); i += 3; break;
       case 13: { const a = volumes[C[i]]; enc.copyTextureToTexture({ texture: a }, { texture: volumes[C[i + 1]], origin: [0, C[i + 2], 0] }, [a.width, a.height, a.depthOrArrayLayers]); i += 3; break; }
+      case 14: { const layer = C[i++], ends = C[i++]; pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: screens[0].createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1 }), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        ...(timing && ends ? { timestampWrites: { querySet: timing.set, ...(ends & 1 ? { beginningOfPassWriteIndex: 0 } : {}), ...(ends & 2 ? { endOfPassWriteIndex: 1 } : {}) } } : {}) }); break; }
       case 7: pass.end(); ordered = false; break;
       default: throw Error('bad command at ' + (i - 1));
     }
