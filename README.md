@@ -92,18 +92,25 @@ drawn afresh with the scene's own materials, and points in it look about through
 Grids of light probes are an established method (Majercik and others, 2019); so are nested grids round the camera.
 
 ## A sky with weather
-![Four skies over the block city: ice clouds on a calm day, a tornado under a storm, a dust front meeting a storm, and lightning from cloud to cloud](pictures/sky.jpg)
+![Four skies over the block city: ice clouds on a calm day, a tornado under a storm, a dust front rolling in, and lightning from cloud to cloud](pictures/sky.jpg)
 
 `scene.weather.on = true` puts a simulated atmosphere over the scene, in a box 24 km wide and 12 km high that repeats sideways. Air is pushed about by warmth, pressure and wind; the water, dust and rain it carries make the picture. The sky then lights the scene: its colour is the fill light and the haze, and its clouds throw shadows.
 
 - **Clouds.** Cumulus, towers with anvils (cumulonimbus), stratus, stratocumulus and nimbostratus are part of the simulation. The thin ones, altostratus, altocumulus, cirrocumulus, cirrostratus with its ring round the sun, and cirrus, are sheets at their own heights. `Mood` says how much there is of each.
 - **Changing weather.** With `volatile` above 0 the sky goes round calm, building, storm, clearing and dust, and every region is at its own point of the round, so fronts roll through.
 - **Lightning** inside a cloud, to the ground, or crawling from cloud to cloud. It lights the clouds from within and the scene below. `strike_at` calls it down where you want it.
-- **`strange`** adds what Earth does not have: rivers of wind at six heights that sweep lanes clear and roll up cloud along their rims, corkscrew storms, and mother-of-pearl edges near the sun. `pale` sets the colour the air scatters. A tornado comes and goes under the first great storm.
+- **`strange`** adds what Earth does not have: rivers of wind at six heights that sweep lanes clear and roll up cloud along their rims, corkscrew storms, and mother-of-pearl edges near the sun. `pale` sets the colour the air scatters.
+- **Tornadoes** are vortices that wind the cloud round themselves and draw it down. One brews under a storm, feels its way to the ground, wanders for a minute or so, thins to a rope and tears. About a quarter never reach the ground. None comes nearer than 4 km.
+- **Dust and rain** reach the ground. A dust front rolls down the street, swallows you and passes; rain falls from thick cloud, seen from afar as curtains and close by as mist and drops.
 
-The work is spread over 16 frames, and what you see fades from the last whole picture of the sky to the newest. On our one test machine, at 1920 x 1080, it takes 0.5 to 0.9 ms a frame on average and 2.2 ms at worst, when lightning is being made ready.
+### Flying through it
+![A tornado, a rain shaft over a city, the inside of a storm, the view from above the clouds, a dust storm in the street, and rain](pictures/air.jpg)
 
-What it does not do yet: the camera cannot fly through the clouds, because they are drawn as one picture around it; rain and dust are seen in the distance, not as drops close by; and fine patterns can show in dust near the horizon.
+`scene.weather.flying = true` draws the clouds afresh every frame from where the camera is, at half size and smoothed over time, so they can be flown through. `fly_out` is a ready-made shot from the street past a tornado, through the storm and out above it: see `?sky=flight`.
+
+From the ground the work is spread over 16 frames, and what you see fades from the last whole picture of the sky to the newest. On our one test machine, at 1920 x 1080 the sky takes about 1 ms a frame, dust or rain close by up to 0.4 ms more, and flying about 3 ms (up to 6 ms while other programs were using the graphics card). `weather.close = false` leaves out what is drawn round the camera and saves its memory.
+
+What it does not do yet: rain does not wet the ground or make puddles, wind and tornadoes do not move or break anything, and fine patterns can show in dust near the horizon.
 
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the
@@ -133,7 +140,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange` and `?sky=earth` for the weather), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

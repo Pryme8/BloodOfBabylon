@@ -1,0 +1,121 @@
+/// Tornadoes. Each is a vortex that winds the cloud round itself and draws it down; the funnel is that same cloud, spun fast. A vortex brews under a storm,
+/// lets down a funnel, and either fails and is drawn up again or touches the ground, wanders, thins to a rope and tears. None comes near the camera.
+namespace bob
+
+/// reach_most: how far down the funnel comes, 1 the ground; less is one that fails.
+@derive(Copy)
+pub struct Spout { on: bool, born: f32, wait: f32, x: f32, z: f32, to_x: f32, to_z: f32, seed: f32, reach_most: f32, girth: f32, form: f32, life: f32 }
+
+pub fn Spout.none() -> Spout { Spout { on: false, born: 0.0, wait: 0.0, x: 0.0, z: 0.0, to_x: 1.0, to_z: 0.0, seed: 0.0, reach_most: 1.0, girth: 1.0, form: 20.0, life: 60.0 } }
+
+/// How long a vortex brews before its funnel shows, how long it takes to die, and how near one may ever be, in kilometres.
+const BREW: f32 = 10.0
+const DYING: f32 = 22.0
+const KEEP_OFF: f32 = 4.2
+
+priv fn ease(a: f32, b: f32, x: f32) -> f32 {
+    let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Seconds from first stir to nothing.
+pub fn Spout.lasts(v: Spout) -> f32 { BREW + v.form + (if v.reach_most < 1.0 { 0.0 } else { v.life }) + DYING }
+
+/// What the shaders need of one: place, turned angle, strength; reach, girth, rope, dust; heading, seed, age.
+pub fn Spout.numbers(v: Spout, time: f32) -> [f32; 12] {
+    if !v.on { return [0.0; 12] }
+    let s = time - v.born
+    let fails = v.reach_most < 1.0
+    let full = BREW + v.form
+    let dying = full + (if fails { 0.0 } else { v.life })
+    let strength = ease(0.0, BREW + 4.0, s) * (1.0 - ease(dying + DYING * 0.45, dying + DYING, s))
+    // it feels its way down in lunges, not evenly
+    let down = ease(BREW, full, s + 1.6 * std.f32.sin(s * 0.9 + v.seed) + 0.8 * std.f32.sin(s * 2.1))
+    let reach = if fails { v.reach_most * down * (1.0 - ease(dying, dying + DYING * 0.6, s)) } else { down * (1.0 - 0.8 * ease(dying + DYING * 0.5, dying + DYING * 0.95, s)) }
+    let rope = if fails { 0.35 * ease(dying, dying + DYING * 0.5, s) } else { ease(dying - 6.0, dying + DYING * 0.6, s) }
+    let grown = 0.55 + (v.girth - 0.55) * ease(full - 4.0, full + v.life * 0.4, s)
+    let girth = (if fails { 0.6 } else { grown }) * (1.0 - 0.62 * rope) * (1.0 + 0.08 * std.f32.sin(s * 0.7))
+    let dust = if fails { 0.0 } else { ease(full - 3.0, full + 5.0, s) * (1.0 - ease(dying + DYING * 0.25, dying + DYING * 0.7, s)) }
+    [v.x, v.z, s * 1.35 / std.f32.sqrt(v.girth), strength, reach, girth, rope, dust, v.to_x, v.to_z, v.seed, s]
+}
+
+/// Moves all of them on by a frame, and starts new ones where there is a storm.
+pub fn Weather.move_spouts(mut w: Weather, time: f32, eye: V3) {
+    let dt = std.f32.clamp(time - w.clock, 0.0, 0.25)
+    w.clock = time
+    for i in 0u64..3 {
+        let v = w.spouts[i]
+        if v.on {
+            v.x += v.to_x * dt * 0.022
+            v.z += v.to_z * dt * 0.022
+            // never at the camera, wherever that goes
+            let x = nearest(v.x, eye.x)
+            let z = nearest(v.z, eye.z)
+            let far = std.f32.max(std.f32.sqrt((x - eye.x) * (x - eye.x) + (z - eye.z) * (z - eye.z)), 0.01)
+            let push = std.f32.max(KEEP_OFF / far, 1.0)
+            v.x = eye.x + (x - eye.x) * push
+            v.z = eye.z + (z - eye.z) * push
+            if time - v.born > v.lasts() {
+                v.on = false
+                v.wait = time + 8.0 + 22.0 * std.f32.fract(v.seed * 0.371)
+            }
+        } else if time >= v.wait {
+            w.tries += 1
+            let n = w.tries.to_f32()
+            let a = std.f32.fract(n * 0.618_034 + 0.37)
+            let b = std.f32.fract(n * 0.414_214 + 0.11)
+            let c = std.f32.fract(n * 0.732_051 + 0.53)
+            let (sin, cos) = std.f32.sin_cos(a * std.f32.TAU)
+            let far = 4.8 + 3.0 * b
+            let x = eye.x + sin * far
+            let z = eye.z + cos * far
+            v.wait = time + 1.5
+            // one is common in a storm, a second needs a strong one, a third is rare
+            if w.over(x, z, w.at).storm > 0.45 + 0.25 * i.to_f32() && (i < 2 || c > 0.7) {
+                let way: f32 = if c > 0.5 { 1.0 } else { -1.0 }
+                v = Spout { on: true, born: time, wait: 0.0, x, z, to_x: cos * way * 0.94 + sin * 0.34, to_z: 0.0 - sin * way * 0.94 + cos * 0.34, seed: 1.0 + 40.0 * c, reach_most: if std.f32.fract(n * 0.569_84) < 0.27 { 0.25 + 0.4 * b } else { 1.0 }, girth: 0.9 + 1.9 * a * b + 0.4 * c, form: 12.0 + 12.0 * c, life: 45.0 + 60.0 * b }
+            }
+        }
+        w.spouts[i] = v
+    }
+}
+
+/// Starts one at a place, in kilometres. reach: 1 to the ground, less for one that fails. age: how many seconds it has already lived.
+pub fn Weather.spout_at(mut w: Weather, x: f32, z: f32, reach: f32, girth: f32, time: f32, age: f32) {
+    w.spouts[0] = Spout { on: true, born: time - age, wait: 0.0, x, z, to_x: 0.8, to_z: 0.6, seed: 3.7, reach_most: reach, girth, form: 16.0, life: 70.0 }
+}
+
+/// The funnel itself. VORT stands for the numbers as they are this instant.
+const SPOUT: str = r#"
+fn axis_at(i: i32, y: f32) -> vec2f { let a = VORT[i]; let b = VORT[i + 1]; let c = VORT[i + 2]; let amp = 0.025 + 0.24 * b.z; let free = smoothstep(2.0, 0.9, y);
+    return a.xy + c.xy * (0.10 + 0.42 * b.z) * (min(y, 2.0) - 1.6) + vec2f(sin(y * 3.1 + c.z + c.w * 0.31) + 0.4 * sin(y * 7.3 - c.w * 0.5), cos(y * 2.6 + c.z * 1.7 - c.w * 0.24) + 0.4 * cos(y * 6.1 + c.w * 0.43)) * amp * free; }
+fn girth_at(i: i32, y: f32) -> f32 { let b = VORT[i + 1]; let h = min(max(y, 0.0) / 1.5, 1.12); let tip = 1.6 * (1.0 - b.x); return b.y * (0.050 + 0.055 * h + 0.17 * h * h * h * h * (1.0 - 0.6 * b.z)) * mix(0.22, 1.0, smoothstep(tip - 0.05, tip + 0.75, y + 0.75 * step(1.0, b.x))); }
+// cloud (x) and dust (y), per kilometre, and the light and dark of its strands (z)
+fn spout(i: i32, p: vec3f) -> vec3f {
+    let a = VORT[i]; let b = VORT[i + 1]; if (a.w <= 0.0 || p.y > 2.4 || p.y < -0.004) { return vec3f(0.0); } let y = max(p.y, 0.0); let d = near2(p.xz - axis_at(i, y)); let l = length(d); var o = vec3f(0.0, 0.0, 0.5);
+    let wide = girth_at(i, y); let r = l / wide;
+    if (r < 2.6 && b.x > 0.0) {
+        // it turns as one body, wound like a screw on the way up, and the air at its edge lags behind and frays
+        let t = rot(d, -(a.z * 2.2 + y * 4.0 - 0.55 * r)) / wide; let n = textureSampleLevel(noise, tile, vec3f(t.x * 0.17, y * 0.85 - VORT[i + 2].w * 0.035, t.y * 0.17), 0.0).r;
+        let f = textureSampleLevel(noise, tile, vec3f(t.x * 0.41 + 0.3, y * 2.3 - VORT[i + 2].w * 0.09, t.y * 0.41), 0.0).g; let tip = 1.6 * (1.0 - b.x); let gate = select(smoothstep(tip - 0.10, tip + 0.22, y + (n - 0.6) * 0.5), 1.0, b.x >= 0.999);
+        let x = 0.92 - r + (n - 0.62) * 1.25 + (f - 0.62) * 0.6; o.x = smoothstep(0.0, 0.5, x) * gate * (1.0 - smoothstep(1.3, 1.8, y)) * min(a.w * 2.0, 1.0) * min(30.0, 5.0 / wide); o.z = saturate(n * 0.65 + f * 0.5 - 0.15);
+    }
+    if (b.w > 0.0 && y < 0.75) {
+        // earth and wreckage thrown up at its foot
+        let e = 0.10 + 0.09 * b.y + 0.35 * y; let q = l / e; if (q < 2.4) { let t = rot(d, -(a.z * 0.9 - 1.1 * q)); let n = textureSampleLevel(noise, tile, vec3f(t.x * 1.9, y * 1.7 - VORT[i + 2].w * 0.06, t.y * 1.1), 0.0).r; let f = textureSampleLevel(noise, tile, vec3f(t.x * 4.2, y * 3.4 - VORT[i + 2].w * 0.15, t.y * 3.3), 0.0).g;
+            o.y = b.w * smoothstep(0.0, 0.9, 1.05 - q * 0.75 - y / 0.30 + (n - 0.62) * 1.6 + (f - 0.62) * 1.1) * (1.0 - smoothstep(1.7, 2.4, q)) * 14.0; if (o.y > o.x) { o.z = n; } } }
+    return o;
+}
+fn spout_light(i: i32, p: vec3f, o: vec3f, t: f32) -> vec3f {
+    let step_ = girth_at(i, p.y) * 0.55; var self_ = 0.0; for (var k = 0; k < 3; k++) { let e = spout(i, p + u.sun.xyz * step_ * (0.5 + f32(k))); self_ += (e.x + e.y * 0.7) * step_; }
+    let q = deep_at(p); let sun = dot(glow, exp(-(q.x + self_) * vec4f(1.0, 0.42, 0.17, 0.07))); let own = mix(vec3f(1.0), u.dust.rgb * vec3f(0.34, 0.35, 0.36), saturate(o.y / max(o.x + o.y, 1e-3)));
+    let c = (u.light.rgb * sun * (0.12 + 0.72 * o.z) + top * (0.10 + 0.42 * exp(-self_ * 0.25 - q.y * 0.06)) * (0.35 + 0.95 * o.z) + under * (0.3 + 0.5 * o.z) * exp(-max(p.y, 0.0))) * own; return mix(sky, c, exp(-t * (0.010 + 0.008 * u.light.w)));
+}
+// all of them along one line of sight, for a camera that stands far off
+fn spouts_seen(d: vec3f, grain: f32) {
+    let flat_ = max(length(d.xz), 1e-3); for (var i = 0; i < 9; i += 3) { if (VORT[i].w <= 0.0) { continue; }
+        var rel = near2(VORT[i].xy - E.xz); var q = dot(rel, d.xz) / (flat_ * flat_); if (q < 0.5) { continue; } var y = E.y + d.y * q + q * q / 12742.0; if (y > 2.6 || y < -0.4) { continue; }
+        rel = near2(axis_at(i, clamp(y, 0.0, 2.4)) - E.xz); q = dot(rel, d.xz) / (flat_ * flat_); y = max(E.y + d.y * q + q * q / 12742.0, 0.0); let side = abs(rel.x * d.z - rel.y * d.x) / flat_; let half_ = max(girth_at(i, y) * 2.5, select(0.0, (0.10 + 0.09 * VORT[i + 1].y + 0.35 * y) * 2.4, VORT[i + 1].w > 0.0 && y < 0.75)); if (side >= half_) { continue; }
+        let run = sqrt(half_ * half_ - side * side) / flat_; let ds = run * 2.0 / 64.0; for (var k = 0; k < 64; k++) { let t = q - run + (f32(k) + grain) * ds; let p = E + d * t + vec3f(0.0, t * t / 12742.0, 0.0); let o = spout(i, p); if (o.x + o.y <= 0.01) { continue; } put(spout_light(i, p, o, t), 1.0 - exp(-(o.x + o.y) * ds), t); if (a < 0.01) { break; } } }
+}
+"#

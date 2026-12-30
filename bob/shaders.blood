@@ -69,7 +69,7 @@ fn lit(i: Out) -> Lit {
     let about = round_at(i.p, s.n); var soft = body * (round_from(about, n) + open_flash(n)) * k.open_;
     let back = 2.0 * dot(n, e) * n - e; let fr = f0 + (1.0 - f0) * pow(1.0 - saturate(nv), 5.0) * (1.0 - 0.8 * r);
     soft += fr * open_shine(back, r) * k.open_ * round_tint(about, back); c += soft + k.glow;
-    let clear = exp(-far * F.sky.w); return Lit(mix(air(-e), c * F.light.w, clear), soft * F.light.w * clear);
+    let clear = open_air(far, i.p); return Lit(mix(air(-e), c * F.light.w, clear), soft * F.light.w * clear);
 }
 "#
 

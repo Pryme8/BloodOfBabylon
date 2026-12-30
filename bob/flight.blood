@@ -1,0 +1,219 @@
+/// The air round the camera, drawn afresh every frame at half size: clouds to fly through, and dust and rain that reach the ground. What stands far off is
+/// left to the picture of the whole sky, unless the camera flies.
+namespace bob
+
+/// The way one line of sight goes through the sky, from any height. The picture of the sky and the flying view share it.
+const LOOK: str = r#"
+var<private> E: vec3f; var<private> sky: vec3f; var<private> top: vec3f; var<private> under: vec3f; var<private> glow: vec4f; var<private> m: f32; var<private> dull: f32;
+var<private> col: vec3f; var<private> a: f32; var<private> far_sum: f32; var<private> far_all: f32;
+fn lobe(m: f32, g: f32) -> f32 { return 0.25 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * m, 1.5); }
+fn put(c: vec3f, k: f32, t: f32) { col += a * k * c; far_sum += a * k * t; far_all += a * k; a *= 1.0 - k; }
+// how far to a height, or -1 if this line never comes there. The ground curves away.
+fn way_to(h: f32, d: vec3f) -> f32 { let c = E.y - h; let q = d.y * d.y - 2.0 * c / 6371.0; if (q < 0.0) { return -1.0; } if (c < 0.0) { let t = 6371.0 * (sqrt(q) - d.y); return select(t, -1.0, t > 380.0); } if (d.y >= 0.0) { return -1.0; } return 6371.0 * (-d.y - sqrt(q)); }
+fn spot_on(d: vec3f, t: f32) -> vec3f { return E + d * t + vec3f(0.0, t * t / 12742.0, 0.0); }
+fn begin(d: vec3f) {
+    bent_by(E, d.xz, 95.0, 2.6);
+    let h = normalize(vec3f(d.x, max(d.y, 0.004), d.z)); sky = textureSampleLevel(clear_, edge_, dome_of(h), 0.0).rgb; m = dot(d, u.sun.xyz); col = vec3f(0.0); a = 1.0; far_sum = 0.0; far_all = 0.0;
+    top = textureSampleLevel(clear_, edge_, vec2f(0.5), 0.0).rgb * 0.6 + textureSampleLevel(clear_, edge_, vec2f(0.75, 0.5), 0.0).rgb * 0.2 + textureSampleLevel(clear_, edge_, vec2f(0.25, 0.5), 0.0).rgb * 0.2; under = (u.light.rgb * max(u.sun.y, 0.0) * 0.7 + top) * 0.18;
+    // light that has bounced about in a cloud goes deeper, weaker and more evenly each time
+    var g = 1.0; var w = 1.0; for (var i = 0; i < 4; i++) { glow[i] = w * mix(lobe(m, 0.8 * g), lobe(m, -0.3 * g), 0.3) * 2.4; g *= 0.55; w *= 0.62; }
+}
+fn dusty_at(b: f32, lump: f32) -> f32 { return smoothstep(0.22, 0.62, b + (lump - 0.62) * 0.45); }
+fn dust_light(p: vec3f, lump: f32) -> vec3f { let shade = 0.16 + 0.84 * exp(-deep_at(p).x * 0.16); return (u.light.rgb * (lobe(m, 0.55) * 1.6 + 0.16) * shade + top * 0.45 * (0.4 + 0.9 * lump)) * u.dust.rgb * vec3f(0.80, 0.62, 0.45); }
+fn rain_light(p: vec3f) -> vec3f { return u.light.rgb * lobe(m, 0.7) * (0.04 + 0.96 * exp(-deep_at(p).x * 0.15)) + top * 0.22; }
+// rain and dust hang below the clouds
+fn low(d: vec3f, grain: f32, near_: f32, stop: f32) {
+    var q0 = 0.0; var q1 = 45.0; let ground = way_to(0.0, d); if (E.y < 3.4) { let over = way_to(3.4, d); if (over > 0.0) { q1 = min(q1, over); } } else { q0 = way_to(3.4, d); if (q0 < 0.0) { return; } q1 = q0 + 45.0; } if (ground > 0.0) { q1 = min(q1, ground); }
+    q0 = max(q0, near_); q1 = min(q1, stop); if (q1 - q0 < 0.01) { return; } let s1 = max(0.1, q0); let grow = pow(max((q1 - q0 + s1) / s1, 1.01), 1.0 / 72.0); var s0 = s1;
+    for (var i = 0; i < 72; i++) { let ds = s0 * (grow - 1.0); let q = q0 + s0 - s1 + ds * grain; s0 += ds; let p = spot_on(d, q); let w = water4(p).ba; if (w.x + w.y < 0.02) { continue; }
+        let lump = textureSampleLevel(noise, tile, (p - vec3f(u.wind.x, 0.0, u.wind.z) * u.step.y) / 2.5, 0.0).r; let dusty = dusty_at(w.x, lump) * 5.0;
+        let streak = mix(textureSampleLevel(noise, tile, vec3f(p.x / 1.7, p.y * 0.05 + u.step.y * 0.012, p.z / 1.7), 0.0).b, 0.5, smoothstep(6.0, 16.0, q)); let wet = smoothstep(0.05, 0.7, w.y) * (0.25 + 1.5 * smoothstep(0.35, 0.65, streak)); let n = dusty + wet; if (n <= 0.0) { continue; }
+        put(mix(sky, mix(rain_light(p), dust_light(p, lump), dusty / n), exp(-q * (0.012 + 0.008 * u.light.w))), 1.0 - exp(-n * ds), q); if (a < 0.01) { return; } }
+}
+// the thin clouds, lowest first: grey sheet, fleece, ripples, veil, threads. colour and how much it hides, at a distance q
+fn grain_at(p: vec2f, h: f32) -> vec4f { return textureSampleLevel(noise, tile, vec3f(p.x, h, p.y), 0.0); }
+fn thin(k: i32, d: vec3f, q: f32) -> vec4f {
+    let here = E.xz + d.xz * q; let all = moods(here); let slip = u.wind.xz * u.step.y * (1.4 + 0.5 * f32(k)); let p = here - slip; let far = smoothstep(18.0, 55.0, q); var hide = 0.0; var deep = 0.0; var ring = 0.0;
+    let wind = normalize(u.wind.xz + vec2f(1e-4, 0.0)); let c = vec2f(dot(p, wind), dot(p, vec2f(-wind.y, wind.x)));
+    if (k == 0) { let a = all[2].x; let n = grain_at(p / 16.0, 0.2).b * 0.6 + grain_at(c / vec2f(9.0, 3.5), 0.6).b * 0.4; hide = 0.92 * smoothstep(0.72 - 0.62 * a, 1.0 - 0.55 * a, n) * min(a * 3.0, 1.0); deep = 1.5 + 5.0 * n * a; }
+    else if (k == 1) { let a = all[2].y; let mask = grain_at(p / 13.0, 0.45).b; let bend = grain_at(p / 7.0, 0.8).ab * 0.5; let n = mix(grain_at((c + bend) / vec2f(2.2, 3.4), 0.1).r, 0.70, far); let to = mix(grain_at((c + bend) / vec2f(2.2, 3.4) + vec2f(dot(u.sun.xz, wind), dot(u.sun.xz, vec2f(-wind.y, wind.x))) * 0.05, 0.1).r, 0.70, far);
+        hide = 0.85 * smoothstep(0.46, 0.82, n) * smoothstep(0.78 - 0.5 * a, 0.92 - 0.42 * a, mask) * min(a * 4.0, 1.0); deep = max(0.4 + 3.4 * n + 5.0 * (to - n), 0.1); }
+    else if (k == 2) { let a = all[2].z; let mask = grain_at(p / 17.0, 0.3).a; let bend = grain_at(p / 5.0, 0.15).ab * 0.35; let n = mix(grain_at((c + bend) / vec2f(1.5, 2.6), 0.55).g, 0.74, far); hide = 0.36 * smoothstep(0.58, 0.94, n) * smoothstep(0.72 - 0.4 * a, 0.88 - 0.34 * a, mask) * min(a * 4.0, 1.0); deep = 0.5 * n; }
+    else if (k == 3) { let a = all[2].w; hide = a * 0.30 * (0.55 + 0.9 * grain_at(p / 21.0, 0.7).b); deep = 0.3; let off = acos(clamp(m, -1.0, 1.0)); let e = (off - 0.384) / 0.014; let e2 = (off - 0.42) / 0.05; ring = hide * (exp(-e * e) + 0.25 * exp(-e2 * e2) * step(0.384, off)); }
+    else { let a = all[1].w;
+        // broken patches first, then hair combed out of them: every size is bent its own way and only a little longer than wide, so no two threads run alike
+        let slow = grain_at(p / 41.0, 0.9).ab - 0.5; let mask = grain_at(p / 29.0, 0.5).b * 0.6 + grain_at(p / 13.0 + slow, 0.22).a * 0.4;
+        let w1 = c + slow * 6.0; let b1 = grain_at(w1 / vec2f(15.0, 9.0), 0.35).ba - 0.5; let w2 = w1 + b1 * vec2f(1.2, 1.3); let b2 = grain_at(w2 / vec2f(6.1, 3.3), 0.62).ab - 0.5; let w3 = w2 + b2 * vec2f(0.35, 0.28);
+        let n1 = b1.x + 0.5; let n2 = b2.x + 0.5; let n3 = grain_at(w3 / vec2f(3.7, 1.25), 0.08).b; let n4 = mix(grain_at(w3 / vec2f(1.9, 0.47) + b1 * 0.25, 0.81).a, 0.5, smoothstep(14.0, 30.0, q)); let n5 = mix(grain_at((w3 + b2 * 0.08) / vec2f(0.93, 0.21), 0.44).b, 0.5, smoothstep(10.0, 18.0, q));
+        let hair = n1 * 0.30 + n2 * 0.27 + n3 * 0.21 + n4 * 0.13 + n5 * 0.09; let thick_ = mask + (hair - 0.5) * 1.25 - (0.70 - 0.30 * a);
+        hide = 0.62 * (1.0 - exp(-3.4 * pow(max(thick_, 0.0), 1.6))) * min(a * 4.0, 1.0); deep = 0.15 + 0.5 * hide; }
+    if (hide <= 0.0) { return vec4f(0.0); }
+    let pearl = vec3f(0.5) + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + hide * 1.8 + m * 5.0)); let shine = mix(vec3f(1.0), 0.45 + 1.1 * pearl, u.more.x * smoothstep(0.55, 0.93, m) * 0.5);
+    let lit = u.light.rgb * (dot(glow, exp(-deep * vec4f(1.0, 0.42, 0.17, 0.07))) * shine + ring * vec3f(3.4, 2.8, 2.5)) + top * (0.35 + 0.45 * exp(-deep * 0.3)); return vec4f(mix(sky, lit, exp(-q * (0.008 + 0.005 * u.light.w))), hide);
+}
+fn sheet_at(k: i32, d: vec3f, t: f32) { let c = thin(k, d, t); put(c.rgb, c.a * min(t / 0.8, 1.0), t); }
+fn cloud_light(p: vec3f, s: f32, t: f32) -> vec3f {
+    let q = deep_at(p); let sun = dot(glow, exp(-q.x * vec4f(1.0, 0.42, 0.17, 0.07))); let high = saturate((p.y - 0.6) / 5.0);
+    // the hollows between lobes see less of the sky
+    let bump = textureSampleLevel(noise, tile, seen_q / 4.0, 0.0).r * 0.6 + textureSampleLevel(noise, tile, seen_q.zyx / 1.6 + vec3f(0.31, 0.0, 0.17), 0.0).g * 0.4; let hollow = smoothstep(0.25, 0.85, bump);
+    // thin cloud near the sun splits its light like mother-of-pearl
+    let pearl = vec3f(0.5) + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + s * 2.2 + m * 5.0)); let shine = mix(vec3f(1.0), 0.45 + 1.1 * pearl, u.more.x * smoothstep(0.55, 0.93, m) * exp(-q.x * 0.5) * 0.8);
+    let c = u.light.rgb * mix(dull, 1.0, smoothstep(3.0, 5.0, p.y)) * sun * shine * (0.45 + 0.75 * hollow) + top * (0.12 + 0.68 * exp(-q.y * 0.10)) * mix(0.5, 1.0, high) * (0.25 + 0.95 * hollow) + under * (0.4 + 0.7 * hollow) * (1.0 - high) * exp(-max(p.y - 1.0, 0.0) * 0.8);
+    return mix(sky, c + flash_in(p), exp(-t * (0.012 + 0.011 * u.light.w)));
+}
+fn high(d: vec3f, grain: f32, stop: f32) {
+    // a grey sheet overhead takes light from what is under it
+    let over_ = moods(E.xz); dull = exp(-1.2 * over_[2].x - 0.9 * over_[1].z);
+    let reach = array<f32, 5>(way_to(4.4, d), way_to(5.3, d), way_to(8.3, d), way_to(9.3, d), way_to(10.2, d)); var drawn = 0u;
+    var t = 0.0; if (E.y < FLOOR) { t = way_to(FLOOR, d); } else if (E.y > 11.6) { t = way_to(11.6, d); } let over = way_to(11.6, d); let down = way_to(FLOOR, d); var end = min(stop, LAST); if (E.y < 11.6 && over > 0.0) { end = min(end, over); } if (E.y > FLOOR && down > 0.0) { end = min(end, down); } if (t < 0.0) { end = -1.0; }
+    t = max(t, NEAREST); t += grain * (JITTER + t * 0.008);
+    for (var i = 0; i < MOST; i++) {
+        if (t > end || a < 0.01) { break; }
+        for (var k = 0; k < 5; k++) { if ((drawn & (1u << u32(k))) == 0u && reach[k] > 0.0 && t >= reach[k]) { drawn |= 1u << u32(k); sheet_at(k, d, reach[k]); } }
+        let p = spot_on(d, t); var wide = SKIP + t * 0.014; SPUN let all_ = water4(p); let e = all_.r; if (e < 0.05) { RAINY1 t += wide; continue; }
+        var s = body(p, e, 1.0 - smoothstep(PLAIN.x, PLAIN.y, t)); if (t < PLAIN.x * 0.78 && s > -0.05) { s -= 0.10 * (1.0 - t / (PLAIN.x * 0.78)) * (1.0 - textureSampleLevel(noise, tile, seen_q.yzx / 0.7, 0.0).g); FINER } if (s <= 0.0) { RAINY2 t += wide * 0.6; continue; }
+        let ds = min(CLOSE, wide); put(cloud_light(p, s, t), 1.0 - exp(-u.shape.z * smoothstep(0.0, 0.16, s) * ds), t); t += ds;
+    }
+    if (a < 0.01) { return; } for (var k = 0; k < 5; k++) { if ((drawn & (1u << u32(k))) == 0u && reach[k] > 0.0 && reach[k] < stop) { sheet_at(k, d, reach[k]); } }
+}
+"#
+
+/// How finely the picture of the sky is stepped through, and how finely the flying view.
+const FAR_STEPS: str = r#"
+const FLOOR = 0.35; const NEAREST = 0.15; const JITTER = 0.06; const MOST = 170; const SKIP = 0.09; const PLAIN = vec2f(18.0, 45.0); const LAST = 95.0;
+fn flash_in(p: vec3f) -> vec3f { return vec3f(0.0); }
+"#
+const NEAR_STEPS: str = r#"
+const FLOOR = 0.0; const NEAREST = 0.004; const JITTER = 0.03; const MOST = 190; const SKIP = 0.07; const PLAIN = vec2f(7.0, 18.0); const LAST = 60.0;
+// lightning lights the cloud it runs through
+fn flash_in(p: vec3f) -> vec3f { if (F.flash.w <= 0.001) { return vec3f(0.0); } let v = F.flash.xyz + F.eye.xyz * 0.001 - p; let w = (F.flash_to.xyz - F.flash.xyz) * select(0.4, saturate(F.clouds.y * 2.5), F.clouds.w > 1.5) + v; let r = length(w); return vec3f(0.72, 0.80, 1.0) * F.flash.w * 11.0 * exp(-r * 0.9) / (0.9 + r * r); }
+"#
+
+/// The picture of the whole sky, a band a frame. a: how much of what is behind the clouds comes through.
+const PAINT_SKY: str = r#"
+@group(0) @binding(5) var depth_: texture_3d<f32>; @group(0) @binding(6) var clear_: texture_2d<f32>; @group(0) @binding(7) var edge_: sampler; @group(0) @binding(8) var dst: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id0: vec3u) {
+    let id = vec2u(id0.x, id0.y + u32(u.step.w)); let d = dome_way((vec2f(id) + 0.5) / 2048.0); E = u.eye.xyz; begin(d);
+    let grain = fract(52.9829189 * fract(dot(vec2f(id), vec2f(0.06711056, 0.00583715))));
+    // the first three kilometres of dust and rain are drawn afresh every frame
+    low(d, grain, select(0.0, 3.0, u.now.y > 0.0), 1e9); let front_ = col; let left = a; high(d, grain, 1e9);
+    // the last strip above the horizon is all haze
+    a = max(a - 0.02, 0.0) / 0.98; let near = smoothstep(0.002, 0.03, d.y); col = front_ + mix(sky * max(left - a, 0.0) * 0.96, col - front_, near); textureStore(dst, id, vec4f(col + a * sky, a));
+}
+"#
+
+/// What stands in front of a tornado, small: its colour, and how much of what is behind it comes through.
+const BEFORE: str = r#"
+@group(0) @binding(5) var depth_: texture_3d<f32>; @group(0) @binding(6) var clear_: texture_2d<f32>; @group(0) @binding(7) var edge_: sampler; @group(0) @binding(8) var dst: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id0: vec3u) {
+    let id = vec2u(id0.x, id0.y + u32(u.step.w) / 4u); let d = dome_way((vec2f(id) + 0.5) / 512.0); E = u.eye.xyz; var stop = 1e9; let flat_ = max(length(d.xz), 1e-3);
+    for (var i = 0; i < 9; i += 3) { if (VORT[i].w <= 0.0) { continue; } let rel = near2(VORT[i].xy - E.xz); let q = dot(rel, d.xz) / (flat_ * flat_); if (q > 0.5 && abs(rel.x * d.z - rel.y * d.x) / flat_ < 1.4 && E.y + d.y * q < 3.2) { stop = min(stop, q - 0.35 / flat_); } }
+    if (stop > 1e8) { textureStore(dst, id, vec4f(0.0, 0.0, 0.0, 1.0)); return; }
+    begin(d); let grain = fract(52.9829189 * fract(dot(vec2f(id), vec2f(0.06711056, 0.00583715)))); low(d, grain, select(0.0, 3.0, u.now.y > 0.0), stop); high(d, grain, stop); textureStore(dst, id, vec4f(col, a));
+}
+"#
+
+/// The air as the camera sees it now, half size, and how far off it is.
+const FLY: str = r#"
+struct Seen { @location(0) c: vec4f, @location(1) far: vec4f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+// dust and rain down to the ground: billows, gusts, and close by the sand itself streaming past. light, and how thick
+fn blown(p: vec3f, w: vec2f, t: f32) -> vec4f {
+    let lump = textureSampleLevel(noise, tile, (p - vec3f(u.wind.x, 0.0, u.wind.z) * u.step.y) / 2.5, 0.0).r; var thick = dusty_at(w.x, lump); var lit = 1.0; let wet = w.y * (0.5 + 3.4 * lump * lump) * mix(1.0, 0.35, smoothstep(1.0, 4.0, t));
+    if (thick > 0.0) {
+        let blow = normalize(u.wind.xz + vec2f(1e-4, 0.0)) * u.clock.x * 0.024; let along_ = normalize(vec3f(u.wind.x, 0.0, u.wind.z) + vec3f(1e-4, 0.0, 0.0)); let q = p - vec3f(blow.x, 0.0, blow.y);
+        let big = textureSampleLevel(noise, tile, q / 0.55, 0.0).r; let gust = mix(textureSampleLevel(noise, tile, q / 0.13 + big * 0.12, 0.0).g, 0.7, smoothstep(1.5, 3.0, t)); var fine = 0.6;
+        if (t < 0.12) { let s = q - vec3f(blow.x, 0.0, blow.y) * 0.5; let l = dot(s, along_); let c = s - along_ * l * 0.86; fine = mix(textureSampleLevel(noise, tile, c / 0.021, 0.0).b * 1.7 - 0.25, 0.6, t / 0.12); }
+        thick *= (0.10 + 2.0 * big * gust) * (0.30 + 1.2 * fine) * (0.35 + exp(-max(p.y, 0.0) / 0.35)) * mix(14.0, 7.0, smoothstep(1.0, 4.0, t)); lit = 0.30 + 1.45 * big * gust;
+    }
+    let n = thick + wet; if (n <= 0.0) { return vec4f(0.0); } return vec4f(mix(rain_light(p), dust_light(p, lump) * lit, thick / n), n);
+}
+fn rainy(p: vec3f, w: vec4f, t: f32, ds: f32) { if (w.b + w.a < 0.02 || p.y > 3.6) { return; } let c = blown(p, w.ba, t); if (c.w > 0.0) { put(mix(sky, c.rgb, exp(-t * (0.012 + 0.008 * u.light.w))), 1.0 - exp(-c.w * ds), t); } }
+fn near_air(d: vec3f, grain: f32, stop: f32) {
+    var end = min(stop, 3.0); let ground = way_to(0.0, d); if (ground > 0.0) { end = min(end, ground); } var was_ = 0.0;
+    for (var i = 0; i < 40; i++) { let f = (f32(i) + 1.0) / 40.0; let next = end * f * f; let ds = next - was_; let t = was_ + ds * grain; was_ = next; let p = E + d * t; let w = water4(p).ba; if (w.x + w.y < 0.02) { continue; } let c = blown(p, w, t); if (c.w > 0.0) { put(c.rgb, 1.0 - exp(-c.w * ds), t); if (a < 0.01) { return; } } }
+}
+@fragment fn fs(@builtin(position) at: vec4f) -> Seen {
+    let h = vec2i(at.xy); let size = vec2f(textureDimensions(deep)); let q = (vec2f(h * 2) + 1.0) / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0); let w = F.ahead.xyz + F.side.xyz * q.x + F.up.xyz * q.y; let l = length(w); let d = w / l; let z = ahead_at(h * 2);
+    let edge = 0.98 * F.side.w / (F.up.w - 1.0); let stop = select(z * l * 0.001, 1e9, z >= edge); E = F.eye.xyz * 0.001; begin(d); let grain = fract(52.9829189 * fract(dot(vec2f(h), vec2f(0.06711056, 0.00583715))) + u.clock.y * 0.618034);
+    if (u.now.x > 0.5) { high(d, grain, stop); } else { near_air(d, grain, stop); }
+    a = max(a - 0.012, 0.0) / 0.988;
+    // how hard it rains on the camera, and how bright a drop is there
+    m = 0.2; let drop = dot(rain_light(E), vec3f(0.3333)); return Seen(vec4f(col * F.light.w, a), vec4f(select(min(stop, 40.0), far_sum / max(far_all, 1e-4), far_all > 1e-4), water4(E).a, drop * F.light.w, select(0.0, 1.0, z >= edge)));
+}
+"#
+/// Tornadoes inside the flying view: shorter steps wherever one is near.
+const SPUN: str = "var by_spout = false; if (p.y < 2.5) { for (var i = 0; i < 9; i += 3) { if (VORT[i].w <= 0.0) { continue; } let r = near2(VORT[i].xy - p.xz); if (dot(r, r) < 1.4) { let near_ = 0.022 + t * 0.002; wide = min(wide, near_); by_spout = true; let o = spout(i, p); if (o.x + o.y > 0.01) { put(spout_light(i, p, o, t), 1.0 - exp(-(o.x + o.y) * near_), t); } } } }"
+
+/// Smooths the grain away over the last frames, following each bit of cloud to where it was seen before.
+const BLEND: str = r#"
+@group(0) @binding(1) var<uniform> past: Past; @group(0) @binding(2) var now_: texture_2d<f32>; @group(0) @binding(3) var far_: texture_2d<f32>; @group(0) @binding(4) var old: texture_2d<f32>; @group(0) @binding(5) var edge_: sampler;
+struct Past { eye: vec4f, side: vec4f, up: vec4f, ahead: vec4f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let h = vec2i(at.xy); let size = vec2f(textureDimensions(now_)); let c = textureLoad(now_, h, 0); let own = textureLoad(far_, h, 0).w; let q = at.xy / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0); let d = normalize(F.ahead.xyz + F.side.xyz * q.x + F.up.xyz * q.y);
+    let p = F.eye.xyz + d * textureLoad(far_, h, 0).x * 1000.0 - past.eye.xyz; let z = dot(p, past.ahead.xyz); if (past.eye.w < 0.5 || z <= 0.0) { return c; }
+    let was = vec2f(dot(p, past.side.xyz) / dot(past.side.xyz, past.side.xyz), dot(p, past.up.xyz) / dot(past.up.xyz, past.up.xyz)) / z; if (max(abs(was.x), abs(was.y)) > 1.0) { return c; }
+    var low = c; var high = c; for (var y = -1; y < 2; y++) { for (var x = -1; x < 2; x++) { let k = clamp(h + vec2i(x, y), vec2i(0), vec2i(size) - 1); if (textureLoad(far_, k, 0).w != own) { continue; } let e = textureLoad(now_, k, 0); low = min(low, e); high = max(high, e); } }
+    return mix(clamp(textureSampleLevel(old, edge_, was * vec2f(0.5, -0.5) + 0.5, 0.0), low, high), c, 0.12);
+}
+"#
+
+/// Lays the air over the finished picture. Beside an edge it takes only what belongs to its own side.
+const FLOWN: str = r#"
+@group(0) @binding(5) var air_: texture_2d<f32>; @group(0) @binding(6) var far_: texture_2d<f32>;
+fn toss(v: vec2f) -> vec2f { let q = fract(v.xyx * vec3f(0.1031, 0.1030, 0.0973)); let w = q + dot(q, q.yzx + 33.33); return fract((w.xx + w.yz) * w.zy); }
+// drops falling past, in shells round the camera from 2 to 26 metres
+fn streaks(p: vec2f, z: f32) -> f32 {
+    let size = vec2f(textureDimensions(deep)); let q = p / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0); let w = F.ahead.xyz + F.side.xyz * q.x + F.up.xyz * q.y; let flat_ = max(length(w.xz), 0.05); let turn = atan2(w.z, w.x); let time = F.eye.w; var o = 0.0; let pixel = 2.0 * length(F.up.xyz) / size.y;
+    for (var k = 0; k < 5; k++) { let r = 2.0 * pow(1.9, f32(k)); if (r / flat_ > z) { break; } let round_ = floor(6.2831853 * r / 0.11); let long_ = 1.1 + 0.2 * f32(k); let y = F.eye.y + w.y / flat_ * r; let u_ = (turn / 6.2831853 + 0.5) * round_ + y * 0.55; let c = floor(u_); let h = toss(vec2f(c - floor(c / round_) * round_, f32(k) * 17.0)); let v = (y + time * (8.0 + 2.0 * h.x)) / long_ + h.y * 9.0; let e = toss(vec2f(c + 0.5, floor(v) + 31.0 * f32(k)));
+        let thin_ = max(0.0035, pixel * r * 0.55); let across = (u_ - c - 0.2 - 0.6 * e.x) * 0.11 / thin_; let l = fract(v); o += step(0.45, e.y) * exp(-across * across) * smoothstep(0.0, 0.1, l) * smoothstep(0.42, 0.3, l) * 0.0035 / thin_; }
+    return min(o, 1.0);
+}
+fn flown(p: vec2f) -> vec3f {
+    let z = ahead_at(vec2i(p)); let beyond = z >= 0.98 * F.side.w / (F.up.w - 1.0); let g = p * 0.5 - 0.5; let start = vec2i(floor(g)); let f = g - floor(g); let size = vec2i(textureDimensions(air_)) - 1; var sum = vec4f(0.0); var all = 0.0;
+    for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) { let h = clamp(start + vec2i(x, y), vec2i(0), size); let same = (textureLoad(far_, h, 0).w > 0.5) == beyond; let w = (abs(f32(1 - x) - f.x) * abs(f32(1 - y) - f.y) + 0.02) * select(1e-4, 1.0, same) / (0.02 + select(abs(ahead_at(h * 2) / z - 1.0), 0.0, beyond)); sum += textureLoad(air_, h, 0) * w; all += w; } }
+    let c = sum / all; let near_ = textureLoad(far_, vec2i(p * 0.5), 0); var o = picture(p) * c.a + c.rgb; if (near_.y > 0.02) { o = mix(o, vec3f(near_.z) * 2.6 + o * 0.9 + 0.02, streaks(p, z) * min(near_.y * 1.8, 1.0) * 0.8); } return o;
+}
+"#
+
+/// A smooth way through points, one after another. t: 0 at the first, 1 at the second and so on; it stops at the last.
+pub fn glide(points: [V3], t: f32) -> V3 {
+    let last = points.len() - 1
+    let i = std.num.min(std.f32.max(t, 0.0).to_u32().to_u64(), last - 1)
+    let f = std.f32.clamp(t - i.to_f32(), 0.0, 1.0)
+    let a = points[if i == 0 { 0 } else { i - 1 }]
+    let b = points[i]
+    let c = points[i + 1]
+    let d = points[std.num.min(i + 2, last)]
+    let g = f * f
+    let h = g * f
+    a.mul(0.5 * (0.0 - h + 2.0 * g - f)).add(b.mul(0.5 * (3.0 * h - 5.0 * g + 2.0))).add(c.mul(0.5 * (0.0 - 3.0 * h + 4.0 * g + f))).add(d.mul(0.5 * (h - g)))
+}
+
+/// Seconds the flight below takes.
+pub const FLIGHT: f32 = 72.0
+
+/// A ready-made shot: from where the camera stands on the ground up past a tornado, through the storm and out above it. t: seconds since it began.
+pub fn Scene.fly_out(mut s: Scene, ground: V3, ahead: V3, t: f32) {
+    let up = [[0.0f32, 0.0, 0.0], [0.0, 10.0, 26.0], [0.0, 60.0, 110.0], [-60.0, 250.0, 380.0], [-260.0, 760.0, 900.0], [-800.0, 1450.0, 1500.0], [-1500.0, 2900.0, 1900.0], [-2100.0, 4700.0, 2300.0], [-2500.0, 6900.0, 2900.0], [-2900.0, 8300.0, 3900.0]]
+    let way = [[0.0f32, 0.0, 0.0], [0.03, 0.10, 1.0], [0.14, 0.12, 1.0], [0.40, 0.10, 1.0], [0.62, 0.0, 0.85], [0.45, 0.22, 0.9], [0.1, 0.42, 1.0], [0.15, 0.25, 1.0], [0.45, -0.05, 1.0], [0.6, -0.22, 0.9]]
+    let eyes: Vec<V3> = []
+    let looks: Vec<V3> = []
+    for p in up { eyes.push(ground.add(v3(p[0], p[1], p[2]))) }
+    for i in 0u64..way.len() { looks.push(if i == 0 { ahead } else { v3(way[i][0], way[i][1], way[i][2]).unit() }) }
+    let at = t / 8.0
+    s.camera.eye = glide(eyes.view_of(), at)
+    s.camera.ahead = glide(looks.view_of(), at).unit()
+    s.weather.flying = t > 2.0 && t < FLIGHT + 60.0
+    // the tornado has touched down by the time the camera is level with it
+    if t < 0.05 && !s.weather.spouts[0].on { s.weather.spout_at(ground.x * 0.001 + 3.3, ground.z * 0.001 + 5.1, 1.0, 2.1, s.time, 8.0) }
+    // and the storm answers when the camera is inside it
+    for hit in [[41.0f32, 0.0], [47.5, 2.0], [53.0, 0.0]] {
+        if t >= hit[0] && t < hit[0] + 0.05 && s.weather.strike == 0 {
+            let e = s.camera.eye.mul(0.001)
+            let f = s.camera.ahead
+            s.weather.strike_at(hit[1].to_u32(), e.add(v3(f.x * 1.8 - f.z * 1.3, 0.5, f.z * 1.8 + f.x * 1.3)), e.add(v3(f.x * 2.6 + f.z * 1.5, 0.9, f.z * 2.6 - f.x * 1.5)))
+        }
+    }
+}

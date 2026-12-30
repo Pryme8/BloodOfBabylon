@@ -333,11 +333,11 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     // dust and rain here thicken the haze
     let thick = if s.weather.on {
         let here = s.weather.over(cam.eye.x * 0.001, cam.eye.z * 0.001, s.weather.at)
-        s.air.thick * (1.0 + 5.0 * here.dust + 2.0 * here.rain)
+        s.air.thick * (1.0 + (if s.weather.close { 0.5 } else { 5.0 }) * here.dust + (if s.weather.close { 0.5 } else { 2.0 }) * here.rain)
     } else { s.air.thick }
     put4(mut data, mut at, s.air.sky, thick)
     put4(mut data, mut at, s.air.ground, 0.00008 * s.sun.reach / deep)
-    put4(mut data, mut at, s.air.low, 0.0)
+    put4(mut data, mut at, s.air.low, if s.weather.on && s.weather.close && s.weather.flying { 1.0 } else { 0.0 })
     put4(mut data, mut at, s.air.high, 0.0)
     let f = cam.ahead.unit()
     let r = v3(0.0, 1.0, 0.0).cross(f).unit()
@@ -345,6 +345,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     put4(mut data, mut at, r.mul(h * wide), cam.near * cam.far / (cam.far - cam.near))
     put4(mut data, mut at, f.cross(r).mul(h), cam.far / (cam.far - cam.near))
     put4(mut data, mut at, f, s.corners)
+    if s.weather.on && s.weather.close { s.weather.seen = [cam.eye, r.mul(h * wide), f.cross(r).mul(h), f] }
     // from the first square to each: shift across and up, scale, shift in depth
     for k in 0u64..4 {
         let q = s.squares[k]
@@ -539,13 +540,26 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         for g in 0u64..3 { if runs[i][g * 2 + 1] > 0 { op(mut cmd, mut at, [6, corners, runs[i][g * 2 + 1], runs[i][g * 2]]) } }
     }
     // the sky last, only where nothing else was drawn
-    op(mut cmd, mut at, [3, 2, 4, 0, if w.on { (more_groups + 26).to_u32() + w.next } else { 2 }, 9, 3])
+    op(mut cmd, mut at, [3, 2, 4, 0, if w.on { (more_groups + 26).to_u32() + w.cur * 3 + w.next } else { 2 }, 9, 3])
     op(mut cmd, mut at, [7])
     if s.corners > 0.0 {
         let n = s.looks.len().to_u32()
         op(mut cmd, mut at, [2, 3, 3, 3 + n, 4, 0, 3 + 2 * n, 9, 3, 7])
     }
-    op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7])
+    if s.weather.closes_in(time) {
+        let extra = if s.bounce > 0.0 { s.looks.len() + 3 } else { 0 }
+        let air = (3 + s.looks.len() + (if s.corners > 0.0 { 1u64 } else { 0 }) + extra + 14).to_u32()
+        let g = more_groups.to_u32() + 34
+        let k = (s.shots % 2).to_u32()
+        // the clouds as the weather left them after this frame's step began
+        op(mut cmd, mut at, [2, 8, 3, air, 4, 0, g + w.cur, 9, 3, 7, 2, 9 + k, 3, air + 1, 4, 0, g + 2 + k, 9, 3, 7])
+        op(mut cmd, mut at, [2, 2, 3, air + 2, 4, 0, g + 4 + k, 9, 3, 7])
+        s.weather.had = true
+    } else {
+        op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7])
+        s.weather.had = false
+    }
+    s.weather.was = s.weather.seen
     at
 }
 
@@ -613,7 +627,9 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if bounce { o.push_str(",[${CELLS_IN_BOX * CELL_BYTES * BOXES},\"storage\"],[${2048 * 8 * BOXES + 32},\"storage\"],[${CELLS_IN_BOX * 8 * BOXES},\"storage\"],[16,\"uniform\"],[16,\"uniform\"],[16,\"uniform\"]") }
     for _ in 0..s.square_count() { o.push_str(",[16,\"uniform\"]") }
     let sky = s.weather.on
+    let close = sky && s.weather.close
     if sky { o.push_str(",[2048,\"uniform\"],[48,\"uniform+storage\"]") }
+    if close { o.push_str(",[64,\"uniform\"]") }
     let soft = s.corners > 0.0
     // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
     // 6 the corners, half size
@@ -621,7 +637,10 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if soft { o.push_str(",[\"rgba16float\",0,4],[\"rgba16float\",0,1],[\"rg16float\",-1,1]") }
     // bounced light draws into its cells, not into a picture, but a pass must have one
     if bounce { o.push_str(",[\"r8unorm\",256,1]") }
-    o.push_str("],\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
+    // the air: its colour and distance, and two smoothed ones that take turns, all half size
+    let air = 4 + (if soft { 3u64 } else { 0 }) + (if bounce { 1u64 } else { 0 })
+    if close { for _ in 0u64..4 { o.push_str(",[\"with-alpha\",-1,1]") } }
+    o.push_str("],\"air\":${if close { air } else { 0 }},\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
     if bounce { o.push_str("[16,40,16],[16,40,16],[16,40,16],[16,40,16],[16,8,16],[16,8,16],[16,8,16],[16,8,16]") }
     if sky { o.push_str("${if bounce { "," } else { "" }}$WEATHER_VOLUMES") }
     o.push_str("],\"roles\":[\"shade\",\"film\",\"sky\"")
@@ -631,7 +650,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         for _ in s.looks { o.push_str(",\"cells\"") }
         o.push_str(",\"compute\",\"compute\",\"compute\"")
     }
-    if sky { for _ in 0u64..13 { o.push_str(",\"compute\"") } }
+    if sky { for _ in 0u64..14 { o.push_str(",\"compute\"") } }
+    if close { o.push_str(",\"air\",\"blend\",\"film\"") }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str(if s.looks[i].levelled { if i > 0 { ",1" } else { "1" } } else { if i > 0 { ",0" } else { "0" } }) }
     o.push_str("],\"files\":[")
@@ -644,7 +664,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         }
     }
     let open = if sky { OPEN_SKY } else { OPEN_PLAIN }
-    let behind = if sky { SKY_SHOWN } else { SKY }
+    let behind = if sky { sky_shown() } else { SKY.clone() }
     let squares = "const SQUARES = ${s.square_count()};\n"
     let which = s.number_buffer(s.materials.len(), 0) + (if bounce { 6u64 } else { 0 })
     o.push_str("],\"shaders\":[")
@@ -684,6 +704,12 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
             std.json.push_str(mut o, code)
         }
     }
+    if close {
+        for code in close_shaders(soft) {
+            o.push_str(",")
+            std.json.push_str(mut o, code)
+        }
+    }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
     o.push_str(if sky { "]],[0,0,[]]" } else { "]],[2,0,[[\"buffer\",0]]]" })
@@ -716,7 +742,12 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         o.push_str(",[${pipe + s.looks.len() + 2},0,[[\"buffer\",0],[\"buffer\",$cells],[\"buffer\",${cells + 1}],[\"buffer\",${cells + 2},3]$points$open_some,[\"volume\",4,11],[\"volume\",5,12],[\"volume\",6,13],[\"volume\",7,14]]]")
     }
     for k in 1..s.square_count() { o.push_str(",[0,0,[[\"buffer\",0],[\"buffer\",${which + k}]]]") }
-    if sky { weather_groups(mut o, 3 + s.looks.len() + (if soft { 1u64 } else { 0 }) + (if bounce { s.looks.len() + 3 } else { 0 }), which + s.square_count(), from) }
+    if sky {
+        let p = 3 + s.looks.len() + (if soft { 1u64 } else { 0 }) + (if bounce { s.looks.len() + 3 } else { 0 })
+        let b = which + s.square_count()
+        weather_groups(mut o, p, b, from)
+        if close { close_groups(mut o, p + 14, b, from, air, soft) }
+    }
     o.push_str("]}")
     o
 }
