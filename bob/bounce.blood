@@ -1,0 +1,189 @@
+/// Bounced light. Five nested boxes of cells follow the camera, each twice as wide as the one inside it. Every frame one box is drawn afresh with the
+/// scene's own materials: each cell adds up the colour, normal and glow of the surfaces in it. Then every other one of the 16 x 8 x 16 points in
+/// that box looks about along 128 lines through the cells. What they see, lit by the sun and by the last round of bounced light, or the sky where nothing is in the way, is kept as a
+/// mean and a slope for each colour. Surfaces blend the points round them. Light so takes a few turns to settle, and any number of bounces is free.
+/// Nested grids of light probes are an established method (Majercik and others, 2019, "dynamic diffuse global illumination").
+namespace bob
+
+/// Boxes, and cells and points across one of them.
+pub const BOXES: u32 = 5
+const CELLS_IN_BOX: u32 = 131072
+/// Bytes a cell takes: five words of two sums each.
+const CELL_BYTES: u32 = 20
+
+/// Without bounced light: the sky's colour from above and the ground's from below, everywhere the same.
+const EVEN: str = r#"
+struct Round { none: f32 }
+fn round_at(p: vec3f, n: vec3f) -> Round { return Round(0.0); }
+fn round_from(q: Round, n: vec3f) -> vec3f { return mix(F.ground.rgb, F.sky.rgb, n.y * 0.5 + 0.5); }
+fn round_tint(q: Round, d: vec3f) -> vec3f { return vec3f(1.0); }
+"#
+
+/// With it. The light round a point: for each colour a slope (xyz) and a mean (w).
+const BOUNCED: str = r#"
+@group(0) @binding(5) var bounce_r: texture_3d<f32>;
+@group(0) @binding(6) var bounce_g: texture_3d<f32>;
+@group(0) @binding(7) var bounce_b: texture_3d<f32>;
+@group(0) @binding(8) var bounce_known: texture_3d<f32>;
+struct Round { r: vec4f, g: vec4f, b: vec4f }
+fn round_open() -> Round { let m = (F.sky.rgb + F.ground.rgb) * 0.5; let k = (F.sky.rgb - F.ground.rgb) * 0.75; return Round(vec4f(0.0, k.r, 0.0, m.r), vec4f(0.0, k.g, 0.0, m.g), vec4f(0.0, k.b, 0.0, m.b)); }
+fn round_from(q: Round, n: vec3f) -> vec3f { let d = vec4f(n * 0.6667, 1.0); return max(vec3f(dot(q.r, d), dot(q.g, d), dot(q.b, d)), vec3f(0.0)); }
+fn round_tint(q: Round, d: vec3f) -> vec3f { return clamp(round_from(q, d) / max(mix(F.ground.rgb, F.sky.rgb, d.y * 0.5 + 0.5), vec3f(1e-4)), vec3f(0.0), vec3f(2.0)); }
+// how far a point can see one way, from a mean (w) and a slope; w 0: the point is of no use
+fn round_sight(k: vec4f, d: vec3f) -> f32 { return k.w + dot(k.xyz, d); }
+fn round_at(p: vec3f, n: vec3f) -> Round {
+    var o = Round(vec4f(0.0), vec4f(0.0), vec4f(0.0)); var left = 1.0;
+    for (var l = 0; l < 5; l++) {
+        let g = F.grid[l]; if (g.w == 0.0) { continue; }
+        // points stand four cells apart. a: where we are, counted in points, a little off the surface
+        let gap = g.w * 4.0; let a = p / gap + n * 0.35 - 0.625; let first = round(g.xyz / gap);
+        let e = min(a - first, first + vec3f(15.0, 7.0, 15.0) - a); let edge = min(e.x, min(e.y, e.z)); if (edge <= 0.0) { continue; }
+        let base = floor(a); let f = a - base; var q = Round(vec4f(0.0), vec4f(0.0), vec4f(0.0)); var all_ = 0.0; var most = 0.0;
+        for (var i = 0; i < 8; i++) {
+            let c = vec3i(i & 1, (i >> 1) & 1, i >> 2); let w3 = mix(1.0 - f, f, vec3f(c)); let w = w3.x * w3.y * w3.z;
+            // a point keeps its slot while its box moves on: slots repeat every 16, 8 and 16
+            let at = ((vec3i(base) + c) & vec3i(15, 7, 15)) + vec3i(0, l * 8, 0); let k = textureLoad(bounce_known, at, 0); if (k.w <= 0.0) { continue; }
+            // points that cannot see this place, being behind a wall, say next to nothing
+            let d = a - base - vec3f(c); let far = length(d); let seen = saturate(1.5 - (far - round_sight(k, d / max(far, 1e-3))) * 2.5); let v = w * max(seen * seen, 0.002);
+            q.r += v * textureLoad(bounce_r, at, 0); q.g += v * textureLoad(bounce_g, at, 0); q.b += v * textureLoad(bounce_b, at, 0); all_ += v; most += w * seen;
+        }
+        if (all_ <= 0.0) { continue; } let w = left * saturate(edge / 1.5) * saturate(most * 8.0); let k = w / all_; o.r += k * q.r; o.g += k * q.g; o.b += k * q.b; left -= w; if (left < 0.01) { break; }
+    }
+    let s = round_open(); o.r += left * s.r; o.g += left * s.g; o.b += left * s.b; return o;
+}
+"#
+
+/// Draws the scene into the cells of one box, seen along x, y and z in turn. A face counts only in the view it faces most, 16 looks to a cell.
+const CELLS: str = r#"
+@group(0) @binding(4) var<storage, read_write> cells: array<atomic<u32>>;
+@group(0) @binding(10) var<uniform> axis: vec4u;
+@vertex fn vs(i: In) -> Out {
+    var o = hand(i); let g = F.grid[u32(F.turn.x)]; let q = (o.p - g.xyz) / (g.w * 64.0);
+    var c = q.xzy; c.z *= 2.0; if (axis.x == 0u) { c = q.zyx; } else if (axis.x == 2u) { c = q.xyz; }
+    o.clip = vec4f(c.xy * 2.0 - 1.0, c.z, 1.0); return o;
+}
+fn two(a: f32, b: f32) -> u32 { return u32(a * 63.0 + 0.5) | (u32(b * 63.0 + 0.5) << 16u); }
+@fragment fn fs(i: Out) -> @location(0) vec4f {
+    let m = abs(cross(dpdx(i.p), dpdy(i.p))); var most = 2u; if (m.x > m.y && m.x > m.z) { most = 0u; } else if (m.y > m.z) { most = 1u; }
+    let turn = normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); let s = spot_of(i, turn); let k = surface(s);
+    let l = u32(F.turn.x); let g = F.grid[l]; let q = vec3i(floor((i.p - g.xyz) / g.w));
+    if (most != axis.x || any(q < vec3i(0)) || any(q >= vec3i(64, 32, 64))) { discard; }
+    let at = (l * 131072u + u32(q.x + 64 * (q.y + 32 * q.z))) * 5u; let c = sqrt(saturate(k.colour)); let n = s.n * 0.5 + 0.5; let w = sqrt(saturate(k.glow / 64.0));
+    atomicAdd(&cells[at], two(c.r, c.g)); atomicAdd(&cells[at + 1u], two(c.b, 0.0) + 65536u); atomicAdd(&cells[at + 2u], two(n.x, n.y));
+    atomicAdd(&cells[at + 3u], two(n.z, w.r)); atomicAdd(&cells[at + 4u], two(w.g, w.b)); return vec4f(0.0);
+}
+"#
+
+/// One bit a cell says whether it holds enough surface to stop light; 64 of them, a block of four by four by four, are looked at in one go.
+const PACK: str = r#"
+@group(0) @binding(1) var<storage, read> cells: array<u32>;
+@group(0) @binding(2) var<storage, read_write> bits: array<atomic<u32>>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    let l = u32(F.turn.x); let b = vec3u(id.x % 16u, (id.x / 16u) % 8u, id.x / 128u) * 4u; var o = vec2u(0u);
+    for (var i = 0u; i < 64u; i++) { let q = b + vec3u(i & 3u, (i >> 2u) & 3u, i >> 4u); if ((cells[(l * 131072u + q.x + 64u * (q.y + 32u * q.z)) * 5u + 1u] >> 16u) >= 4u) { o[i >> 5u] |= 1u << (i & 31u); } }
+    atomicStore(&bits[(l * 2048u + id.x) * 2u], o.x); atomicStore(&bits[(l * 2048u + id.x) * 2u + 1u], o.y);
+    // and one word for the whole box: which of its 32 blocks of 16 cells hold anything
+    if ((o.x | o.y) != 0u) { let c = b / 16u; atomicOr(&bits[20480u + l], 1u << (c.x + 4u * (c.y + 2u * c.z))); }
+}
+"#
+
+/// Following a line through the cells, and reading what a cell holds.
+const WALK: str = r#"
+@group(0) @binding(1) var<storage, read> cells: array<u32>;
+@group(0) @binding(2) var<storage, read> bits: array<u32>;
+struct Hit { t: f32, l: u32, at: vec3i, side: vec3f, hit: bool }
+fn block_at(l: u32, c: vec3i) -> vec2u { let b = c / 4; let i = (l * 2048u + u32(b.x + 16 * (b.y + 8 * b.z))) * 2u; return vec2u(bits[i], bits[i + 1u]); }
+fn holds(b: vec2u, c: vec3i) -> bool { let q = vec3u(c) & vec3u(3u); let i = q.x + 4u * q.y + 16u * q.z; return ((b[i >> 5u] >> (i & 31u)) & 1u) != 0u; }
+fn full(l: u32, p: vec3f) -> bool { let g = F.grid[l]; let c = vec3i(floor((p - g.xyz) / g.w)); if (any(c < vec3i(0)) || any(c >= vec3i(64, 32, 64))) { return false; } return holds(block_at(l, c), c); }
+// from box l outwards. side: the face of the cell the line came in through
+fn walk(o: vec3f, way: vec3f, first: u32) -> Hit {
+    let d = select(way, vec3f(1e-5), abs(way) < vec3f(1e-5)); let inv = 1.0 / d; let up = select(vec3f(0.0), vec3f(1.0), d > vec3f(0.0)); var t = 0.0; var l = first; var side = vec3f(0.0, 1.0, 0.0);
+    for (var i = 0; i < 200; i++) {
+        if (l >= 5u) { break; } let g = F.grid[l]; if (g.w == 0.0) { l++; continue; }
+        let q = (o + d * t - g.xyz) / g.w; if (any(q < vec3f(0.0)) || any(q >= vec3f(64.0, 32.0, 64.0))) { l++; continue; }
+        let c = vec3i(q); let wide = c / 16; var size = 16.0;
+        if (((bits[20480u + l] >> u32(wide.x + 4 * (wide.y + 2 * wide.z))) & 1u) != 0u) { let b = block_at(l, c); size = 4.0; if ((b.x | b.y) != 0u) { if (holds(b, c)) { return Hit(t, l, c, side, true); } size = 1.0; } }
+        let e = ((floor(q / size) + up) * size - q) * inv; let s = min(e.x, min(e.y, e.z)); t += (max(s, 0.0) + 0.002) * g.w;
+        side = -sign(d) * select(select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), e.y <= e.z), vec3f(1.0, 0.0, 0.0), e.x <= e.y && e.x <= e.z);
+    }
+    return Hit(t, 0u, vec3i(0), side, false);
+}
+fn low(v: u32) -> f32 { return f32(v & 65535u); }
+fn high(v: u32) -> f32 { return f32(v >> 16u); }
+// what the point nearest to a place knows: enough for light on its way to somewhere else
+fn round_near(p: vec3f, n: vec3f, first: u32) -> Round {
+    for (var l = i32(first); l < 5; l++) {
+        let g = F.grid[l]; if (g.w == 0.0) { continue; } let gap = g.w * 4.0; let a = round(p / gap + n * 0.5 - 0.625); let e = a - round(g.xyz / gap); if (any(e < vec3f(0.0)) || any(e > vec3f(15.0, 7.0, 15.0))) { continue; }
+        let at = (vec3i(a) & vec3i(15, 7, 15)) + vec3i(0, l * 8, 0); if (textureLoad(bounce_known, at, 0).w > 0.0) { return Round(textureLoad(bounce_r, at, 0), textureLoad(bounce_g, at, 0), textureLoad(bounce_b, at, 0)); }
+    }
+    return round_open();
+}
+struct Cell { colour: vec3f, glow: vec3f, n: vec3f, sure: bool }
+fn index_of(l: u32, c: vec3i) -> u32 { return l * 131072u + u32(c.x + 64 * (c.y + 32 * c.z)); }
+// where two faces of a thin wall share a cell their normals cancel, and sure is false
+fn cell_at(i: u32) -> Cell {
+    let j = i * 5u; let v = array<u32, 5>(cells[j], cells[j + 1u], cells[j + 2u], cells[j + 3u], cells[j + 4u]); let one = 1.0 / (63.0 * max(high(v[1]), 1.0));
+    let n = vec3f(low(v[2]), high(v[2]), low(v[3])) * one * 2.0 - 1.0; let size = length(n);
+    let root = vec3f(low(v[0]), high(v[0]), low(v[1])) * one; let hot = vec3f(high(v[3]), low(v[4]), high(v[4])) * one; return Cell(root * root, hot * hot * 64.0, n / max(size, 1e-4), size > 0.35);
+}
+fn lit_cell(k: Cell, p: vec3f, n: vec3f, l: u32) -> vec3f {
+    var light = round_from(round_near(p, n, l), n); let nl = dot(n, F.sun.xyz);
+    if (nl > 0.0) { if (!walk(p + (n * 1.3 + F.sun.xyz * 0.5) * F.grid[l].w, F.sun.xyz, l).hit) { light += F.light.rgb * nl; } }
+    return k.colour * light + k.glow;
+}
+"#
+
+/// Each cell that holds something works out its own light once a turn, so that the many lines that end in it need not.
+const LAMPS: str = r#"
+@group(0) @binding(3) var<storage, read_write> lamps: array<vec2u>;
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_index) i: u32) {
+    let l = u32(F.turn.x); let j = (l * 2048u + w.x) * 2u; if (((bits[j + (i >> 5u)] >> (i & 31u)) & 1u) == 0u) { return; }
+    let c = vec3i(vec3u(w.x % 16u, (w.x / 16u) % 8u, w.x / 128u) * 4u + vec3u(i & 3u, (i >> 2u) & 3u, i >> 4u)); let at = index_of(l, c); let k = cell_at(at); if (!k.sure) { lamps[at] = vec2u(0u); return; }
+    let light = lit_cell(k, F.grid[l].xyz + (vec3f(c) + 0.5) * F.grid[l].w, k.n, l); let n = vec3u((k.n * 0.5 + 0.5) * 30.0 + 0.5);
+    lamps[at] = vec2u(pack2x16float(light.rg), (pack2x16float(vec2f(light.b, 0.0)) & 65535u) | ((n.x | (n.y << 5u) | (n.z << 10u) | 32768u) << 16u));
+}
+"#
+
+const TRACE: str = r#"
+@group(0) @binding(3) var<storage, read> lamps: array<vec2u>;
+@group(0) @binding(11) var out_r: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(12) var out_g: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(13) var out_b: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(14) var out_known: texture_storage_3d<rgba16float, write>;
+const LINES = 128;
+// 64 workers share a point's lines: a graphics card is quick at much at once, not at one long chain
+var<workgroup> sums: array<mat4x4f, 64>;
+var<workgroup> backs: array<i32, 64>;
+fn look_about(k: vec3i, mine: bool, me: u32) {
+    let l = u32(F.turn.x); let g = F.grid[l]; let gap = g.w * 4.0; let size = vec3i(16, 8, 16); let slot = ((k % size) + size) % size;
+    let p = (vec3f(k) * 4.0 + 2.5) * g.w; var good = !full(l, p);
+    // every other point takes its turn, but one that has just come into the box goes at once
+    let from_ = slot + vec3i(0, i32(l) * 8, 0); let was = textureLoad(bounce_known, from_, 0); let past = k - vec3i(round(F.past.xyz / gap)); let old = F.past.w > 0.0 && all(past >= vec3i(0)) && all(past < size);
+    if (old && !mine) { if (me == 0u) { textureStore(out_r, slot, textureLoad(bounce_r, from_, 0)); textureStore(out_g, slot, textureLoad(bounce_g, from_, 0)); textureStore(out_b, slot, textureLoad(bounce_b, from_, 0)); textureStore(out_known, slot, was); } return; }
+    var r = vec4f(0.0); var gr = vec4f(0.0); var b = vec4f(0.0); var sight = vec4f(0.0); var behind = 0; let sky = round_open();
+    if (good) { for (var i = i32(me); i < LINES; i += 64) {
+        let y = 1.0 - (f32(i) * 2.0 + 1.0) / f32(LINES); let a = f32(i) * 2.3999632; let q = sqrt(1.0 - y * y); let d = vec3f(cos(a) * q, y, sin(a) * q); var c = vec3f(0.0);
+        let h = walk(p, d, l); sight += vec4f(d * 3.0, 1.0) * min(select(2.0, h.t / gap, h.hit), 2.0) / f32(LINES);
+        if (!h.hit) { c = max(vec3f(sky.r.w + sky.r.y * d.y, sky.g.w + sky.g.y * d.y, sky.b.w + sky.b.y * d.y), vec3f(0.0)); }
+        else {
+            let j = index_of(h.l, h.at); let v = lamps[j];
+            if (v.y >= 0x80000000u) {
+                let n = vec3f(f32((v.y >> 16u) & 31u), f32((v.y >> 21u) & 31u), f32((v.y >> 26u) & 31u)) / 15.0 - 1.0; if (dot(n, d) > 0.2) { behind++; continue; }
+                c = vec3f(unpack2x16float(v.x), unpack2x16float(v.y & 65535u).x);
+            } else { c = lit_cell(cell_at(j), p + d * h.t, h.side, h.l); }
+        }
+        let w = vec4f(d * 3.0, 1.0) / f32(LINES); r += w * c.r; gr += w * c.g; b += w * c.b;
+    } }
+    sums[me] = mat4x4f(r, gr, b, sight); backs[me] = behind; workgroupBarrier(); if (me != 0u) { return; }
+    var all_ = sums[0]; for (var i = 1; i < 64; i++) { all_ += sums[i]; behind += backs[i]; } r = all_[0]; gr = all_[1]; b = all_[2]; sight = all_[3];
+    // a point that sees the backs of things stands inside something
+    if (behind * 4 > LINES) { good = false; }
+    if (good && old && was.w > 0.0) { let share = 0.4; r = mix(textureLoad(bounce_r, from_, 0), r, share); gr = mix(textureLoad(bounce_g, from_, 0), gr, share); b = mix(textureLoad(bounce_b, from_, 0), b, share); }
+    let on = select(0.0, 1.0, good); textureStore(out_r, slot, r * on); textureStore(out_g, slot, gr * on); textureStore(out_b, slot, b * on); textureStore(out_known, slot, sight * on);
+}
+// two neighbours at a time, one whose turn it is and one that mostly rests: so all that work in step have work to do
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) me: u32) {
+    let first = vec3i(round(F.grid[u32(F.turn.x)].xyz / (F.grid[u32(F.turn.x)].w * 4.0))); let k = first + vec3i(id) * vec3i(2, 1, 1); let odd = (k.x + k.y + k.z + i32(F.turn.y)) & 1;
+    look_about(k + vec3i(odd, 0, 0), true, me); workgroupBarrier(); look_about(k + vec3i(1 - odd, 0, 0), false, me);
+}
+"#

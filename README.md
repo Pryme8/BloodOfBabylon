@@ -9,7 +9,7 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: flat and smooth shapes, one sun with shadows, soft shadows in corners, sky and haze, crowds of instances, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
+What it has today: flat and smooth shapes, one sun with shadows, soft shadows in corners, bounced light, sky and haze, crowds of instances, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
 more lights, animation, transparency, loading of model files, and much else Babylon.js has had for years.
 
 ## How it fits together
@@ -69,6 +69,21 @@ A mesh says which it is by its normals: the same on all three corners of every f
 normals at one place make a hard edge, like the rims of the tubes. `bob.smooth(corners, crease)` works normals out for shapes that come without them.
 5,000 balls of 528 triangles take about **0.39 ms** on the graphics card either way.
 
+## Bounced light
+![A yard with a red and a green wall and a covered walk: on the left with one flat light from the sky, on the right with bounced light](pictures/bounce.jpg)
+
+Left: the same light from sky and ground everywhere. Right: `scene.bounce = 0.25`. Light bounces off things in their own colours, covered places go dark,
+and anything that glows lights what is near it. It needs nothing baked and no extra data: every frame one of five nested boxes of cells round the camera is
+drawn afresh with the scene's own materials, and points in it look about through the cells. The number is the size of the finest cells in metres.
+
+- **Cost:** about **0.18 ms** more a frame in this yard at 1280 x 720 (0.04 to 0.22 ms), and **0.16 ms** in the street below at 1920 x 1080 (0.43 to 0.59 ms).
+- **How right it is:** against a brute-force picture of this yard, where the sun does not reach, the light is off by 15% on average and 5% too bright in all;
+  the flat light on the left is off by 49% and a third too dark. About 4 points of either figure are noise in the brute-force picture. One scene, one view.
+- **Limits:** a change of light takes about a second to settle. Things thinner than a cell can let light through or go missing. Dark rims show at the foot of
+  some walls. Past the widest box, 512 cells across, the flat light takes over.
+
+Grids of light probes are an established method (Majercik and others, 2019); so are nested grids round the camera.
+
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the
 coarsest shape whose error looks smaller than a pixel from where the camera is. A copy that changes is drawn in both shapes for a third of a second, and
@@ -97,7 +112,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

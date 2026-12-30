@@ -21,18 +21,21 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const four = o => ({ shaderLocation: o, offset: 0, format: 'float32x4' }), verts = [{ arrayStride: 32, attributes: [four(0), { ...four(1), offset: 16 }] }, { arrayStride: 48, stepMode: 'instance', attributes: [four(2), { ...four(3), offset: 16 }, { ...four(4), offset: 32 }] }];
   const depth = more => ({ format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', ...more });
   const light = S.corners ? [{ format: glow }, { format: glow }] : [{ format: glow }];
-  const pipes = await Promise.all(shaders.map((module, i) => dev.createRenderPipelineAsync(S.corners && i === shaders.length - 1 ? { layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format: 'rg16float' }] } } : i === 1 ? { layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] } }
-    : i === 2 ? { layout: 'auto', vertex: { module }, fragment: { module, targets: light }, depthStencil: { ...depth(), depthWriteEnabled: false, depthCompare: 'less-equal' }, multisample: { count: 4 } }
-    : i === 0 ? { layout: 'auto', vertex: { module, buffers: verts }, primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth() }
-    : { layout: 'auto', vertex: { module, buffers: S.levelled[i - 3] ? [...verts, { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'float32' }] }] : verts }, fragment: { module, targets: light }, primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth(), multisample: { count: 4 } })));
+  const four_ = { multisample: { count: 4 } }, solid = { primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth() }, extra = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'float32' }] };
+  const make = { shade: m => ({ vertex: { module: m, buffers: verts }, ...solid }), film: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format }] } }),
+    sky: m => ({ vertex: { module: m }, fragment: { module: m, targets: light }, depthStencil: { ...depth(), depthWriteEnabled: false, depthCompare: 'less-equal' }, ...four_ }),
+    lit: (m, i) => ({ vertex: { module: m, buffers: S.levelled[i - 3] ? [...verts, extra] : verts }, fragment: { module: m, targets: light }, ...solid, ...four_ }),
+    corner: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rg16float' }] } }), cells: m => ({ vertex: { module: m, buffers: verts }, fragment: { module: m, targets: [{ format: 'r8unorm', writeMask: 0 }] } }) };
+  const pipes = await Promise.all(shaders.map((module, i) => S.roles[i] === 'compute' ? dev.createComputePipelineAsync({ layout: 'auto', compute: { module } }) : dev.createRenderPipelineAsync({ layout: 'auto', ...make[S.roles[i]](module, i) })));
+  const T3 = GPUTextureUsage, volumes = S.volumes.map((size, i) => dev.createTexture({ size, dimension: '3d', format: 'rgba16float', usage: i < 4 ? T3.TEXTURE_BINDING | T3.COPY_DST : T3.STORAGE_BINDING | T3.COPY_SRC }));
   const samplers = { compare: dev.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' }), smooth: dev.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 }) };
   let screens = [], groups = [], W = 0, H = 0;
   const resize = () => {
     const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; x[app + '_size']?.(h, W, H); screens.forEach(t => t.destroy());
     screens = S.screens.map(([f, size, count]) => dev.createTexture({ size: size > 0 ? [size, size] : size < 0 ? [Math.ceil(w / 2), Math.ceil(hh / 2)] : [w, hh], format: f, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !(S.corners && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
-    groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i], binding) => ({ binding, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'file' ? files[i] : samplers[kind] })) }) : null);
+    groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
   };
-  const timing = want.includes('timestamp-query') && { set: dev.createQuerySet({ type: 'timestamp', count: 8 }), buf: dev.createBuffer({ size: 64, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), free: [] };
+  const timing = want.includes('timestamp-query') && { set: dev.createQuerySet({ type: 'timestamp', count: 12 }), buf: dev.createBuffer({ size: 96, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), free: [] };
   const stats = { move: 0, blood: 0, play: 0, gpu: 0, shade: 0, main: 0, film: 0, drawn: 0, commands: 0 };
   const frame = t => {
     resize(); const z = performance.now(); x[app + '_move'](h, t); const a = performance.now(), count = x[app + '_frame'](h, t, W / H, cmdAt, words, dataAt, data), b = performance.now(), mem = x.memory.buffer, C = new Uint32Array(mem, cmdAt, count + 1), enc = dev.createCommandEncoder();
@@ -42,6 +45,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
       case 2: { const p = C[i++], T = timing && { timestampWrites: { querySet: timing.set, beginningOfPassWriteIndex: p * 2, endOfPassWriteIndex: p * 2 + 1 } };
         pass = enc.beginRenderPass(p === 0 ? { colorAttachments: [], depthStencilAttachment: { view: screens[0].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...T }
           : p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }, ...(S.corners ? [{ view: screens[4].createView(), resolveTarget: screens[5].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }] : [])], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: S.corners ? 'store' : 'discard' }, ...T }
+          : p === 4 ? { colorAttachments: [{ view: screens[S.wall].createView(), loadOp: 'clear', storeOp: 'discard' }], ...T }
           : p === 3 ? { colorAttachments: [{ view: screens[6].createView(), loadOp: 'clear', storeOp: 'store' }], ...T }
           : { colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }], ...T }); break; }
       case 3: pass.setPipeline(pipes[C[i++]]); break;
@@ -50,13 +54,17 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
       case 6: if (ordered) pass.drawIndexed(C[i], C[i + 1], 0, 0, C[i + 2]); else pass.draw(C[i], C[i + 1], 0, C[i + 2]); i += 3; break;
       case 8: pass.setIndexBuffer(buffers[C[i++]], 'uint32'); ordered = true; break;
       case 9: pass.draw(C[i++]); break;
+      case 10: { const p = C[i++]; pass = enc.beginComputePass(timing ? { timestampWrites: { querySet: timing.set, beginningOfPassWriteIndex: p * 2, endOfPassWriteIndex: p * 2 + 1 } } : {}); break; }
+      case 11: pass.dispatchWorkgroups(C[i], C[i + 1], C[i + 2]); i += 3; break;
+      case 12: enc.clearBuffer(buffers[C[i]], C[i + 1], C[i + 2]); i += 3; break;
+      case 13: { const a = volumes[C[i]]; enc.copyTextureToTexture({ texture: a }, { texture: volumes[C[i + 1]], origin: [0, C[i + 2], 0] }, [a.width, a.height, a.depthOrArrayLayers]); i += 3; break; }
       case 7: pass.end(); ordered = false; break;
       default: throw Error('bad command at ' + (i - 1));
     }
     let read = null;
-    if (timing && (read = timing.free.pop() ?? (timing.made = (timing.made ?? 0) + 1, timing.made < 6 ? dev.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null))) { enc.resolveQuerySet(timing.set, 0, 8, timing.buf, 0); enc.copyBufferToBuffer(timing.buf, 0, read, 0, 64); }
+    if (timing && (read = timing.free.pop() ?? (timing.made = (timing.made ?? 0) + 1, timing.made < 6 ? dev.createBuffer({ size: 96, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null))) { enc.resolveQuerySet(timing.set, 0, S.volumes.length ? 12 : S.corners ? 8 : 6, timing.buf, 0); enc.copyBufferToBuffer(timing.buf, 0, read, 0, 96); }
     dev.queue.submit([enc.finish()]);
-    if (read) read.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(read.getMappedRange()); const ms = (a, b) => Number(q[b] - q[a]) / 1e6; stats.gpu = ms(0, 5); stats.shade = ms(0, 1); stats.main = ms(2, 3); stats.film = ms(4, 5); if (S.corners) stats.corner = ms(6, 7); read.unmap(); timing.free.push(read); });
+    if (read) read.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(read.getMappedRange()); const ms = (a, b) => Number(q[b] - q[a]) / 1e6; stats.gpu = ms(0, 5); stats.shade = ms(0, 1); stats.main = ms(2, 3); stats.film = ms(4, 5); if (S.corners) stats.corner = ms(6, 7); if (S.volumes.length) { stats.cells = ms(8, 9); stats.bounce = ms(10, 11); } read.unmap(); timing.free.push(read); });
     stats.move = a - z; stats.blood = b - a; stats.play = performance.now() - b; stats.drawn = C[count]; stats.commands = count; return stats;
   };
   resize(); return { frame, stats, dev, x, h, memory: () => x.memory.buffer.byteLength };

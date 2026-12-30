@@ -4,7 +4,7 @@
 <script type="module">
 // ?balls=smooth, ?balls=flat or ?balls=levels, with &n=5000, shows many balls instead
 import { play } from '../web/bob.js';
-const q = new URLSearchParams(location.search), o = document.getElementById('o'), kind = { smooth: 1, flat: 2, levels: 3, same: 4 }[q.get('balls')] ?? 0, n = +(q.get('n') ?? 5000);
+const q = new URLSearchParams(location.search), o = document.getElementById('o'), kind = { smooth: 1, flat: 2, levels: 3, same: 4, bounce: 5, even: 6, matte: 7, matteeven: 8 }[q.get('balls') ?? q.get('yard')] ?? 0, n = +(q.get('n') ?? 5000);
 let run; try { run = await play(document.getElementById('c'), 'demo.wasm', 'demo', [kind, n]); } catch (e) { o.textContent = 'Failed: ' + e.message; throw e; }
 window.run = run; let i = 0; const loop = t => { const s = run.frame(t / 1000); if (i++ % 20 === 0) o.textContent = (kind ? '' : 'flat faces in front, the same shapes smoothed behind\n') + `blood ${(s.blood + s.play).toFixed(1)} ms   graphics card ${s.gpu.toFixed(2)} ms`; requestAnimationFrame(loop); }; requestAnimationFrame(loop);
 </script>

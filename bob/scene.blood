@@ -65,8 +65,10 @@ pub struct Air { sky: V3, ground: V3, low: V3, high: V3, thick: f32, exposure: f
 
 /// tall: height of the picture in pixels, for choosing levels; web/bob.js keeps it right through `<app>_size`. fading, triangles: how many copies are
 /// changing level, and how many triangles are in view, for the last frame.
+/// bounce: size in metres of the finest cells that bounced light is worked out in, or 0 for none; choose before start(). See bounce.blood. The boxes of
+/// cells reach 32, 64, 128, 256 and 512 cells from side to side, half that in height; past them the sky's and ground's plain light takes over.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, looks: Vec<Look>, drawn: u64, hidden: Vec<u32>, beyond: Vec<u32>, corners: f32, kinds: Vec<Kind>, detail: Detail, hold: Option<Hold>, tall: f32, time: f32, fading: u64, triangles: u64, firsts: Vec<u32> }
+pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, looks: Vec<Look>, drawn: u64, hidden: Vec<u32>, beyond: Vec<u32>, corners: f32, kinds: Vec<Kind>, detail: Detail, hold: Option<Hold>, tall: f32, time: f32, fading: u64, triangles: u64, firsts: Vec<u32>, bounce: f32, boxes: [V3; 5], turns: u64, near: Vec<u32> }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -77,7 +79,7 @@ pub fn Scene.new() -> Scene {
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
         meshes: [], materials: [], crowds: [], looks: [], drawn: 0, hidden: [], beyond: [], corners: 0.0
-        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, firsts: []
+        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, firsts: [], bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: []
     }
 }
 
@@ -246,7 +248,7 @@ priv fn Scene.choose(mut s: Scene, time: f32) {
 }
 
 /// The two arrays of a frame. cmd holds commands, data the numbers they send to the graphics card.
-/// 1 WRITE buffer, byte offset there, start in data, count of numbers. 2 PASS n. 3 PIPE n. 4 BIND slot, group. 5 VERTS slot, buffer, byte offset. 6 DRAW corners, copies, first copy. 7 END. 8 MESH buffer: draw its corners in order. 9 FILL corners, with no buffers.
+/// 1 WRITE buffer, byte offset there, start in data, count of numbers. 2 PASS n. 3 PIPE n. 4 BIND slot, group. 5 VERTS slot, buffer, byte offset. 6 DRAW corners, copies, first copy. 7 END. 8 MESH buffer: draw its corners in order. 9 FILL corners, with no buffers. 10 COMPUTE n: a pass that only works things out. 11 SPREAD x, y, z. 12 CLEAR buffer, byte offset, bytes. 13 COPY volume, volume, y there.
 @derive(Copy)
 pub struct Cursor { c: u64, d: u64 }
 
@@ -269,7 +271,7 @@ priv fn put4(mut data: [f32], mut at: Cursor, v: V3, w: f32) {
     put(mut data, mut at, w)
 }
 
-// Buffers, in the order start() lists them: 0 the frame's numbers, then two per mesh (corners, order), one per crowd, one more per crowd for changes of level, then each material's arrays.
+// Buffers, in the order start() lists them: 0 the frame's numbers, then two per mesh (corners, order), one per crowd, one more per crowd for changes of level, then each material's arrays, then for bounced light the cells, their bits, their light and three small ones that say which way to look.
 priv fn Scene.mesh_buffer(_s: Scene, i: u64) -> u64 { 1 + 2 * i }
 priv fn Scene.crowd_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + i }
 priv fn Scene.fade_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + s.crowds.len() + i }
@@ -324,6 +326,18 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     put4(mut data, mut at, r.mul(h * wide), cam.near * cam.far / (cam.far - cam.near))
     put4(mut data, mut at, f.cross(r).mul(h), cam.far / (cam.far - cam.near))
     put4(mut data, mut at, f, s.corners)
+    // one box of cells a frame, the widest first. It moves in steps of four cells, the distance between points, so points stay where they are
+    let turn = 4 - (s.turns % 5)
+    let gap = s.bounce * 4.0 * (1u32 << turn.to_u32()).to_f32()
+    let last = s.boxes[turn]
+    if s.bounce > 0.0 {
+        s.boxes[turn] = v3(std.f32.floor(cam.eye.x / gap + 0.5) - 8.0, std.f32.floor(cam.eye.y / gap + 0.5) - 3.0, std.f32.floor(cam.eye.z / gap + 0.5) - 8.0).mul(gap)
+        for i in 0u64..5 { put4(mut data, mut at, s.boxes[i], if i + s.turns >= 4 { s.bounce * (1u32 << i.to_u32()).to_f32() } else { 0.0 }) }
+        put4(mut data, mut at, last, if s.turns >= 5 { 1.0 } else { 0.0 })
+        put4(mut data, mut at, v3(turn.to_f32(), ((s.turns / 5) % 2).to_f32(), 0.0), 0.0)
+    }
+    let half = v3(gap * 8.0, gap * 4.0, gap * 8.0)
+    let heart = s.boxes[turn].add(half)
     op(mut cmd, mut at, [1, 0, 0, 0, at.d.to_u32()])
     for i in 0..s.meshes.len() {
         if s.meshes[i].sent { continue }
@@ -360,6 +374,8 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     let both: Vec<u32> = []
     let cast: Vec<u32> = []
     let all: Vec<u32> = []
+    // copies to draw into the box of cells: also those neither seen nor shading
+    let every: Vec<u32> = []
     s.drawn = 0
     for i in 0..s.crowds.len() {
         let from = at.d
@@ -384,6 +400,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
             let far = 0.0 - s.crowds[i].radius
             let visible = n > 0 && inside(px4, py4, pz4, m.x - cam.eye.x, m.y - cam.eye.y, m.z - cam.eye.z).reduce_min() > far
             let casts = n > 0 && shades && inside(sx4, sy4, sz4, m.x, m.y, m.z).add(sw4).reduce_min() > far
+            every.push(if n > 0 && s.bounce > 0.0 && within(m.sub(heart), half, s.crowds[i].radius) { n } else { 0 })
             both.push(0)
             cast.push(if casts { n } else { 0 })
             // drawn whole: from the first copy when seen, whatever shadows do
@@ -397,6 +414,8 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         s.hidden.clear()
         s.beyond.clear()
         s.firsts.clear()
+        s.near.clear()
+        let boxed_in = false
         let levelled = s.crowds[i].levelled
         let list = s.crowds[i].list.view_of()
         for k in 0..list.len() {
@@ -410,6 +429,10 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
                 put_inst(mut data, mut at, q)
                 if levelled { s.firsts.push(k.to_u32()) }
             } else if casts { s.hidden.push(k.to_u32()) } else if visible { s.beyond.push(k.to_u32()) }
+            if s.bounce > 0.0 && within(v3(q.x, q.y, q.z).sub(heart), half, 0.0 - r) {
+                boxed_in = true
+                if !visible && !casts { s.near.push(k.to_u32()) }
+            }
         }
         let first = ((at.d - from) / 12).to_u32()
         for k in s.hidden { put_inst(mut data, mut at, list[k.to_u64()]) }
@@ -419,6 +442,8 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         both.push(first)
         cast.push(second)
         all.push(((at.d - from) / 12).to_u32())
+        for k in s.near { put_inst(mut data, mut at, list[k.to_u64()]) }
+        every.push(if boxed_in { ((at.d - from) / 12).to_u32() } else { 0 })
         s.drawn += shown.to_u64()
         s.triangles += shown.to_u64() * s.meshes[s.crowds[i].mesh].order.len() / 3
         if at.d > from { op(mut cmd, mut at, [1, s.crowd_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()]) }
@@ -434,7 +459,9 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     for i in 0..s.crowds.len() {
         if s.crowds[i].shades && cast[i] > 0 { op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0, 6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), cast[i], 0]) }
     }
-    op(mut cmd, mut at, [7, 2, 1])
+    op(mut cmd, mut at, [7])
+    if s.bounce > 0.0 { s.bounce_light(turn.to_u32(), every, mut cmd, mut data, mut at) }
+    op(mut cmd, mut at, [2, 1])
     for i in 0..s.crowds.len() {
         // where the copies seen but not shading start: a still crowd is one run
         let rest = if s.crowds[i].still { 0 } else { cast[i] }
@@ -458,6 +485,39 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     }
     op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7])
     at
+}
+
+/// Is a ball of this radius, so far from the middle of a box, partly in it?
+priv fn within(d: V3, half: V3, radius: f32) -> bool { std.f32.abs(d.x) < half.x + radius && std.f32.abs(d.y) < half.y + radius && std.f32.abs(d.z) < half.z + radius }
+
+/// The commands that draw one box of cells afresh and let its points look about.
+priv fn Scene.bounce_light(mut s: Scene, turn: u32, every: Vec<u32>, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let looks = s.looks.len().to_u32()
+    let cells = s.number_buffer(s.materials.len(), 0).to_u32()
+    if s.turns == 0 {
+        for i in 0u32..3 {
+            op(mut cmd, mut at, [1, cells + 3 + i, 0, at.d.to_u32(), 4])
+            for k in 0u32..4 { put(mut data, mut at, std.f32.from_bits(if k == 0 { i } else { 0 })) }
+        }
+    }
+    let pipe = 3 + looks + (if s.corners > 0.0 { 1u32 } else { 0 })
+    let group = 3 + 2 * looks + (if s.corners > 0.0 { 1u32 } else { 0 })
+    let bytes = CELLS_IN_BOX * CELL_BYTES
+    op(mut cmd, mut at, [12, cells, turn * bytes, bytes, 12, cells + 1, 2048 * 8 * BOXES + turn * 4, 4, 2, 4])
+    for axis in 0u32..3 {
+        for i in 0..s.crowds.len() {
+            if every[i] == 0 { continue }
+            let m = s.crowds[i].material
+            let look = s.crowds[i].look.to_u32()
+            op(mut cmd, mut at, [3, pipe + look, 4, 0, group + 4 * look + axis])
+            if s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, group + 4 * look + 3]) }
+            op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0])
+            op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), every[i], 0])
+        }
+    }
+    op(mut cmd, mut at, [7, 10, 5, 3, pipe + looks, 4, 0, group + 4 * looks, 11, 32, 1, 1, 3, pipe + looks + 1, 4, 0, group + 4 * looks + 1, 11, 2048, 1, 1, 3, pipe + looks + 2, 4, 0, group + 4 * looks + 2, 11, 8, 8, 16, 7])
+    for i in 0u32..4 { op(mut cmd, mut at, [13, 4 + i, i, turn * 8]) }
+    s.turns += 1
 }
 
 /// How far inside each of four planes a point is, all four worked out at once.
@@ -484,11 +544,24 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     for m in s.materials {
         for n in m.numbers { o.push_str(",[${std.num.max(16, n.len() * 4)},\"storage\"]") }
     }
+    let bounce = s.bounce > 0.0
+    if bounce { o.push_str(",[${CELLS_IN_BOX * CELL_BYTES * BOXES},\"storage\"],[${2048 * 8 * BOXES + 32},\"storage\"],[${CELLS_IN_BOX * 8 * BOXES},\"storage\"],[16,\"uniform\"],[16,\"uniform\"],[16,\"uniform\"]") }
     let soft = s.corners > 0.0
     // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
     // 6 the corners, half size
     o.push_str("],\"screens\":[[\"depth32float\",$SHADOW,1],[\"rgba16float\",0,4],[\"depth32float\",0,4],[\"rgba16float\",0,1]")
     if soft { o.push_str(",[\"rgba16float\",0,4],[\"rgba16float\",0,1],[\"rg16float\",-1,1]") }
+    // bounced light draws into its cells, not into a picture, but a pass must have one
+    if bounce { o.push_str(",[\"r8unorm\",256,1]") }
+    o.push_str("],\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
+    if bounce { o.push_str("[16,40,16],[16,40,16],[16,40,16],[16,40,16],[16,8,16],[16,8,16],[16,8,16],[16,8,16]") }
+    o.push_str("],\"roles\":[\"shade\",\"film\",\"sky\"")
+    for _ in s.looks { o.push_str(",\"lit\"") }
+    if soft { o.push_str(",\"corner\"") }
+    if bounce {
+        for _ in s.looks { o.push_str(",\"cells\"") }
+        o.push_str(",\"compute\",\"compute\",\"compute\"")
+    }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str(if s.looks[i].levelled { if i > 0 { ",1" } else { "1" } } else { if i > 0 { ",0" } else { "0" } }) }
     o.push_str("],\"files\":[")
@@ -510,38 +583,73 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         let plain = if k.round { ROUND } else { FLAT }
         let shape = std.text.replace(plain, "/*fade*/", if k.levelled { ", @location(5) @interpolate(flat, first) fade: f32" } else { "" })
         let change = if k.levelled { FADES } else { WHOLE }
+        let about = if bounce { BOUNCED } else { EVEN }
         o.push_str(",")
-        if soft { std.json.push_str(mut o, "$COMMON$shape$LIT$change$LIT_TWO${s.materials[k.material].wgsl}") } else { std.json.push_str(mut o, "$COMMON$shape$LIT$change$LIT_ONE${s.materials[k.material].wgsl}") }
+        if soft { std.json.push_str(mut o, "$COMMON$shape$about$LIT$change$LIT_TWO${s.materials[k.material].wgsl}") } else { std.json.push_str(mut o, "$COMMON$shape$about$LIT$change$LIT_ONE${s.materials[k.material].wgsl}") }
     }
     if soft {
         o.push_str(",")
         std.json.push_str(mut o, "$COMMON$DEEP$CORNER")
     }
+    if bounce {
+        for k in s.looks {
+            let shape = if k.round { ROUND } else { FLAT }
+            o.push_str(",")
+            std.json.push_str(mut o, "$COMMON$shape$EVEN$LIT$CELLS${s.materials[k.material].wgsl}")
+        }
+        o.push_str(",")
+        std.json.push_str(mut o, "$COMMON$PACK")
+        o.push_str(",")
+        std.json.push_str(mut o, "$COMMON$BOUNCED$WALK$LAMPS")
+        o.push_str(",")
+        std.json.push_str(mut o, "$COMMON$BOUNCED$WALK$TRACE")
+    }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
     o.push_str("]],[2,0,[[\"buffer\",0]]]")
+    // points of light: read by surfaces and by the points themselves
+    let points = ",[\"volume\",0,5],[\"volume\",1,6],[\"volume\",2,7],[\"volume\",3,8]"
     for look in 0..s.looks.len() {
-        let i = s.looks[look].material
-        let file: u64 = 0
-        for k in 0..i { file += s.materials[k].pictures.len() }
         // the browser refuses a sampler the shader never reads, so only materials with pictures get one
-        let pictured = if s.materials[i].pictures.len() > 0 { ",[\"smooth\",0]" } else { "" }
-        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"screen\",0],[\"compare\",0]$pictured]],[${3 + look},1,[")
-        let n: u64 = 0
-        for k in 0..s.materials[i].numbers.len() {
-            if n > 0 { o.push_str(",") }
-            o.push_str("[\"buffer\",${s.number_buffer(i, k)}]")
-            n += 1
-        }
-        for _ in 0..s.materials[i].pictures.len() {
-            if n > 0 { o.push_str(",") }
-            o.push_str("[\"file\",$file]")
-            file += 1
-            n += 1
-        }
-        o.push_str("]]")
+        let pictured = if s.materials[s.looks[look].material].pictures.len() > 0 { ",[\"smooth\",0]" } else { "" }
+        let lit_by = if bounce { points } else { "" }
+        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"screen\",0],[\"compare\",0]$pictured$lit_by]],")
+        s.material_group(mut o, 3 + look, s.looks[look].material)
     }
     if soft { o.push_str(",[${3 + s.looks.len()},0,[[\"buffer\",0],[\"screen\",2]]]") }
+    if bounce {
+        let cells = s.number_buffer(s.materials.len(), 0)
+        let pipe = 3 + s.looks.len() + (if soft { 1u64 } else { 0 })
+        for look in 0..s.looks.len() {
+            let pictured = if s.materials[s.looks[look].material].pictures.len() > 0 { ",[\"smooth\",0,3]" } else { "" }
+            for axis in 0u64..3 { o.push_str(",[${pipe + look},0,[[\"buffer\",0]$pictured,[\"buffer\",$cells,4],[\"buffer\",${cells + 3 + axis},10]]]") }
+            o.push_str(",")
+            s.material_group(mut o, pipe + look, s.looks[look].material)
+        }
+        o.push_str(",[${pipe + s.looks.len()},0,[[\"buffer\",0],[\"buffer\",$cells],[\"buffer\",${cells + 1}]]]")
+        o.push_str(",[${pipe + s.looks.len() + 1},0,[[\"buffer\",0],[\"buffer\",$cells],[\"buffer\",${cells + 1}],[\"buffer\",${cells + 2}]$points]]")
+        o.push_str(",[${pipe + s.looks.len() + 2},0,[[\"buffer\",0],[\"buffer\",$cells],[\"buffer\",${cells + 1}],[\"buffer\",${cells + 2}]$points,[\"volume\",4,11],[\"volume\",5,12],[\"volume\",6,13],[\"volume\",7,14]]]")
+    }
     o.push_str("]}")
     o
+}
+
+/// What a material's own arrays and pictures are bound to.
+priv fn Scene.material_group(s: Scene, mut o: std.bytes.Bytes, pipe: u64, i: u64) {
+    let file: u64 = 0
+    for k in 0..i { file += s.materials[k].pictures.len() }
+    o.push_str("[$pipe,1,[")
+    let n: u64 = 0
+    for k in 0..s.materials[i].numbers.len() {
+        if n > 0 { o.push_str(",") }
+        o.push_str("[\"buffer\",${s.number_buffer(i, k)}]")
+        n += 1
+    }
+    for _ in 0..s.materials[i].pictures.len() {
+        if n > 0 { o.push_str(",") }
+        o.push_str("[\"file\",$file]")
+        file += 1
+        n += 1
+    }
+    o.push_str("]]")
 }
