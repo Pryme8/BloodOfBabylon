@@ -1,0 +1,5 @@
+build/
+*.wasm
+*.exe
+node_modules/
+package*.json

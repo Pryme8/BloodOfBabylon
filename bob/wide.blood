@@ -1,0 +1,22 @@
+/// Sums done four at a time. WebAssembly has registers for this; JavaScript does not get to use them.
+namespace bob
+
+/// Sine and cosine of four angles, right to about one part in 200,000 for angles up to a few hundred.
+@inline
+pub fn sin_cos4(x: simd<f32, 4>) -> (simd<f32, 4>, simd<f32, 4>) {
+    // take off whole turns: adding and taking away a big number rounds to a whole one
+    let big = std.simd.f32x4.splat(12582912.0)
+    let n = x.mul(std.simd.f32x4.splat(0.159_154_94)).add(big).sub(big)
+    let r = x.sub(n.mul(std.simd.f32x4.splat(6.283_203))).add(n.mul(std.simd.f32x4.splat(0.000_017_807_9)))
+    (half_wave(r), half_wave(std.simd.f32x4.splat(std.f32.HALF_PI).sub(r.abs())))
+}
+/// Sine of -pi to pi.
+@inline
+priv fn half_wave(r: simd<f32, 4>) -> simd<f32, 4> {
+    // fold the ends back: beyond a quarter turn the sine comes back down
+    let pi = std.simd.f32x4.splat(std.f32.PI)
+    let y = r.min(pi.sub(r)).max(pi.neg().sub(r))
+    let z = y.mul(y)
+    let p = z.mul(std.simd.f32x4.splat(0.000_002_608_3)).add(std.simd.f32x4.splat(-0.000_198_107_4)).mul(z).add(std.simd.f32x4.splat(0.008_333_075)).mul(z).add(std.simd.f32x4.splat(-0.166_666_57)).mul(z)
+    y.add(y.mul(p))
+}

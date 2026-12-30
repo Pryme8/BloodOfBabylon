@@ -1,0 +1,6 @@
+Package {
+    name: "race"
+    version: "0.1.0"
+    deps: [Dep { name: "bob", source: .Path { path: "../bob" } }]
+    ffi: Ffi { symbols: ["race_*"] }
+}

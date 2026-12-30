@@ -1,0 +1,33 @@
+namespace bob
+
+test "four sines at once match one at a time" {
+    let worst: f32 = 0.0
+    for i in 0u64..4000 {
+        let a = (i.to_f32() - 2000.0) * 0.1
+        let v = [a, a + 0.02, a + 0.05, a + 0.07]
+        let (s, c) = sin_cos4(std.simd.f32x4.from_array(v))
+        for k in 0u64..4 {
+            worst = std.f32.max(worst, (s.lane(k) - std.f32.sin(v[k])).abs())
+            worst = std.f32.max(worst, (c.lane(k) - std.f32.cos(v[k])).abs())
+        }
+    }
+    assert worst < 0.00004
+}
+
+priv fn flat(x: f32, y: f32) -> Vertex { Vertex { x, y, z: 0.0, part: 0.0, nx: 0.0, ny: 0.0, nz: -1.0, id: 0.0 } }
+
+test "a scene keeps shared corners once and draws only what is in view" {
+    let s = Scene.new()
+    let m = s.mesh([flat(0.0, 0.0), flat(0.0, 1.0), flat(1.0, 1.0), flat(0.0, 0.0), flat(1.0, 1.0), flat(1.0, 0.0)])
+    assert s.meshes[m].verts.len() == 4
+    assert s.meshes[m].order.len() == 6
+    let p = s.material(plain())
+    let c = s.crowd(m, p, 8, false, true)
+    // ahead, behind and near, behind and far beyond any shadow
+    for z in [30.0f32, -20.0, -900.0] { s.crowds[c].list.push(Inst { x: 0.0, y: 0.0, z, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 }) }
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(4096, 0.0)
+    let at = s.frame(0.0, 1.6, mut cmd, mut data)
+    assert at.c > 0
+    assert s.drawn == 1
+}

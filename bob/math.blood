@@ -1,0 +1,76 @@
+/// Vectors, turns and 4 by 4 matrices. x right, y up, z forward. Matrices are stored column by column, the way shaders read them.
+namespace bob
+
+@derive(Copy)
+pub struct V3 { x: f32, y: f32, z: f32 }
+
+@inline
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+@inline
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+@inline
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+@inline
+pub fn V3.mul(a: V3, s: f32) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+@inline
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline
+pub fn V3.cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+@inline
+pub fn V3.size(a: V3) -> f32 { a.dot(a).sqrt() }
+@inline
+pub fn V3.unit(a: V3) -> V3 { a.mul(1.0 / a.size()) }
+
+/// A turn (quaternion).
+@derive(Copy)
+pub struct Turn { x: f32, y: f32, z: f32, w: f32 }
+pub const NO_TURN: Turn = Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+
+/// A turn about the upright axis, to the right.
+@inline
+pub fn yaw(a: f32) -> Turn {
+    let (s, c) = std.f32.sin_cos(a * 0.5)
+    Turn { x: 0.0, y: s, z: 0.0, w: c }
+}
+@inline
+pub fn Turn.rot(q: Turn, p: V3) -> V3 {
+    let u = v3(q.x, q.y, q.z)
+    let t = u.cross(p).mul(2.0)
+    p.add(t.mul(q.w)).add(u.cross(t))
+}
+
+@derive(Copy)
+pub struct Mat4 { m: [f32; 16] }
+
+pub fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 {
+    let o: [f32; 16] = [0.0; 16]
+    for c in 0u64..4 {
+        for r in 0u64..4 {
+            let s: f32 = 0.0
+            for k in 0u64..4 { s += a.m[k * 4 + r] * b.m[c * 4 + k] }
+            o[c * 4 + r] = s
+        }
+    }
+    Mat4 { m: o }
+}
+
+/// From the world to a viewer at eye looking along forward.
+pub fn look(eye: V3, forward: V3) -> Mat4 {
+    let f = forward.unit()
+    let side = if f.y.abs() > 0.999 { v3(0.0, 0.0, 1.0) } else { v3(0.0, 1.0, 0.0) }
+    let r = side.cross(f).unit()
+    let u = f.cross(r)
+    Mat4 { m: [r.x, u.x, f.x, 0.0, r.y, u.y, f.y, 0.0, r.z, u.z, f.z, 0.0, 0.0 - r.dot(eye), 0.0 - u.dot(eye), 0.0 - f.dot(eye), 1.0] }
+}
+
+/// fov: the angle from bottom to top, radians. Depth runs from 0 at near to 1 at far.
+pub fn perspective(fov: f32, wide: f32, near: f32, far: f32) -> Mat4 {
+    let f = 1.0 / std.f32.tan(fov * 0.5)
+    let q = far / (far - near)
+    Mat4 { m: [f / wide, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, q, 1.0, 0.0, 0.0, 0.0 - near * q, 0.0] }
+}
+
+/// A box of view: half sizes across and up, depth from 0 to far.
+pub fn boxed(half: f32, far: f32) -> Mat4 {
+    Mat4 { m: [1.0 / half, 0.0, 0.0, 0.0, 0.0, 1.0 / half, 0.0, 0.0, 0.0, 0.0, 1.0 / far, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}

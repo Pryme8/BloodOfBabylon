@@ -1,0 +1,368 @@
+/// The scene: what exists, and the list of commands that draws it. Nothing here talks to the browser. start() writes a description of everything the
+/// graphics card must hold; frame() fills two arrays, one of commands and one of numbers, that web/bob.js plays back.
+namespace bob
+
+/// 32 bytes. part (0 to 255) and id (up to 16 million) are free for a material to use; a triangle's three corners must agree on them and on the normal.
+@repr(C)
+@derive(Copy)
+pub struct Vertex { x: f32, y: f32, z: f32, part: f32, nx: f32, ny: f32, nz: f32, id: f32 }
+
+/// One copy of a mesh, 48 bytes: place, size, turn, and four numbers its material may read as it likes.
+@repr(C)
+@derive(Copy)
+pub struct Inst { x: f32, y: f32, z: f32, scale: f32, turn: Turn, a: f32, b: f32, c: f32, d: f32 }
+
+/// A shape, order: its triangles, three corners each. Faces are flat, and a face takes its normal, part and id from its first corner alone,
+/// so faces share corners freely: a box has 8, not 24. radius: from its own origin to its farthest point.
+pub struct Mesh { verts: Vec<Vertex>, order: Vec<u32>, radius: f32, sent: bool }
+
+/// How a surface looks: a WGSL function `fn surface(s: Spot) -> Skin` and whatever it reads. See shaders.blood for Spot and Skin.
+/// numbers: arrays the shader reads. files: packed texture files, each giving three texture arrays.
+pub struct Material { wgsl: str, numbers: Vec<Vec<f32>>, pictures: Vec<Picture>, sent: bool }
+
+/// Layers of one packed file: format as WebGPU names it, size, layers and smaller copies.
+pub struct Picture { file: str, format: str, size: u32, layers: u32, mips: u32, at: u64 }
+
+/// Many copies of one mesh in one material: one draw. room: the most there can be.
+pub struct Crowd { mesh: u64, material: u64, room: u64, list: Vec<Inst>, still: bool, shades: bool, sent: bool, mid: V3, radius: f32 }
+
+@derive(Copy)
+pub struct Camera { eye: V3, ahead: V3, fov: f32, near: f32, far: f32 }
+
+/// from: towards the sun. reach: half the width of the square that gets shadows, centred ahead of the camera.
+@derive(Copy)
+pub struct Sun { from: V3, colour: V3, reach: f32 }
+
+/// Light from above and below, and the smoke in the air. thick: how much is lost per metre.
+@derive(Copy)
+pub struct Air { sky: V3, ground: V3, low: V3, high: V3, thick: f32, exposure: f32 }
+
+pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, drawn: u64, hidden: Vec<u32>, beyond: Vec<u32> }
+
+/// Size of the shadow picture, pixels.
+pub const SHADOW: u32 = 2048
+
+pub fn Scene.new() -> Scene {
+    Scene {
+        camera: Camera { eye: v3(0.0, 2.0, -10.0), ahead: v3(0.0, 0.0, 1.0), fov: 0.9, near: 0.3, far: 2000.0 }
+        sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
+        air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
+        meshes: [], materials: [], crowds: [], drawn: 0, hidden: [], beyond: []
+    }
+}
+
+/// Three corners a triangle, clockwise seen from outside. Puts as few corners on the graphics card as it can.
+pub fn Scene.mesh(mut s: Scene, corners: Vec<Vertex>) -> u64 {
+    let verts: Vec<Vertex> = []
+    let order: Vec<u32> = []
+    // corners at one place form a chain: heads has the first, next leads on. owned: some face already takes its normal from it
+    let heads: Map<str, u32> = Map.new()
+    let next: Vec<u32> = []
+    let owned: Vec<bool> = []
+    for t in 0..corners.len() / 3 {
+        let place = [spot_key(corners[t * 3]), spot_key(corners[t * 3 + 1]), spot_key(corners[t * 3 + 2])]
+        let lead: u64 = 3
+        let who = NONE
+        // a corner that already carries this face's numbers, or else one no face has claimed
+        for want in [true, false] {
+            for j in 0u64..3 {
+                if lead < 3 { continue }
+                let v = first_at(heads, place[j])
+                while v != NONE && lead == 3 {
+                    let at = v.to_u64()
+                    if owned[at] == want && (!want || same_face(verts[at], corners[t * 3 + j])) {
+                        lead = j
+                        who = v
+                    }
+                    v = next[at]
+                }
+            }
+        }
+        if lead == 3 {
+            lead = 0
+            who = verts.len().to_u32()
+            verts.push(corners[t * 3])
+            owned.push(true)
+            next.push(first_at(heads, place[0]))
+            heads.insert(place[0].clone(), who)
+        }
+        verts[who.to_u64()] = corners[t * 3 + lead]
+        owned[who.to_u64()] = true
+        order.push(who)
+        for k in 1u64..3 {
+            let j = (lead + k) % 3
+            let v = first_at(heads, place[j])
+            if v == NONE {
+                v = verts.len().to_u32()
+                verts.push(corners[t * 3 + j])
+                owned.push(false)
+                next.push(NONE)
+                heads.insert(place[j].clone(), v)
+            }
+            order.push(v)
+        }
+    }
+    let r: f32 = 0.0
+    for v in verts { r = std.f32.max(r, v3(v.x, v.y, v.z).size()) }
+    s.meshes.push(Mesh { verts, order, radius: r, sent: false })
+    s.meshes.len() - 1
+}
+pub fn Scene.material(mut s: Scene, move m: Material) -> u64 {
+    s.materials.push(move m)
+    s.materials.len() - 1
+}
+const NONE: u32 = 0xffff_ffff
+// adding nothing turns -0 into 0, which would otherwise count as another place
+priv fn spot_key(v: Vertex) -> str { "${(v.x + 0.0).to_bits()},${(v.y + 0.0).to_bits()},${(v.z + 0.0).to_bits()}" }
+priv fn first_at(heads: Map<str, u32>, place: str) -> u32 { if heads.get_view(place) is .Some(v) { v } else { NONE } }
+priv fn same_face(a: Vertex, b: Vertex) -> bool { a.nx == b.nx && a.ny == b.ny && a.nz == b.nz && a.part == b.part && a.id == b.id }
+
+/// still: the copies never change after the first frame that draws them. They are sent once and drawn all or not at all, so give each district its own crowd.
+pub fn Scene.crowd(mut s: Scene, mesh: u64, material: u64, room: u64, still: bool, shades: bool) -> u64 {
+    s.crowds.push(Crowd { mesh, material, room, list: Vec.with_capacity<Inst>(room), still, shades, sent: false, mid: v3(0.0, 0.0, 0.0), radius: 0.0 })
+    s.crowds.len() - 1
+}
+
+/// The two arrays of a frame. cmd holds commands, data the numbers they send to the graphics card.
+/// 1 WRITE buffer, byte offset there, start in data, count of numbers. 2 PASS n. 3 PIPE n. 4 BIND slot, group. 5 VERTS slot, buffer, byte offset. 6 DRAW corners, copies, first copy. 7 END. 8 MESH buffer: draw its corners in order.
+@derive(Copy)
+pub struct Cursor { c: u64, d: u64 }
+
+@inline
+priv fn op(mut cmd: [u32], mut at: Cursor, words: [u32]) {
+    for w in words {
+        cmd[at.c] = w
+        at.c += 1
+    }
+}
+@inline
+priv fn put(mut data: [f32], mut at: Cursor, v: f32) {
+    data[at.d] = v
+    at.d += 1
+}
+priv fn put4(mut data: [f32], mut at: Cursor, v: V3, w: f32) {
+    put(mut data, mut at, v.x)
+    put(mut data, mut at, v.y)
+    put(mut data, mut at, v.z)
+    put(mut data, mut at, w)
+}
+
+// Buffers, in the order start() lists them: 0 the frame's numbers, then two per mesh (corners, order), one per crowd, then each material's arrays.
+priv fn Scene.mesh_buffer(_s: Scene, i: u64) -> u64 { 1 + 2 * i }
+priv fn Scene.crowd_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + i }
+priv fn Scene.number_buffer(s: Scene, m: u64, i: u64) -> u64 {
+    let at = 1 + 2 * s.meshes.len() + s.crowds.len()
+    for k in 0..m { at += s.materials[k].numbers.len() }
+    at + i
+}
+
+/// Four planes round the view and one behind it, pointing inwards.
+priv fn sides(c: Camera, wide: f32) -> [V3; 4] {
+    let f = c.ahead.unit()
+    let r = v3(0.0, 1.0, 0.0).cross(f).unit()
+    let u = f.cross(r)
+    let h = std.f32.tan(c.fov * 0.5)
+    let w = h * wide
+    [r.add(f.mul(w)).unit(), f.mul(w).sub(r).unit(), u.add(f.mul(h)).unit(), f.mul(h).sub(u).unit()]
+}
+
+/// Fills the frame. Returns how much of each array was used. wide: width over height of the picture.
+pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data: [f32]) -> Cursor {
+    let at = Cursor { c: 0, d: 0 }
+    let cam = s.camera
+    let view = perspective(cam.fov, wide, cam.near, cam.far).mul(look(cam.eye, cam.ahead))
+    // the shadow square sits ahead of the camera and moves in whole shadow pixels, or its edges would crawl
+    let l = look(v3(0.0, 0.0, 0.0), s.sun.from.mul(-1.0))
+    let mid = cam.eye.add(v3(cam.ahead.x, 0.0, cam.ahead.z).mul(s.sun.reach * 0.8))
+    let px = 2.0 * s.sun.reach / SHADOW.to_f32()
+    let mx = std.f32.floor((l.m[0] * mid.x + l.m[4] * mid.y + l.m[8] * mid.z) / px) * px
+    let my = std.f32.floor((l.m[1] * mid.x + l.m[5] * mid.y + l.m[9] * mid.z) / px) * px
+    let mz = l.m[2] * mid.x + l.m[6] * mid.y + l.m[10] * mid.z
+    let deep = s.sun.reach * 4.0
+    let moved = l
+    moved.m[12] = 0.0 - mx
+    moved.m[13] = 0.0 - my
+    moved.m[14] = deep * 0.5 - mz
+    let shade = boxed(s.sun.reach, deep).mul(moved)
+    for v in view.m { put(mut data, mut at, v) }
+    for v in shade.m { put(mut data, mut at, v) }
+    put4(mut data, mut at, cam.eye, time)
+    put4(mut data, mut at, s.sun.from, px)
+    put4(mut data, mut at, s.sun.colour, s.air.exposure)
+    put4(mut data, mut at, s.air.sky, s.air.thick)
+    put4(mut data, mut at, s.air.ground, 0.0)
+    put4(mut data, mut at, s.air.low, 0.0)
+    put4(mut data, mut at, s.air.high, 0.0)
+    op(mut cmd, mut at, [1, 0, 0, 0, at.d.to_u32()])
+    for i in 0..s.meshes.len() {
+        if s.meshes[i].sent { continue }
+        let from = at.d
+        for v in s.meshes[i].verts {
+            put4(mut data, mut at, v3(v.x, v.y, v.z), v.part)
+            put4(mut data, mut at, v3(v.nx, v.ny, v.nz), v.id)
+        }
+        op(mut cmd, mut at, [1, s.mesh_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()])
+        let first = at.d
+        for v in s.meshes[i].order { put(mut data, mut at, std.f32.from_bits(v)) }
+        op(mut cmd, mut at, [1, (s.mesh_buffer(i) + 1).to_u32(), 0, first.to_u32(), (at.d - first).to_u32()])
+        s.meshes[i].sent = true
+    }
+    for m in 0..s.materials.len() {
+        if s.materials[m].sent { continue }
+        for i in 0..s.materials[m].numbers.len() {
+            let from = at.d
+            for v in s.materials[m].numbers[i] { put(mut data, mut at, v) }
+            op(mut cmd, mut at, [1, s.number_buffer(m, i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()])
+        }
+        s.materials[m].sent = true
+    }
+    // each crowd's copies go in this order: seen and shading, shading only, seen only. Shadows draw the first two as one run, the picture the first and last.
+    let plane = sides(cam, wide)
+    let px4 = std.simd.f32x4.from_array([plane[0].x, plane[1].x, plane[2].x, plane[3].x])
+    let py4 = std.simd.f32x4.from_array([plane[0].y, plane[1].y, plane[2].y, plane[3].y])
+    let pz4 = std.simd.f32x4.from_array([plane[0].z, plane[1].z, plane[2].z, plane[3].z])
+    // the shadow square is four more planes: right, left, top and bottom of what the sun sees
+    let sx4 = std.simd.f32x4.from_array([l.m[0], 0.0 - l.m[0], l.m[1], 0.0 - l.m[1]])
+    let sy4 = std.simd.f32x4.from_array([l.m[4], 0.0 - l.m[4], l.m[5], 0.0 - l.m[5]])
+    let sz4 = std.simd.f32x4.from_array([l.m[8], 0.0 - l.m[8], l.m[9], 0.0 - l.m[9]])
+    let sw4 = std.simd.f32x4.from_array([s.sun.reach - mx, s.sun.reach + mx, s.sun.reach - my, s.sun.reach + my])
+    let both: Vec<u32> = []
+    let cast: Vec<u32> = []
+    let all: Vec<u32> = []
+    s.drawn = 0
+    for i in 0..s.crowds.len() {
+        let from = at.d
+        let r0 = s.meshes[s.crowds[i].mesh].radius
+        let shades = s.crowds[i].shades
+        if s.crowds[i].still {
+            let n = s.crowds[i].list.len().to_u32()
+            if !s.crowds[i].sent && n > 0 {
+                let mid = v3(0.0, 0.0, 0.0)
+                for q in s.crowds[i].list { mid = mid.add(v3(q.x, q.y, q.z).mul(1.0 / n.to_f32())) }
+                let far: f32 = 0.0
+                for q in s.crowds[i].list {
+                    far = std.f32.max(far, v3(q.x, q.y, q.z).sub(mid).size() + r0 * q.scale)
+                    put_inst(mut data, mut at, q)
+                }
+                s.crowds[i].mid = mid
+                s.crowds[i].radius = far
+                s.crowds[i].sent = true
+                op(mut cmd, mut at, [1, s.crowd_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()])
+            }
+            let m = s.crowds[i].mid
+            let far = 0.0 - s.crowds[i].radius
+            let visible = n > 0 && inside(px4, py4, pz4, m.x - cam.eye.x, m.y - cam.eye.y, m.z - cam.eye.z).reduce_min() > far
+            let casts = n > 0 && shades && inside(sx4, sy4, sz4, m.x, m.y, m.z).add(sw4).reduce_min() > far
+            both.push(0)
+            cast.push(if casts { n } else { 0 })
+            // drawn whole: from the first copy when seen, whatever shadows do
+            all.push(if visible { n } else { 0 })
+            if visible { s.drawn += n.to_u64() }
+            continue
+        }
+        s.hidden.clear()
+        s.beyond.clear()
+        let list = s.crowds[i].list.view_of()
+        for k in 0..list.len() {
+            let q = list[k]
+            let r = 0.0 - r0 * q.scale
+            let visible = inside(px4, py4, pz4, q.x - cam.eye.x, q.y - cam.eye.y, q.z - cam.eye.z).reduce_min() > r
+            let casts = shades && inside(sx4, sy4, sz4, q.x, q.y, q.z).add(sw4).reduce_min() > r
+            if visible && casts { put_inst(mut data, mut at, q) } else if casts { s.hidden.push(k.to_u32()) } else if visible { s.beyond.push(k.to_u32()) }
+        }
+        let first = ((at.d - from) / 12).to_u32()
+        for k in s.hidden { put_inst(mut data, mut at, list[k.to_u64()]) }
+        let second = ((at.d - from) / 12).to_u32()
+        for k in s.beyond { put_inst(mut data, mut at, list[k.to_u64()]) }
+        let shown = first + s.beyond.len().to_u32()
+        both.push(first)
+        cast.push(second)
+        all.push(((at.d - from) / 12).to_u32())
+        s.drawn += shown.to_u64()
+        if at.d > from { op(mut cmd, mut at, [1, s.crowd_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()]) }
+    }
+    op(mut cmd, mut at, [2, 0, 3, 0, 4, 0, 0])
+    for i in 0..s.crowds.len() {
+        if s.crowds[i].shades && cast[i] > 0 { op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0, 6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), cast[i], 0]) }
+    }
+    op(mut cmd, mut at, [7, 2, 1])
+    for i in 0..s.crowds.len() {
+        // where the copies seen but not shading start: a still crowd is one run
+        let rest = if s.crowds[i].still { 0 } else { cast[i] }
+        if both[i] + all[i] - rest == 0 { continue }
+        let m = s.crowds[i].material
+        op(mut cmd, mut at, [3, 2 + m.to_u32(), 4, 0, 2 + 2 * m.to_u32()])
+        if s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, 3 + 2 * m.to_u32()]) }
+        op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0])
+        let corners = s.meshes[s.crowds[i].mesh].order.len().to_u32()
+        if both[i] > 0 { op(mut cmd, mut at, [6, corners, both[i], 0]) }
+        if all[i] > rest { op(mut cmd, mut at, [6, corners, all[i] - rest, rest]) }
+    }
+    op(mut cmd, mut at, [7, 2, 2, 3, 1, 4, 0, 1, 6, 3, 1, 0, 7])
+    at
+}
+
+/// How far inside each of four planes a point is, all four worked out at once.
+@inline
+priv fn inside(px: simd<f32, 4>, py: simd<f32, 4>, pz: simd<f32, 4>, x: f32, y: f32, z: f32) -> simd<f32, 4> {
+    px.mul(std.simd.f32x4.splat(x)).add(py.mul(std.simd.f32x4.splat(y))).add(pz.mul(std.simd.f32x4.splat(z)))
+}
+@inline
+priv fn put_inst(mut data: [f32], mut at: Cursor, q: Inst) {
+    let o = at.d
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([q.x, q.y, q.z, q.scale]), mut data, o)
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([q.turn.x, q.turn.y, q.turn.z, q.turn.w]), mut data, o + 4)
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([q.a, q.b, q.c, q.d]), mut data, o + 8)
+    at.d = o + 12
+}
+
+/// Everything the graphics card must hold, as JSON for web/bob.js.
+pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.with_capacity(65536)
+    o.push_str("{\"buffers\":[[512,\"uniform\"]")
+    for m in s.meshes { o.push_str(",[${m.verts.len() * 32},\"vertex\"],[${m.order.len() * 4},\"index\"]") }
+    for c in s.crowds { o.push_str(",[${c.room * 48},\"vertex\"]") }
+    for m in s.materials {
+        for n in m.numbers { o.push_str(",[${std.num.max(16, n.len() * 4)},\"storage\"]") }
+    }
+    // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour
+    o.push_str("],\"screens\":[[\"depth32float\",$SHADOW,1],[\"rgba16float\",0,4],[\"depth32float\",0,4],[\"rgba16float\",0,1]],\"files\":[")
+    let first = true
+    for m in s.materials {
+        for p in m.pictures {
+            if !first { o.push_str(",") }
+            first = false
+            o.push_str("[\"${p.file}\",\"${p.format}\",${p.size},${p.layers},${p.mips},${p.at}]")
+        }
+    }
+    o.push_str("],\"shaders\":[")
+    std.json.push_str(mut o, "$COMMON$SHADE")
+    o.push_str(",")
+    std.json.push_str(mut o, "$FILM")
+    for m in s.materials {
+        o.push_str(",")
+        std.json.push_str(mut o, "$COMMON$LIT${m.wgsl}")
+    }
+    o.push_str("],\"groups\":[[0,0,[[\"buffer\",0]]],[1,0,[[\"screen\",3]]]")
+    let file: u64 = 0
+    for i in 0..s.materials.len() {
+        // the browser refuses a sampler the shader never reads, so only materials with pictures get one
+        let pictured = if s.materials[i].pictures.len() > 0 { ",[\"smooth\",0]" } else { "" }
+        o.push_str(",[${2 + i},0,[[\"buffer\",0],[\"screen\",0],[\"compare\",0]$pictured]],[${2 + i},1,[")
+        let n: u64 = 0
+        for k in 0..s.materials[i].numbers.len() {
+            if n > 0 { o.push_str(",") }
+            o.push_str("[\"buffer\",${s.number_buffer(i, k)}]")
+            n += 1
+        }
+        for _ in 0..s.materials[i].pictures.len() {
+            if n > 0 { o.push_str(",") }
+            o.push_str("[\"file\",$file]")
+            file += 1
+            n += 1
+        }
+        o.push_str("]]")
+    }
+    o.push_str("]}")
+    o
+}

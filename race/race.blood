@@ -1,0 +1,102 @@
+/// The race scene: many boxes driving about on a plain, every one moving every frame, one sun with a shadow.
+namespace race
+
+/// What never changes about each box, a list for each number: the middle of its circle, where on it it starts, how fast it goes.
+pub struct Race { scene: bob.Scene, count: u64, hx: Vec<f32>, hz: Vec<f32>, start: Vec<f32>, speed: Vec<f32> }
+
+/// A box with its foot on the ground, in the order Babylon's scene uses too.
+pub fn box_mesh(w: f32, h: f32, d: f32) -> Vec<bob.Vertex> {
+    let o: Vec<bob.Vertex> = []
+    for f in 0u64..6 {
+        let s: f32 = if f % 2 == 0 { 1.0 } else { -1.0 }
+        for c in [0u64, 1, 2, 0, 2, 3] {
+            let u: f32 = if c == 1 || c == 2 { 1.0 } else { -1.0 }
+            let v: f32 = (if c >= 2 { 1.0 } else { -1.0 }) * s
+            let p = if f < 2 { bob.v3(s, v, 0.0 - u) } else if f < 4 { bob.v3(u, s, 0.0 - v) } else { bob.v3(0.0 - u, 0.0 - v, s) }
+            let n = if f < 2 { bob.v3(s, 0.0, 0.0) } else if f < 4 { bob.v3(0.0, s, 0.0) } else { bob.v3(0.0, 0.0, s) }
+            o.push(bob.Vertex { x: p.x * w * 0.5, y: (p.y * 0.5 + 0.5) * h, z: p.z * d * 0.5, part: 0.0, nx: n.x, ny: n.y, nz: n.z, id: 0.0 })
+        }
+    }
+    o
+}
+
+pub fn Race.new(count: u64) -> Race {
+    let s = bob.Scene.new()
+    s.camera = bob.Camera { eye: bob.v3(0.0, 60.0, -190.0), ahead: bob.v3(0.0, -0.34, 1.0).unit(), fov: 0.9, near: 0.5, far: 2000.0 }
+    s.sun.reach = 220.0
+    s.air.thick = 0.0012
+    let box = s.mesh(box_mesh(1.6, 1.4, 2.6))
+    let floor = s.mesh(box_mesh(2000.0, 0.02, 2000.0))
+    let plain = s.material(bob.plain())
+    let _ = s.crowd(box, plain, count, false, true)
+    let ground = s.crowd(floor, plain, 1, true, false)
+    s.crowds[ground].list.push(bob.Inst { x: 0.0, y: -0.02, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.16, b: 0.14, c: 0.11, d: 0.9 })
+    let r = Race { scene: s, count, hx: [], hz: [], start: [], speed: [] }
+    // a multiple of four, so that they can all be moved four at a time
+    for i in 0..(count + 3) / 4 * 4 {
+        let f = i.to_f64()
+        let home = f * 0.618034 * 6.283185
+        let out = 200.0 * (f / count.to_f64()).sqrt()
+        r.hx.push((std.f64.cos(home) * out).to_f32())
+        r.hz.push((std.f64.sin(home) * out).to_f32())
+        r.start.push((f % 6.283185307179586).to_f32())
+        r.speed.push(0.25 + (i % 7).to_f32() * 0.06)
+        if i < count { r.scene.crowds[0].list.push(bob.Inst { x: 0.0, y: 0.0, z: 0.0, scale: 0.7 + (i % 5).to_f32() * 0.12, turn: bob.NO_TURN, a: 0.10 + (i % 3).to_f32() * 0.12, b: 0.10 + (i % 4).to_f32() * 0.04, c: 0.09, d: 0.7 }) }
+    }
+    r
+}
+
+/// Every box drives its own circle, turning the way it goes. race/babylon.js and race/lite.js work out the same thing.
+pub fn Race.drive(mut r: Race, t: f32) {
+    let i: u64 = 0
+    let time = std.simd.f32x4.splat(t)
+    let four = std.simd.f32x4.splat(4.0)
+    let list = r.scene.crowds[0].list.view_of_mut()
+    while i < r.count {
+        // half the angle is what the turn needs; the whole angle's sine and cosine follow from it
+        let half = time.mul(std.simd.f32x4.load_slice(r.speed, i)).add(std.simd.f32x4.load_slice(r.start, i)).mul(std.simd.f32x4.splat(0.5))
+        let (s, c) = bob.sin_cos4(half)
+        let x = c.mul(c).sub(s.mul(s)).mul(four).add(std.simd.f32x4.load_slice(r.hx, i))
+        let z = s.mul(c).mul(std.simd.f32x4.splat(2.0)).mul(four).add(std.simd.f32x4.load_slice(r.hz, i))
+        for k in 0..std.num.min(4, r.count - i) {
+            list[i + k].x = x.lane(k)
+            list[i + k].z = z.lane(k)
+            list[i + k].turn = bob.Turn { x: 0.0, y: 0.0 - s.lane(k), z: 0.0, w: c.lane(k) }
+        }
+        i += 4
+    }
+}
+
+@export("race_new")
+pub fn race_new(count: u32) -> u64 { std.hot.box_new(Race.new(count.to_u64())) }
+
+/// Writes the description and returns its length, or the length it needs if there is no room.
+@export("race_start")
+pub fn race_start(h: u64, mut text: [u8]) -> u32 {
+    std.hot.with_box<Race, u32>(h, { r =>
+        let b = r.scene.start()
+        if b.len() <= text.len() {
+            let q = b.view_of()
+            for i in 0..q.len() { text[i] = q[i] }
+        }
+        b.len().to_u32()
+    })
+}
+
+/// Moves everything. Apart from race_frame so that game code and engine can be timed one by one.
+@export("race_move")
+pub fn race_move(h: u64, t: f32) {
+    let r = std.hot.box_take<Race>(h)
+    r.drive(t)
+    std.hot.box_put(h, move r)
+}
+
+/// Fills the frame. Returns the number of commands; the word after the last one is how many copies were drawn.
+@export("race_frame")
+pub fn race_frame(h: u64, t: f32, wide: f32, mut cmd: [u32], mut data: [f32]) -> u32 {
+    let r = std.hot.box_take<Race>(h)
+    let at = r.scene.frame(t, wide, mut cmd, mut data)
+    cmd[at.c] = r.scene.drawn.to_u32()
+    std.hot.box_put(h, move r)
+    at.c.to_u32()
+}

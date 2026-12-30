@@ -1,0 +1,32 @@
+namespace bob
+
+priv fn through(m: Mat4, p: V3) -> [f32; 4] {
+    let o: [f32; 4] = [0.0; 4]
+    for r in 0u64..4 { o[r] = m.m[r] * p.x + m.m[4 + r] * p.y + m.m[8 + r] * p.z + m.m[12 + r] }
+    o
+}
+
+test "a point straight ahead lands in the middle, near is 0 and far is 1" {
+    let eye = v3(3.0, 4.0, -5.0)
+    let f = v3(0.3, -0.2, 1.0).unit()
+    let m = perspective(0.9, 1.6, 0.5, 300.0).mul(look(eye, f))
+    let a = through(m, eye.add(f.mul(0.5)))
+    let b = through(m, eye.add(f.mul(300.0)))
+    assert (a[0] / a[3]).abs() < 0.0001
+    assert (a[1] / a[3]).abs() < 0.0001
+    assert (a[2] / a[3]).abs() < 0.0001
+    assert (b[2] / b[3] - 1.0).abs() < 0.0001
+}
+
+test "right is right and up is up" {
+    let m = perspective(0.9, 1.0, 0.1, 100.0).mul(look(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0)))
+    let p = through(m, v3(1.0, 2.0, 10.0))
+    assert p[0] > 0.0
+    assert p[1] > p[0]
+}
+
+test "a quarter turn to the right takes forward to right" {
+    let p = yaw(std.f32.HALF_PI).rot(v3(0.0, 0.0, 1.0))
+    assert (p.x - 1.0).abs() < 0.0001
+    assert p.z.abs() < 0.0001
+}

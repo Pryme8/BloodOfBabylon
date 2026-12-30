@@ -1,0 +1,68 @@
+/// The WGSL every scene shares. A material adds `fn surface(s: Spot) -> Skin`.
+namespace bob
+
+const COMMON: str = r#"
+struct Frame { view: mat4x4f, shade: mat4x4f, eye: vec4f, sun: vec4f, light: vec4f, sky: vec4f, ground: vec4f, low: vec4f, high: vec4f }
+@group(0) @binding(0) var<uniform> F: Frame;
+struct In { @location(0) p: vec4f, @location(1) n: vec4f, @location(2) at: vec4f, @location(3) turn: vec4f, @location(4) own: vec4f }
+fn spin(q: vec4f, p: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, p); return p + t * q.w + cross(q.xyz, t); }
+fn place(i: In) -> vec3f { return i.at.xyz + spin(i.turn, i.p.xyz * i.at.w); }
+"#
+
+const SHADE: str = r#"
+@vertex fn vs(i: In) -> @builtin(position) vec4f { return F.shade * vec4f(place(i), 1.0); }
+"#
+
+const LIT: str = r#"
+@group(0) @binding(1) var shadow: texture_depth_2d;
+@group(0) @binding(2) var nearer: sampler_comparison;
+@group(0) @binding(3) var smooth_: sampler;
+// p world, n world. lp, ln: the same in the mesh's own space, so marks stay put when it moves. own: the copy's four numbers.
+struct Spot { p: vec3f, n: vec3f, lp: vec3f, ln: vec3f, own: vec4f, part: u32, id: u32, foot: f32 }
+// colour, normal in the mesh's own space, roughness, metal (0 or 1), open to the sky (0 to 1), light a non-metal reflects head on, glow
+struct Skin { colour: vec3f, n: vec3f, rough: f32, metal: f32, open_: f32, spec: f32, glow: vec3f }
+// what a corner hands to the pixels is the main cost of small shapes, so turn, normal, part and id travel packed: a: turn, turn, normal, part and id
+struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f }
+fn fold(n: vec3f) -> vec2f { let q = n.xy / (abs(n.x) + abs(n.y) + abs(n.z)); return select(q, (1.0 - abs(q.yx)) * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)), n.z < 0.0); }
+fn unfold(q: vec2f) -> vec3f { let z = 1.0 - abs(q.x) - abs(q.y); let t = max(-z, 0.0); return normalize(vec3f(q - t * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)), z)); }
+@vertex fn vs(i: In) -> Out {
+    var o: Out; o.p = place(i); o.clip = F.view * vec4f(o.p, 1.0); o.lp = i.p.xyz * i.at.w; o.own = i.own;
+    o.a = vec4u(pack2x16snorm(i.turn.xy), pack2x16snorm(i.turn.zw), pack2x16snorm(fold(i.n.xyz)), u32(i.p.w + 0.5) | (u32(i.n.w + 0.5) << 8u)); return o;
+}
+fn air(d: vec3f) -> vec3f { return mix(F.low.rgb, F.high.rgb, smoothstep(-0.05, 0.35, d.y)); }
+fn sunlit(p: vec3f, n: vec3f) -> f32 {
+    let q = F.shade * vec4f(p + n * F.sun.w * 2.0, 1.0); let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
+    if (any(abs(q.xy) > vec2f(0.995))) { return 1.0; }
+    // four looks, each already a blend of four neighbours, cover the same three by three patch as nine
+    let e = 0.5 / 2048.0; let z = q.z - 0.0004;
+    return 0.25 * (textureSampleCompareLevel(shadow, nearer, uv + vec2f(-e, -e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(e, -e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(-e, e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(e, e), z));
+}
+@fragment fn fs(i: Out) -> @location(0) vec4f {
+    var s: Spot; s.p = i.p; s.lp = i.lp; s.ln = unfold(unpack2x16snorm(i.a.z)); let turn = normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); s.n = spin(turn, s.ln); s.own = i.own; s.part = i.a.w & 255u; s.id = i.a.w >> 8u;
+    let far = distance(i.p, F.eye.xyz); s.foot = length(fwidth(i.lp)) * 0.7;
+    let k = surface(s); let n = normalize(spin(turn, k.n)); let e = (F.eye.xyz - i.p) / far; let l = F.sun.xyz;
+    let nl = saturate(dot(n, l)); let h = normalize(e + l); let nh = saturate(dot(n, h)); let nv = max(dot(n, e), 0.03); let vh = saturate(dot(e, h));
+    let r = max(k.rough, 0.05); let a2 = r * r * r * r; let q = nh * nh * (a2 - 1.0) + 1.0; let d = a2 / (3.14159 * q * q); let g = (r + 1.0) * (r + 1.0) / 8.0;
+    let v = 1.0 / ((nl * (1.0 - g) + g) * (nv * (1.0 - g) + g) * 4.0); let f0 = mix(vec3f(k.spec), k.colour, k.metal); let f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    let body = k.colour * (1.0 - k.metal);
+    var c = vec3f(0.0); if (nl > 0.0 && dot(s.n, l) > 0.0) { c = (body / 3.14159 + f * min(d * v, 40.0)) * F.light.rgb * nl * 3.14159 * sunlit(i.p, s.n); }
+    c += body * mix(F.ground.rgb, F.sky.rgb, n.y * 0.5 + 0.5) * k.open_;
+    let ry = 2.0 * dot(n, e) * n.y - e.y; let fr = f0 + (1.0 - f0) * pow(1.0 - saturate(nv), 5.0) * (1.0 - 0.8 * r);
+    c += fr * mix(F.ground.rgb, F.sky.rgb, smoothstep(-0.06 - 0.7 * r, 0.05 + 0.4 * r, ry)) * 1.35 * k.open_ + k.glow;
+    return vec4f(mix(air(-e), c * F.light.w, exp(-far * F.sky.w)), 1.0);
+}
+"#
+
+const FILM: str = r#"
+@group(0) @binding(0) var seen: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let x = max(textureLoad(seen, vec2i(p.xy), 0).rgb * 0.95, vec3f(0.0)); let c = saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));
+    return vec4f(select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308)), 1.0);
+}
+"#
+
+/// A plain material: the copy's first three numbers are its colour, the fourth its roughness. No pictures.
+pub fn plain() -> Material {
+    Material { wgsl: r#"fn surface(s: Spot) -> Skin { return Skin(s.own.rgb, s.ln, s.own.a, 0.0, 1.0, 0.04, vec3f(0.0)); }"#, numbers: [], pictures: [], sent: false }
+}
