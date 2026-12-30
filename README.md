@@ -112,6 +112,28 @@ From the ground the work is spread over 16 frames, and what you see fades from t
 
 What it does not do yet: rain does not wet the ground or make puddles, wind and tornadoes do not move or break anything, and fine patterns can show in dust near the horizon.
 
+## Weapon fire for tens of thousands
+![40,000 block soldiers firing under a storm, the same from the ground, the same by day, and a beam, a plasma shot and rockets hitting a block](pictures/battle.jpg)
+
+```
+scene.battle.on = true
+let gun = scene.weapon(bob.Weapon.laser())
+let seconds = scene.shoot(gun, from, to, 1.0)
+```
+
+A shot is one record of 48 bytes, written once; `shoot` returns how long it takes to land. From then on the graphics card works out from the time alone what every shot looks like: flash, bolt, trail, sparks, fire, smoke and light. A weapon is a row of numbers: `laser`, `tracer`, `shell`, `plasma`, `lance` and `rocket` are there to start from.
+
+- **Light.** Every flash, bolt and blast lights the ground, walls and smoke round it. The lights are drawn from above into two maps, a fine one round the camera and a wide one, that also hold where each light is and how high it hangs. A surface reads the maps, not a list, so it does not matter to it how many lights there are.
+- **Smoke and fire** are drawn at half size, without sorting, and laid back with edges kept.
+- **Glare** round everything bright comes with it, `battle.glare` says how much.
+- **When nobody fires** all of it but the glare stops.
+
+**Cost:** 40,000 blocks firing 13,600 shots a second (about 16,600 bolts and sparks, 9,900 puffs of smoke and 12,200 lights in one frame) add about 0.5 ms to a frame at 1920 x 1080, by the clock, on our one test machine. Five times the fire adds 1.2 to 2 ms. Blood's own part, choosing who fires at what, is about 0.1 ms.
+
+**Limits:** light goes through walls, since the maps are seen from above. Where lamps hang above each other a surface gets their mean height. Smoke always lies over bolts, also over those in front of it. Shots hit where they are told to: finding what stands in the way is up to the program.
+
+See `?battle=plain` and `?battle=storm`.
+
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the
 coarsest shape whose error looks smaller than a pixel from where the camera is. A copy that changes is drawn in both shapes for a third of a second, and
@@ -140,7 +162,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

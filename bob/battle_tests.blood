@@ -1,0 +1,82 @@
+namespace bob
+
+/// A scene with one weapon of each ring and a little room.
+priv fn field(on: bool) -> Scene {
+    let s = Scene.new()
+    let p = s.material(plain())
+    let m = s.mesh(cube())
+    let c = s.crowd(m, p, 1, true, true)
+    s.crowds[c].list.push(Inst { x: 0.0, y: 0.0, z: 20.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 })
+    s.battle.on = on
+    s.battle.room = 64
+    let _ = s.weapon(Weapon.laser())
+    let _ = s.weapon(Weapon.shell())
+    s
+}
+/// The commands of one frame, and the shots it sends: byte offset and count of records, for each piece.
+priv fn sent(mut s: Scene, time: f32) -> [Vec<u32>; 2] {
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(65536, 0.0)
+    let at = s.frame(time, 1.6, mut cmd, mut data)
+    let list: Vec<u32> = []
+    for i in 0..at.c { list.push(cmd[i]) }
+    let buffer = s.battle_start().buffer + 1
+    let pieces: Vec<u32> = []
+    for i in 0u64..(at.c - 4) {
+        if cmd[i] == 1 && cmd[i + 1] == buffer && cmd[i + 4] % 12 == 0 && cmd[i + 2] % 48 == 0 && cmd[i + 4] > 0 {
+            pieces.push(cmd[i + 2] / 48)
+            pieces.push(cmd[i + 4] / 12)
+        }
+    }
+    [move list, move pieces]
+}
+
+test "a shot is sent once, small and big ones to places of their own" {
+    let s = field(true)
+    let _ = sent(mut s, 1.0)
+    let a = s.shoot(0, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 43.0), 1.0)
+    assert std.f32.abs(a - 0.1) < 0.001
+    let _ = s.shoot(1, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 33.0), 1.0)
+    let q = sent(mut s, 1.02)
+    // room for 4 big ones, then the small ones
+    assert q[1].len() == 4
+    assert q[1][0] == 4 && q[1][1] == 1
+    assert q[1][2] == 0 && q[1][3] == 1
+    assert sent(mut s, 1.04)[1].len() == 0
+}
+
+test "shots go round the ring, and more than fit in one frame are left out" {
+    let s = field(true)
+    for _ in 0u64..60 { let _ = s.shoot(0, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 9.0), 1.0) }
+    assert sent(mut s, 1.0)[1][1] == 60
+    for _ in 0u64..10 { let _ = s.shoot(0, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 9.0), 1.0) }
+    let q = sent(mut s, 1.1)
+    assert q[1][0] == 64 && q[1][1] == 4 && q[1][2] == 4 && q[1][3] == 6
+    for _ in 0u64..99 { let _ = s.shoot(0, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 9.0), 1.0) }
+    assert s.battle.fired == 134
+}
+
+test "a battle that has gone quiet stops working, and wakes with the next shot" {
+    let s = field(true)
+    let _ = sent(mut s, 0.5)
+    let _ = s.shoot(0, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 9.0), 1.0)
+    let busy = sent(mut s, 1.0)[0].len()
+    // the round that clears everything, then rest
+    let _ = sent(mut s, 9.0)
+    let idle = sent(mut s, 9.1)[0].len()
+    assert idle + 100 < busy
+    assert sent(mut s, 9.2)[0].len() == idle
+    let _ = s.shoot(0, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 9.0), 1.0)
+    assert sent(mut s, 9.3)[0].len() > idle + 100
+}
+
+test "a scene without a battle is as it was, and firing in it does nothing" {
+    let s = field(false)
+    let before = sent(mut s, 1.0)[0].len()
+    let _ = s.shoot(0, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 9.0), 1.0)
+    assert s.battle.fired == 0
+    let b = s.start()
+    let on = field(true)
+    assert on.start().len() > b.len() + 20000
+    assert before < sent(mut on, 1.0)[0].len()
+}

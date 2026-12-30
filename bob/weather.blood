@@ -149,12 +149,14 @@ const DEEP_ONE: str = "fn deep_at(p: vec3f) -> vec2f { return textureSampleLevel
 const WATER_TWO: str = "fn water4(p: vec3f) -> vec4f { let q = uvw(wound(p)); return mix(textureSampleLevel(water, wrap, q, 0.0), textureSampleLevel(water2, wrap, q, 0.0), u.now.z); }"
 const DEEP_TWO: str = "fn deep_at(p: vec3f) -> vec2f { let q = uvw(p); return mix(textureSampleLevel(depth_, wrap, q, 0.0).xy, textureSampleLevel(depth2, wrap, q, 0.0).xy, u.clock.z); }\n"
 
-const NOISE: str = r#"
+const NOISE_PARTS: str = r#"
 @group(0) @binding(0) var dst: texture_storage_3d<rgba8unorm, write>;
 fn hash(c: vec3i, n: i32, s: u32) -> vec3f { let w = vec3u(((c % n) + n) % n); var h = (w.x * 73856093u) ^ (w.y * 19349663u) ^ (w.z * 83492791u) ^ (s * 2654435761u); var o = vec3f(0.0);
     for (var i = 0; i < 3; i++) { h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u; o[i] = f32(h & 0xffffffu) / 16777215.0; h += 0x9e3779b9u; } return o; }
 fn billow(p: vec3f, n: i32, s: u32) -> f32 { let q = p * f32(n); let c = vec3i(floor(q)); var m = 9.0; for (var i = 0; i < 27; i++) { let g = c + vec3i(i % 3, (i / 3) % 3, i / 9) - 1; let d = vec3f(g) + 0.12 + 0.76 * hash(g, n, s) - q; m = min(m, dot(d, d)); } return saturate(1.0 - m * 1.15); }
 fn value(p: vec3f, n: i32, s: u32) -> f32 { let q = p * f32(n); let c = vec3i(floor(q)); let f = fract(q); let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); var r = 0.0; for (var i = 0; i < 8; i++) { let o = vec3i(i & 1, (i >> 1) & 1, (i >> 2) & 1); let k = mix(1.0 - w, w, vec3f(o)); r += k.x * k.y * k.z * hash(c + o, n, s).x; } return r; }
+"#
+const NOISE: str = r#"
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let p = (vec3f(id) + 0.5) / 128.0;
     let r = billow(p, 4, 1u) * 0.62 + billow(p, 8, 2u) * 0.26 + billow(p, 16, 3u) * 0.12; let g = billow(p, 7, 4u) * 0.6 + billow(p, 14, 5u) * 0.4;
     let b = value(p, 4, 6u) * 0.65 + value(p, 9, 7u) * 0.35; let a = value(p, 4, 8u) * 0.65 + value(p, 9, 9u) * 0.35; textureStore(dst, id, vec4f(r, g, b, a)); }
@@ -584,7 +586,7 @@ priv fn air_at(place: str) -> str { std.text.replace(AIR, "@binding(0)", "@bindi
 priv fn weather_shaders() -> [str; 14] {
     let c = "$AIR$CLOUD_IN${cloud(WATER_ONE)}"
     let far = std.text.replace(std.text.replace(std.text.replace(std.text.replace(std.text.replace(std.text.replace(LOOK, "RAINY1", ""), "RAINY2", ""), "CLOSE", "0.028 + t * 0.0062"), "SPUN", ""), "FINER", ""), "min(0.028 + t * 0.0062, wide)", "0.028 + t * 0.0062")
-    [NOISE.clone(), "$AIR$MOODS$SHAPES$FLOW", "$NEXT_TO$PILE", "$NEXT_TO$PRESS", "$NEXT_TO$SETTLE", "$AIR$MOODS$SHAPES$WATER", begun("$c$DEPTH"), "$AIR$CLEAR", begun("$c$DEEP_ONE$MOODS$FAR_STEPS$far$PAINT_SKY"), "$AIR$SOFTEN", "$AIR$MOODS$UNDER", "$AIR$SUM_UP", begun("$c$FLASH"), begun("$c$DEEP_ONE$MOODS$FAR_STEPS$far$BEFORE")]
+    ["$NOISE_PARTS$NOISE", "$AIR$MOODS$SHAPES$FLOW", "$NEXT_TO$PILE", "$NEXT_TO$PRESS", "$NEXT_TO$SETTLE", "$AIR$MOODS$SHAPES$WATER", begun("$c$DEPTH"), "$AIR$CLEAR", begun("$c$DEEP_ONE$MOODS$FAR_STEPS$far$PAINT_SKY"), "$AIR$SOFTEN", "$AIR$MOODS$UNDER", "$AIR$SUM_UP", begun("$c$FLASH"), begun("$c$DEEP_ONE$MOODS$FAR_STEPS$far$BEFORE")]
 }
 
 /// The sky as shown, with what it needs to draw a tornado.

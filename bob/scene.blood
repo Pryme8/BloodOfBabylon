@@ -68,10 +68,11 @@ pub struct Air { sky: V3, ground: V3, low: V3, high: V3, thick: f32, exposure: f
 /// shadows: how far shadows reach, in metres, or 0 for the sun's own square alone; choose before start(). Four squares, each wider than the one before by
 /// the same factor, share the way from `sun.reach` to there. The two widest take turns, one a frame, while the sun stands still.
 /// weather: a simulated sky, see weather.blood; set `weather.on` before start(). It then takes the place of all colours in `air`.
+/// battle: weapon fire, see battle.blood; set `battle.on` before start().
 /// bounce: size in metres of the finest cells that bounced light is worked out in, or 0 for none; choose before start(). See bounce.blood. The boxes of
 /// cells reach 32, 64, 128, 256 and 512 cells from side to side, half that in height; past them the sky's and ground's plain light takes over.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, looks: Vec<Look>, drawn: u64, groups: Vec<Vec<u32>>, corners: f32, kinds: Vec<Kind>, detail: Detail, hold: Option<Hold>, tall: f32, time: f32, fading: u64, triangles: u64, firsts: Vec<u32>, bounce: f32, boxes: [V3; 5], turns: u64, near: Vec<u32>, shadows: f32, squares: [V3; 4], sun_was: V3, shots: u64, weather: Weather }
+pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, looks: Vec<Look>, drawn: u64, groups: Vec<Vec<u32>>, corners: f32, kinds: Vec<Kind>, detail: Detail, hold: Option<Hold>, tall: f32, time: f32, fading: u64, triangles: u64, firsts: Vec<u32>, bounce: f32, boxes: [V3; 5], turns: u64, near: Vec<u32>, shadows: f32, squares: [V3; 4], sun_was: V3, shots: u64, weather: Weather, battle: Battle }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -82,7 +83,7 @@ pub fn Scene.new() -> Scene {
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
         meshes: [], materials: [], crowds: [], looks: [], drawn: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
-        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, firsts: [], bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new()
+        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, firsts: [], bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), battle: Battle.new()
     }
 }
 
@@ -251,7 +252,7 @@ priv fn Scene.choose(mut s: Scene, time: f32) {
 }
 
 /// The two arrays of a frame. cmd holds commands, data the numbers they send to the graphics card.
-/// 1 WRITE buffer, byte offset there, start in data, count of numbers. 2 PASS n. 3 PIPE n. 4 BIND slot, group. 5 VERTS slot, buffer, byte offset. 6 DRAW corners, copies, first copy. 7 END. 8 MESH buffer: draw its corners in order. 9 FILL corners, with no buffers. 10 COMPUTE n: a pass that only works things out. 11 SPREAD x, y, z. 12 CLEAR buffer, byte offset, bytes. 13 COPY volume, volume, y there. 14 SQUARE n, 1 for the first of the frame plus 2 for the last: a pass that draws one shadow square.
+/// 1 WRITE buffer, byte offset there, start in data, count of numbers. 2 PASS n. 3 PIPE n. 4 BIND slot, group. 5 VERTS slot, buffer, byte offset. 6 DRAW corners, copies, first copy. 7 END. 8 MESH buffer: draw its corners in order. 9 FILL corners, with no buffers. 10 COMPUTE n: a pass that only works things out. 11 SPREAD x, y, z. 12 CLEAR buffer, byte offset, bytes. 13 COPY volume, volume, y there. 14 SQUARE n, 1 for the first of the frame plus 2 for the last: a pass that draws one shadow square. 15 LISTED buffer, byte offset: draws as many as the graphics card counted. 16 INTO first and last time mark plus one (0 none), count of pictures, and for each its number, layer, level and 0 clear, 1 fill with ones, 2 keep.
 @derive(Copy)
 pub struct Cursor { c: u64, d: u64 }
 
@@ -278,7 +279,7 @@ priv fn put4(mut data: [f32], mut at: Cursor, v: V3, w: f32) {
 priv fn Scene.mesh_buffer(_s: Scene, i: u64) -> u64 { 1 + 2 * i }
 priv fn Scene.crowd_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + i }
 priv fn Scene.fade_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + s.crowds.len() + i }
-priv fn Scene.number_buffer(s: Scene, m: u64, i: u64) -> u64 {
+pub fn Scene.number_buffer(s: Scene, m: u64, i: u64) -> u64 {
     let at = 1 + 2 * s.meshes.len() + 2 * s.crowds.len()
     for k in 0..m { at += s.materials[k].numbers.len() }
     at + i
@@ -527,6 +528,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         s.weather_step((3 + s.looks.len() + (if s.corners > 0.0 { 1u64 } else { 0 }) + extra).to_u32(), more_groups.to_u32(), (which + count).to_u32(), if s.bounce > 0.0 { 8 } else { 0 }, mut cmd, mut data, mut at)
     }
     if s.bounce > 0.0 { s.bounce_light(turn.to_u32(), every, mut cmd, mut data, mut at) }
+    if s.battle.on { s.battle_step(mut cmd, mut data, mut at) }
     op(mut cmd, mut at, [2, 1])
     for i in 0..s.crowds.len() {
         if runs[i][1] + runs[i][3] + runs[i][5] == 0 { continue }
@@ -541,6 +543,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     }
     // the sky last, only where nothing else was drawn
     op(mut cmd, mut at, [3, 2, 4, 0, if w.on { (more_groups + 26).to_u32() + w.cur * 3 + w.next } else { 2 }, 9, 3])
+    if s.battle.on { s.battle_add(mut cmd, mut at) }
     op(mut cmd, mut at, [7])
     if s.corners > 0.0 {
         let n = s.looks.len().to_u32()
@@ -553,10 +556,10 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         let k = (s.shots % 2).to_u32()
         // the clouds as the weather left them after this frame's step began
         op(mut cmd, mut at, [2, 8, 3, air, 4, 0, g + w.cur, 9, 3, 7, 2, 9 + k, 3, air + 1, 4, 0, g + 2 + k, 9, 3, 7])
-        op(mut cmd, mut at, [2, 2, 3, air + 2, 4, 0, g + 4 + k, 9, 3, 7])
+        if s.battle.on { s.battle_end(k, mut cmd, mut at) } else { op(mut cmd, mut at, [2, 2, 3, air + 2, 4, 0, g + 4 + k, 9, 3, 7]) }
         s.weather.had = true
     } else {
-        op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7])
+        if s.battle.on { s.battle_end(2, mut cmd, mut at) } else { op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7]) }
         s.weather.had = false
     }
     s.weather.was = s.weather.seen
@@ -597,7 +600,7 @@ priv fn Scene.bounce_light(mut s: Scene, turn: u32, every: Vec<u32>, mut cmd: [u
 }
 
 /// Shadow squares: one, or four when shadows reach farther than the sun's own.
-priv fn Scene.square_count(s: Scene) -> u64 { if s.shadows > 0.0 { 4 } else { 1 } }
+pub fn Scene.square_count(s: Scene) -> u64 { if s.shadows > 0.0 { 4 } else { 1 } }
 
 /// How far inside each of four planes a point is, all four worked out at once.
 @inline
@@ -630,6 +633,9 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let close = sky && s.weather.close
     if sky { o.push_str(",[2048,\"uniform\"],[48,\"uniform+storage\"]") }
     if close { o.push_str(",[64,\"uniform\"]") }
+    let war = s.battle.on
+    let base = s.battle_start()
+    if war { o.push_str(battle_buffers(s.battle)) }
     let soft = s.corners > 0.0
     // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
     // 6 the corners, half size
@@ -640,9 +646,11 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     // the air: its colour and distance, and two smoothed ones that take turns, all half size
     let air = 4 + (if soft { 3u64 } else { 0 }) + (if bounce { 1u64 } else { 0 })
     if close { for _ in 0u64..4 { o.push_str(",[\"with-alpha\",-1,1]") } }
-    o.push_str("],\"air\":${if close { air } else { 0 }},\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
+    if war { o.push_str(BATTLE_SCREENS) }
+    o.push_str("],\"battle\":${if war { base.screen } else { 0 }},\"air\":${if close { air } else { 0 }},\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
     if bounce { o.push_str("[16,40,16],[16,40,16],[16,40,16],[16,40,16],[16,8,16],[16,8,16],[16,8,16],[16,8,16]") }
     if sky { o.push_str("${if bounce { "," } else { "" }}$WEATHER_VOLUMES") }
+    if war { o.push_str("${if bounce || sky { "," } else { "" }}[64,64,64,\"rgba8unorm\"]") }
     o.push_str("],\"roles\":[\"shade\",\"film\",\"sky\"")
     for _ in s.looks { o.push_str(",\"lit\"") }
     if soft { o.push_str(",\"corner\"") }
@@ -652,6 +660,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     }
     if sky { for _ in 0u64..14 { o.push_str(",\"compute\"") } }
     if close { o.push_str(",\"air\",\"blend\",\"film\"") }
+    if war { o.push_str(battle_roles(close)) }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str(if s.looks[i].levelled { if i > 0 { ",1" } else { "1" } } else { if i > 0 { ",0" } else { "0" } }) }
     o.push_str("],\"files\":[")
@@ -665,6 +674,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     }
     let open = if sky { OPEN_SKY } else { OPEN_PLAIN }
     let behind = if sky { sky_shown() } else { SKY.clone() }
+    let fire = if war { "$WAR$LAMPS_AT$LAMPS_ON" } else { NO_LAMPS.clone() }
     let squares = "const SQUARES = ${s.square_count()};\n"
     let which = s.number_buffer(s.materials.len(), 0) + (if bounce { 6u64 } else { 0 })
     o.push_str("],\"shaders\":[")
@@ -679,7 +689,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         let change = if k.levelled { FADES } else { WHOLE }
         let about = if bounce { BOUNCED } else { EVEN }
         o.push_str(",")
-        if soft { std.json.push_str(mut o, "$COMMON$open$squares$shape$about$LIT$change$LIT_TWO${s.materials[k.material].wgsl}") } else { std.json.push_str(mut o, "$COMMON$open$squares$shape$about$LIT$change$LIT_ONE${s.materials[k.material].wgsl}") }
+        if soft { std.json.push_str(mut o, "$COMMON$open$squares$fire$shape$about$LIT$change$LIT_TWO${s.materials[k.material].wgsl}") } else { std.json.push_str(mut o, "$COMMON$open$squares$fire$shape$about$LIT$change$LIT_ONE${s.materials[k.material].wgsl}") }
     }
     if soft {
         o.push_str(",")
@@ -689,7 +699,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         for k in s.looks {
             let shape = if k.round { ROUND } else { FLAT }
             o.push_str(",")
-            std.json.push_str(mut o, "$COMMON$open$squares$shape$EVEN$LIT$CELLS${s.materials[k.material].wgsl}")
+            std.json.push_str(mut o, "$COMMON$open$squares$NO_LAMPS$shape$EVEN$LIT$CELLS${s.materials[k.material].wgsl}")
         }
         o.push_str(",")
         std.json.push_str(mut o, "$COMMON$PACK")
@@ -710,6 +720,12 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
             std.json.push_str(mut o, code)
         }
     }
+    if war {
+        for code in battle_shaders(open.clone(), soft, close) {
+            o.push_str(",")
+            std.json.push_str(mut o, code)
+        }
+    }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
     o.push_str(if sky { "]],[0,0,[]]" } else { "]],[2,0,[[\"buffer\",0]]]" })
@@ -718,13 +734,14 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let sum = which + s.square_count() + 1
     let open_all = if sky { ",[\"volume\",${from + 14},15],[\"volume\",${from + 15},16],[\"buffer\",$sum,17],[\"tile\",0,18],[\"edge\",0,19]" } else { "" }
     let open_some = if sky { ",[\"volume\",${from + 15},16],[\"buffer\",$sum,17],[\"tile\",0,18]" } else { "" }
+    let fired = if war { ",[\"buffer\",${base.buffer},20],[\"shadow\",${base.screen},21],[\"shadow\",${base.screen + 1},22],[\"mips\",0,23]" } else { "" }
     // points of light: read by surfaces and by the points themselves
     let points = ",[\"volume\",0,5],[\"volume\",1,6],[\"volume\",2,7],[\"volume\",3,8]"
     for look in 0..s.looks.len() {
         // the browser refuses a sampler the shader never reads, so only materials with pictures get one
         let pictured = if s.materials[s.looks[look].material].pictures.len() > 0 { ",[\"smooth\",0]" } else { "" }
         let lit_by = if bounce { points } else { "" }
-        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"shadow\",0],[\"compare\",0]$pictured$lit_by$open_all]],")
+        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"shadow\",0],[\"compare\",0]$pictured$lit_by$open_all$fired]],")
         s.material_group(mut o, 3 + look, s.looks[look].material)
     }
     if soft { o.push_str(",[${3 + s.looks.len()},0,[[\"buffer\",0],[\"screen\",2]]]") }
@@ -748,6 +765,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         weather_groups(mut o, p, b, from)
         if close { close_groups(mut o, p + 14, b, from, air, soft) }
     }
+    if war { battle_groups(mut o, base, open_all, soft, close, air) }
     o.push_str("]}")
     o
 }

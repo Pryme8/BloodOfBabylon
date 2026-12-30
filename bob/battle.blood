@@ -1,0 +1,451 @@
+/// Weapon fire for tens of thousands at once. A shot is one record of 48 bytes, written once. Every frame a compute pass reads all records and works out
+/// from the time alone what each looks like now: flash, bolt, trail, sparks, fire, smoke and light. It fills four lists, and each list is one draw.
+/// Lights are not a list surfaces walk through: they are drawn from above into two square maps, a fine one round the camera and a wide one, and a
+/// surface reads those, so a thousand lights cost it no more than one.
+namespace bob
+
+/// How a weapon looks. Lengths in metres, times in seconds.
+/// colour, strength: of the bolt. long, thick: the bolt. flash: size at the muzzle. flash_reach: how far that light goes. blast: size where it lands.
+/// sparks: how many there at most. smoke: how long it hangs, or 0. light_reach: how far the blast's light goes. wobble: how unsteadily it flies.
+/// trail: how long what it leaves in the air hangs, or 0. beam: above 0, a line that is there at once, for so long. heat: 0 the fire keeps the bolt's
+/// colour, 1 it burns orange. speed: metres a second. arc: how high the middle of the path rises, as a share of its length.
+@derive(Copy)
+pub struct Weapon { colour: V3, strength: f32, long: f32, thick: f32, flash: f32, flash_reach: f32, blast: f32, sparks: f32, smoke: f32, light_reach: f32, wobble: f32, trail: f32, beam: f32, heat: f32, speed: f32, arc: f32 }
+
+/// on: choose before start(); it also turns on glare round everything bright. weapons: up to 16, see Scene.weapon. reach: half the width of the fine
+/// light map; the wide one is eight times that. room: how many small shots are remembered, a multiple of 64; big ones have a sixteenth of that for
+/// themselves, so a burst of rifles never pushes out a shell. glare: how strongly bright things bleed. wind: metres a second, used when there is no weather.
+/// fired: shots so far.
+pub struct Battle { on: bool, weapons: Vec<Weapon>, reach: f32, room: u32, glare: f32, wind: V3, fired: u64, fresh: [Vec<f32>; 2], head: [u64; 2], quiet: f32, still: bool, sent: u64 }
+
+pub fn Battle.new() -> Battle {
+    Battle { on: false, weapons: [], reach: 128.0, room: 32768, glare: 0.085, wind: v3(0.9, 0.0, 0.5), fired: 0, fresh: [[], []], head: [0, 0], quiet: 0.0, still: false, sent: 0 }
+}
+
+/// Six to start from.
+pub fn Weapon.laser() -> Weapon { Weapon { colour: v3(1.0, 0.10, 0.035), strength: 7.0, long: 9.0, thick: 0.032, flash: 0.26, flash_reach: 3.2, blast: 0.28, sparks: 7.0, smoke: 0.0, light_reach: 3.2, wobble: 0.0, trail: 0.0, beam: 0.0, heat: 0.45, speed: 430.0, arc: 0.0 } }
+pub fn Weapon.tracer() -> Weapon { Weapon { colour: v3(1.0, 0.50, 0.09), strength: 4.5, long: 2.8, thick: 0.036, flash: 0.5, flash_reach: 4.0, blast: 0.34, sparks: 6.0, smoke: 0.4, light_reach: 2.6, wobble: 0.0, trail: 0.0, beam: 0.0, heat: 0.9, speed: 300.0, arc: 0.0 } }
+pub fn Weapon.shell() -> Weapon { Weapon { colour: v3(1.0, 0.5, 0.2), strength: 13.0, long: 9.0, thick: 0.32, flash: 6.5, flash_reach: 48.0, blast: 9.0, sparks: 50.0, smoke: 9.0, light_reach: 60.0, wobble: 0.0, trail: 0.0, beam: 0.0, heat: 1.0, speed: 330.0, arc: 0.05 } }
+pub fn Weapon.plasma() -> Weapon { Weapon { colour: v3(0.10, 0.42, 1.0), strength: 18.0, long: 3.0, thick: 0.8, flash: 4.0, flash_reach: 32.0, blast: 6.5, sparks: 34.0, smoke: 4.0, light_reach: 50.0, wobble: 0.0, trail: 0.0, beam: 0.0, heat: 0.06, speed: 140.0, arc: 0.02 } }
+pub fn Weapon.lance() -> Weapon { Weapon { colour: v3(1.0, 0.12, 0.03), strength: 20.0, long: 0.0, thick: 0.34, flash: 4.5, flash_reach: 42.0, blast: 6.0, sparks: 40.0, smoke: 6.0, light_reach: 46.0, wobble: 0.0, trail: 0.0, beam: 0.55, heat: 0.8, speed: 0.0, arc: 0.0 } }
+pub fn Weapon.rocket() -> Weapon { Weapon { colour: v3(1.0, 0.40, 0.09), strength: 11.0, long: 2.2, thick: 0.13, flash: 1.0, flash_reach: 6.5, blast: 2.7, sparks: 22.0, smoke: 4.0, light_reach: 20.0, wobble: 1.5, trail: 2.4, beam: 0.0, heat: 1.0, speed: 95.0, arc: 0.05 } }
+
+const WEAPONS: u64 = 16
+/// Bytes of the numbers every program of this file reads: wind, size, two maps, then the weapons.
+const WAR_BYTES: u64 = 64 + 64 * WEAPONS
+const LAMP_MAP: u32 = 1024
+const LAMP_LEVELS: u64 = 6
+const GLARE_LEVELS: u64 = 6
+
+priv fn Battle.big_room(b: Battle) -> u64 { (b.room / 16).to_u64() }
+
+/// Adds a weapon and returns its number for shoot(). At most 16.
+pub fn Scene.weapon(mut s: Scene, w: Weapon) -> u64 requires s.battle.weapons.len() < WEAPONS {
+    s.battle.weapons.push(w)
+    s.battle.weapons.len() - 1
+}
+
+/// Fires. big: 1 as the weapon is, 2 twice the size. Returns the seconds until it lands.
+pub fn Scene.shoot(mut s: Scene, weapon: u64, from: V3, to: V3, big: f32) -> f32 { s.shoot_ago(weapon, from, to, big, 0.0) }
+
+/// The same, some seconds ago: for bursts that fall between two frames.
+pub fn Scene.shoot_ago(mut s: Scene, weapon: u64, from: V3, to: V3, big: f32, ago: f32) -> f32 requires weapon < s.battle.weapons.len() {
+    let w = s.battle.weapons[weapon]
+    let far = to.sub(from).size()
+    let fly = if w.beam > 0.0 || w.speed <= 0.0 { 0.05 } else { std.f32.max(0.02, far / w.speed) }
+    let ring: u64 = if w.flash_reach * big >= 6.0 { 1 } else { 0 }
+    let room = if ring == 1 { s.battle.big_room() } else { s.battle.room.to_u64() }
+    if s.battle.on && s.battle.fresh[ring].len() / 12 < room {
+        let when = std.f32.max(0.000_1, s.time - ago)
+        let seed = (s.battle.fired % 4096).to_f32() * 0.618_034
+        for v in [from.x, from.y, from.z, when, to.x, to.y, to.z, fly, weapon.to_f32(), seed - std.f32.floor(seed), w.arc * far, big] { s.battle.fresh[ring].push(v) }
+        s.battle.fired += 1
+        s.battle.quiet = std.f32.max(s.battle.quiet, when + std.f32.max(fly, w.beam) + std.f32.max(0.7, std.f32.max(2.3, std.f32.max(w.smoke, w.trail * 2.6))) + 0.1)
+    }
+    fly
+}
+
+/// Where the battle's programs, groups, buffers and pictures begin in the lists start() makes.
+@derive(Copy)
+pub struct Start { pipe: u32, group: u32, buffer: u32, screen: u32, volume: u32 }
+
+pub fn Scene.battle_start(s: Scene) -> Start {
+    let looks = s.looks.len()
+    let soft: u64 = if s.corners > 0.0 { 1 } else { 0 }
+    let bounce: u64 = if s.bounce > 0.0 { 1 } else { 0 }
+    let sky: u64 = if s.weather.on { 1 } else { 0 }
+    let close: u64 = if s.weather.on && s.weather.close { 1 } else { 0 }
+    let squares = s.square_count()
+    Start {
+        pipe: (3 + looks + soft + bounce * (looks + 3) + sky * 14 + close * 3).to_u32()
+        group: (3 + 2 * looks + soft + bounce * (4 * looks + 3) + squares - 1 + sky * 34 + close * 6).to_u32()
+        buffer: (s.number_buffer(s.materials.len(), 0) + bounce * 6 + squares + sky * 2 + close).to_u32()
+        screen: (4 + soft * 3 + bounce + close * 4).to_u32()
+        volume: (bounce * 8 + sky * 19).to_u32()
+    }
+}
+
+// Programs from Start.pipe: 0 noise, 1 which shots show, 2 and 3 lamps into the fine and the wide map, 4 a smaller copy of a map, 5 streaks, 6 flares,
+// 7 puffs, 8 the picture with smoke, 9 what is bright in it, 10 smaller, 11 larger, 12 film, and with weather close by 13 as 8 with that air laid over.
+// Groups from Start.group: 0 noise, 1 shots, 2 lamps, 3 lamps, 4 to 8 smaller fine maps, 9 to 13 smaller wide ones, 14 streaks, 15 flares, 16 puffs, 17 picture,
+// 18 bright, 19 to 23 smaller, 24 to 28 larger, 29 film, 30 and 31 picture with air.
+// Buffers: 0 numbers, 1 shots, 2 counts, 3 streaks, 4 flares, 5 puffs, 6 lamps. Pictures: 0 light from above, 1 where it comes from, 2 smoke, 3 what
+// it lets through, 4 fire, 5 the picture, 6 to 11 glare.
+
+/// Before the picture: sends new shots, works out what shows, draws the lamps.
+pub fn Scene.battle_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let o = s.battle_start()
+    let big = s.battle.big_room()
+    for ring in 0u64..2 {
+        let n = s.battle.fresh[ring].len() / 12
+        if n == 0 { continue }
+        let room = if ring == 1 { big } else { s.battle.room.to_u64() }
+        let base = if ring == 1 { 0u64 } else { big }
+        let head = s.battle.head[ring] % room
+        let first = std.num.min(n, room - head)
+        let from = at.d
+        for v in s.battle.fresh[ring] { put(mut data, mut at, v) }
+        op(mut cmd, mut at, [1, o.buffer + 1, ((base + head) * 48).to_u32(), from.to_u32(), (first * 12).to_u32()])
+        if n > first { op(mut cmd, mut at, [1, o.buffer + 1, (base * 48).to_u32(), (from + first * 12).to_u32(), ((n - first) * 12).to_u32()]) }
+        s.battle.head[ring] += n
+        s.battle.fresh[ring].clear()
+    }
+    // the numbers
+    let start = at.d
+    let wind = if s.weather.on { v3(s.weather.wind.x * 0.25, 0.0, s.weather.wind.z * 0.25) } else { s.battle.wind }
+    put4(mut data, mut at, wind, s.battle.glare)
+    put4(mut data, mut at, v3(s.tall / (2.0 * std.f32.tan(s.camera.fov * 0.5)), 0.0, 0.0), 0.0)
+    let f = v3(s.camera.ahead.x, 0.0, s.camera.ahead.z)
+    for k in 0u64..2 {
+        let wide = s.battle.reach * (if k == 0 { 2.0 } else { 16.0 })
+        // in steps of the smallest copy's pixels, or light would crawl
+        let step = wide / LAMP_MAP.to_f32() * 32.0
+        let mid = s.camera.eye.add(f.mul(wide * 0.36))
+        put4(mut data, mut at, v3((std.f32.floor(mid.x / step) * step) - wide * 0.5, (std.f32.floor(mid.z / step) * step) - wide * 0.5, wide), 1.0 / wide)
+    }
+    if s.battle.sent != s.battle.weapons.len() {
+        for w in s.battle.weapons {
+            put4(mut data, mut at, w.colour, w.strength)
+            put4(mut data, mut at, v3(w.long, w.thick, w.flash), w.flash_reach)
+            put4(mut data, mut at, v3(w.blast, w.sparks, w.smoke), w.light_reach)
+            put4(mut data, mut at, v3(w.wobble, w.trail, w.beam), w.heat)
+        }
+        s.battle.sent = s.battle.weapons.len()
+    }
+    op(mut cmd, mut at, [1, o.buffer, 0, start.to_u32(), (at.d - start).to_u32()])
+    if s.shots == 1 { op(mut cmd, mut at, [10, 7, 3, o.pipe, 4, 0, o.group, 11, 16, 16, 16, 7]) }
+    // when the last smoke is gone, one more round clears the lists and pictures, and then nothing is done until the next shot
+    let quiet = s.time > s.battle.quiet
+    if quiet && s.battle.still { return }
+    s.battle.still = quiet
+    op(mut cmd, mut at, [1, o.buffer + 2, 0, at.d.to_u32(), 16])
+    for _ in 0u64..4 {
+        put(mut data, mut at, std.f32.from_bits(4))
+        for _ in 0u64..3 { put(mut data, mut at, 0.0) }
+    }
+    if !quiet {
+        let used = big + std.num.min(s.battle.head[0], s.battle.room.to_u64())
+        op(mut cmd, mut at, [10, 8, 3, o.pipe + 1, 4, 0, o.group + 1, 11, ((used + 63) / 64).to_u32(), 1, 1, 7])
+    }
+    for k in 0u32..2 {
+        op(mut cmd, mut at, [16, 0, 0, 2, o.screen, k, 0, 0, o.screen + 1, k, 0, 0, 3, o.pipe + 2 + k, 4, 0, o.group + 2 + k, 15, o.buffer + 2, 48, 7])
+        for m in 1u32..LAMP_LEVELS.to_u32() { op(mut cmd, mut at, [16, 0, if k == 1 && m == 5 { 18 } else { 0 }, 1, o.screen, k, m, 0, 3, o.pipe + 4, 4, 0, o.group + 3 + k * 5 + m, 9, 3, 7]) }
+    }
+}
+
+/// In the picture, after everything solid: what adds its light to it.
+pub fn Scene.battle_add(s: Scene, mut cmd: [u32], mut at: Cursor) {
+    if s.battle.still { return }
+    let o = s.battle_start()
+    op(mut cmd, mut at, [3, o.pipe + 6, 4, 0, o.group + 15, 15, o.buffer + 2, 16, 3, o.pipe + 5, 4, 0, o.group + 14, 15, o.buffer + 2, 0])
+}
+
+/// After the picture: smoke, glare and film. air: which of the two pictures of the air to lay over, or 2 for none.
+pub fn Scene.battle_end(s: Scene, air: u32, mut cmd: [u32], mut at: Cursor) {
+    let o = s.battle_start()
+    op(mut cmd, mut at, [16, 19, 20, 3, o.screen + 2, 0, 0, 0, o.screen + 3, 0, 0, 1, o.screen + 4, 0, 0, 0])
+    if !s.battle.still { op(mut cmd, mut at, [3, o.pipe + 7, 4, 0, o.group + 16, 15, o.buffer + 2, 32]) }
+    op(mut cmd, mut at, [7, 16, 21, 0, 1, o.screen + 5, 0, 0, 0, 3, if air < 2 { o.pipe + 13 } else { o.pipe + 8 }, 4, 0, if air < 2 { o.group + 30 + air } else { o.group + 17 }, 9, 3, 7])
+    op(mut cmd, mut at, [16, 0, 0, 1, o.screen + 6, 0, 0, 0, 3, o.pipe + 9, 4, 0, o.group + 18, 9, 3, 7])
+    for i in 1u32..6 { op(mut cmd, mut at, [16, 0, 0, 1, o.screen + 6 + i, 0, 0, 0, 3, o.pipe + 10, 4, 0, o.group + 18 + i, 9, 3, 7]) }
+    for j in 0u32..5 { op(mut cmd, mut at, [16, 0, if j == 4 { 22 } else { 0 }, 1, o.screen + 10 - j, 0, 0, 2, 3, o.pipe + 11, 4, 0, o.group + 28 - j, 9, 3, 7]) }
+    op(mut cmd, mut at, [2, 2, 3, o.pipe + 12, 4, 0, o.group + 29, 9, 3, 7])
+}
+
+priv fn battle_buffers(b: Battle) -> str {
+    let small = b.room.to_u64()
+    let all = small + b.big_room()
+    ",[$WAR_BYTES,\"uniform\"],[${all * 48},\"storage\"],[64,\"storage+indirect\"],[${small * 144},\"storage\"],[${small * 36},\"storage\"],[${small * 36},\"storage\"],[${small * 48},\"storage\"]"
+}
+const BATTLE_SCREENS: str = ",[\"with-alpha\",1024,1,2,6],[\"with-alpha\",1024,1,2],[\"with-alpha\",-1,1],[\"r8unorm\",-1,1],[\"rgba16float\",-1,1],[\"rgba16float\",0,1],[\"rgba16float\",-1,1],[\"rgba16float\",-2,1],[\"rgba16float\",-3,1],[\"rgba16float\",-4,1],[\"rgba16float\",-5,1],[\"rgba16float\",-6,1]"
+priv fn battle_roles(close: bool) -> str { ",\"compute\",\"compute\",\"lamps\",\"lamps\",\"blend\",\"add\",\"add\",\"puff\",\"glow\",\"glow\",\"glow\",\"rise\",\"film\"${if close { ",\"glow\"" } else { "" }}" }
+
+priv fn battle_shaders(open: str, soft: bool, close: bool) -> Vec<str> {
+    let under = std.text.replace(if soft { FILM_TWO.clone() } else { std.text.replace(FILM_ONE, "@binding(0)", "@binding(2)") }, "fn picture(", "fn clean(")
+    let lamps = "$COMMON$WAR$LAMPS_IN"
+    let out = ["$NOISE_PARTS$WOOL", "$COMMON$WAR$SHOW", std.text.replace(lamps, "WHICH", "0"), std.text.replace(lamps, "WHICH", "1"), "$FULL$FOUR$SMALLER", "$COMMON$WAR$open$STREAKS", "$COMMON$WAR$open$FLARES", "$COMMON$WAR$open$DEEP$LAMPS_AT$PUFFS", "$COMMON$DEEP$under$SMOKED$FULL$PICTURED", "$FULL$FOUR$BRIGHT", "$FULL$FOUR$SMALLER", "$FULL$FOUR$LARGER", "$WAR$GLARED$FILM"]
+    if close { out.push("$COMMON$DEEP$under$SMOKED$FLOWN$FULL${std.text.replace(PICTURED, "picture(p.xy)", "flown(p.xy)")}") }
+    out
+}
+
+/// o: where the lists begin. open: what a program that knows the open air is given. air: the first picture of the air.
+priv fn battle_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, close: bool, air: u64) {
+    let p = a.pipe
+    let b = a.buffer
+    let s = a.screen
+    let lit = "[\"buffer\",$b,20],[\"shadow\",$s,21],[\"shadow\",${s + 1},22],[\"mips\",0,23]"
+    o.push_str(",[$p,0,[[\"volume\",${a.volume}]]]")
+    o.push_str(",[${p + 1},0,[[\"buffer\",0],[\"buffer\",$b,20],[\"buffer\",${b + 1},2],[\"buffer\",${b + 2},3],[\"buffer\",${b + 3},4],[\"buffer\",${b + 4},5],[\"buffer\",${b + 5},6],[\"buffer\",${b + 6},7]]]")
+    for k in 0u32..2 { o.push_str(",[${p + 2 + k},0,[[\"buffer\",$b,20],[\"buffer\",${b + 6},2]]]") }
+    for k in 0u32..2 { for m in 0u32..5 { o.push_str(",[${p + 4},0,[[\"level\",$s,0,$k,$m],[\"edge\",0,1]]]") } }
+    // the open air's haze thins with height, for which these two need no more than the frame's numbers
+    o.push_str(",[${p + 5},0,[[\"buffer\",0],[\"buffer\",$b,20],[\"buffer\",${b + 3},2]]]")
+    o.push_str(",[${p + 6},0,[[\"buffer\",0],[\"buffer\",${b + 4},2]]]")
+    o.push_str(",[${p + 7},0,[[\"buffer\",0],[\"screen\",2],[\"buffer\",${b + 5},2],[\"volume\",${a.volume},3],[\"tile\",0,4],$lit$open]]")
+    let under = if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"buffer\",0],[\"screen\",2],[\"screen\",3]" }
+    let smoke = "[\"screen\",${s + 2},7],[\"screen\",${s + 3},8],[\"screen\",${s + 4},9]"
+    o.push_str(",[${p + 8},0,[$under,$smoke]]")
+    o.push_str(",[${p + 9},0,[[\"screen\",${s + 5}],[\"edge\",0]]]")
+    for i in 0u32..5 { o.push_str(",[${p + 10},0,[[\"screen\",${s + 6 + i}],[\"edge\",0]]]") }
+    for i in 0u32..5 { o.push_str(",[${p + 11},0,[[\"screen\",${s + 7 + i}],[\"edge\",0]]]") }
+    o.push_str(",[${p + 12},0,[[\"screen\",${s + 5}],[\"screen\",${s + 6}],[\"edge\",0],[\"buffer\",$b,20]]]")
+    if close { for k in 0u64..2 { o.push_str(",[${p + 13},0,[$under,[\"screen\",${air + 2 + k},5],[\"screen\",${air + 1},6],$smoke]]") } }
+}
+
+/// What every program of this file may read.
+const WAR: str = r#"
+struct Kind { colour: vec4f, bolt: vec4f, hit: vec4f, more: vec4f }
+// wind and glare. size.x: pixels for one metre at one metre. map: corner, width, one over width, for the fine and the wide square
+struct War { wind: vec4f, size: vec4f, map: array<vec4f, 2>, kinds: array<Kind, 16> }
+@group(0) @binding(20) var<uniform> U: War;
+struct Streak { a: vec4f, b: vec4f, c: vec4f }
+struct Puff { a: vec4f, b: vec4f, c: vec4f }
+struct Lamp { a: vec4f, b: vec4f, c: vec4f }
+fn hash1(n: f32) -> f32 { return fract(sin(n * 12.9898) * 43758.547); }
+fn hash3(n: f32) -> vec3f { return fract(sin(vec3f(n, n + 1.7, n + 3.1) * vec3f(12.9898, 78.233, 37.719)) * 43758.547) * 2.0 - 1.0; }
+// how a lamp's light falls off. x: distance over reach, squared
+fn fall(x: f32) -> f32 { let f = max(1.0 - x, 0.0); return f * f / (0.06 + x * 3.0); }
+// light piles up without end when everybody fires; what a surface takes in does not
+fn tame(g: vec3f, most: f32) -> vec3f { return g / (1.0 + max(g.r, max(g.g, g.b)) / most); }
+"#
+
+/// Noise that repeats, in four sizes of lump, twice.
+const WOOL: str = r#"
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let p = (vec3f(id) + 0.5) / 64.0; var a = 0.0; var b = 0.0; var n = 4; var k = 0.5;
+    for (var i = 0u; i < 4u; i++) { a += value(p, n, 11u + i) * k; b += value(p, n, 21u + i) * k; n *= 2; k *= 0.55; } textureStore(dst, id, vec4f(saturate((vec2f(a, b) / 1.01 - 0.5) * 1.7 + 0.5), 0.0, 1.0)); }
+"#
+
+/// Which shots show, and as what.
+const SHOW: str = r#"
+struct Shot { a: vec4f, b: vec4f, c: vec4f }   // from and when, to and seconds of flight, weapon, seed, height of the arc, size
+@group(0) @binding(2) var<storage, read> shots: array<Shot>;
+@group(0) @binding(3) var<storage, read_write> count: array<atomic<u32>, 16>;
+@group(0) @binding(4) var<storage, read_write> streaks: array<Streak>;
+@group(0) @binding(5) var<storage, read_write> flares: array<Puff>;
+@group(0) @binding(6) var<storage, read_write> puffs: array<Puff>;
+@group(0) @binding(7) var<storage, read_write> lamps: array<Lamp>;
+fn seen(p: vec3f, r: f32) -> bool { let c = F.view * vec4f(p, 1.0); let w = c.w + r; return w > 0.0 && abs(c.x) < w + r * 2.0 && abs(c.y) < w + r * 2.5; }
+fn pixels(p: vec3f, r: f32) -> f32 { return r * U.size.x / max(distance(p, F.eye.xyz), 0.5); }
+fn streak(a: vec3f, b: vec3f, w: f32, sharp: f32, c: vec3f, k: f32) { if (!seen((a + b) * 0.5, distance(a, b) * 0.5 + w)) { return; } let i = atomicAdd(&count[1], 1u); if (i < arrayLength(&streaks)) { streaks[i] = Streak(vec4f(a, w), vec4f(b, sharp), vec4f(c, k)); } }
+fn flare(p: vec3f, r: f32, kind: f32, seed: f32, c: vec3f, k: f32) { if (!seen(p, r)) { return; } let i = atomicAdd(&count[5], 1u); if (i < arrayLength(&flares)) { flares[i] = Puff(vec4f(p, r), vec4f(0.0, seed, kind, seed * 6.283), vec4f(c, k)); } }
+fn puff(p: vec3f, r: f32, age: f32, seed: f32, kind: f32, c: vec3f, k: f32) { if (k < 0.004 || !seen(p, r)) { return; } let i = atomicAdd(&count[9], 1u); if (i < arrayLength(&puffs)) { puffs[i] = Puff(vec4f(p, r), vec4f(age, seed, kind, seed * 6.283 + age * (hash1(seed) - 0.5)), vec4f(c, k)); } }
+fn lamp(a: vec3f, b: vec3f, r: f32, c: vec3f) { let i = atomicAdd(&count[13], 1u); if (i < arrayLength(&lamps)) { lamps[i] = Lamp(vec4f(a, r), vec4f(b, 0.0), vec4f(c, 1.0)); } }
+fn way(s: Shot, k: Kind, t: f32) -> vec3f {
+    var p = mix(s.a.xyz, s.b.xyz, t); p.y += s.c.z * 4.0 * t * (1.0 - t); let w = k.more.x * s.c.w;
+    if (w > 0.0) { let d = normalize(s.b.xyz - s.a.xyz); let e = normalize(cross(d, vec3f(0.0, 1.0, 0.01))); let q = t * s.b.w * 5.0 + s.c.y * 40.0; p += (e * sin(q) + vec3f(0.0, 1.0, 0.0) * cos(q * 1.31)) * w * min(t * 6.0, (1.0 - t) * 6.0) * 0.4; }
+    return p;
+}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    if (id.x >= arrayLength(&shots)) { return; }
+    let s = shots[id.x]; let now = F.eye.w; let age = now - s.a.w; if (age < 0.0 || s.a.w <= 0.0) { return; }
+    let k = U.kinds[u32(s.c.x)]; let big = s.c.w; let seed = s.c.y; let fly = s.b.w; let beam = k.more.z; let wind = U.wind.xyz;
+    let end = max(fly, beam) + max(max(0.7, select(0.0, 2.2, big > 1.5)), max(k.hit.z, k.more.y * 2.6)); if (age > end) { return; }
+    let dir = normalize(s.b.xyz - s.a.xyz); let col = k.colour.rgb; let muzzle = s.a.xyz;
+    // the flash at the muzzle
+    let ft = 0.075 * sqrt(big);
+    if (age < ft) {
+        let f = 1.0 - age / ft; let r = k.bolt.z * big * (0.75 + 0.5 * hash1(seed + 3.0)); let px = pixels(muzzle, r);
+        flare(muzzle + dir * r * 0.35, max(r, 1.1 * r / max(px, 0.02)), 0.0, seed, mix(col, vec3f(1.0, 0.72, 0.38), 0.45), f * k.colour.w * 0.55 * min(1.0, px * px * 0.8 + 0.12));
+        if (px > 5.0) { for (var i = 0u; i < 4u; i++) { let e = normalize(dir + hash3(seed * 77.0 + f32(i)) * 0.55); streak(muzzle, muzzle + e * r * (1.2 + hash1(seed + f32(i))), r * 0.07, 0.0, mix(col, vec3f(1.0, 0.6, 0.2), 0.5), f * k.colour.w * 0.5); } }
+        lamp(muzzle, muzzle, k.bolt.w * big, mix(col, vec3f(1.0, 0.6, 0.3), 0.4) * f * k.colour.w * 0.06 * big);
+    }
+    if (big > 1.5 && age < 2.2 && k.hit.z > 0.0) { let n = u32(clamp(pixels(muzzle, big) * 0.5, 1.0, 5.0)); for (var i = 0u; i < n; i++) { let q = seed + f32(i) * 0.37; let a = age / 2.2; let e = dir * (1.5 + 3.0 * hash1(q)) + hash3(q * 31.0); puff(muzzle + e * big * (1.0 - exp(-age * 2.5)) + wind * age, big * (0.5 + 1.6 * a), a, q, 1.0, vec3f(0.20, 0.18, 0.16), (1.0 - a) * 0.30); } }
+    // on its way
+    if (beam > 0.0) {
+        if (age < beam) {
+            let f = smoothstep(0.0, 0.04, age) * smoothstep(beam, beam * 0.45, age); let w = k.bolt.y * big * (0.85 + 0.15 * sin(now * 90.0 + seed * 50.0));
+            streak(muzzle, s.b.xyz, w, 1.0, col, k.colour.w * f); streak(muzzle, s.b.xyz, w * 5.0, 0.0, col, k.colour.w * f * 0.035);
+            for (var i = 0u; i < 6u; i++) { lamp(mix(muzzle, s.b.xyz, f32(i) / 6.0), mix(muzzle, s.b.xyz, f32(i + 1u) / 6.0), w * 26.0 + 6.0, col * f * k.colour.w * 0.035); }
+        }
+    } else if (age < fly) {
+        let t = age / fly; let long = k.bolt.x * big / max(distance(s.a.xyz, s.b.xyz), 1.0); let p = way(s, k, t); let q = way(s, k, max(t - long, 0.0));
+        streak(q, p, k.bolt.y * big, 1.0, col, k.colour.w); if (k.bolt.w * big > 3.4) { lamp(q, p, k.bolt.w * big * 0.9, col * k.colour.w * 0.02 * big); }
+        if (big > 2.5) { flare(p, k.bolt.y * big * 9.0, 1.0, seed, col, k.colour.w * 0.20); }
+    }
+    // what it leaves in the air behind it
+    if (k.more.y > 0.0) {
+        let life = k.more.y; let len = distance(s.a.xyz, s.b.xyz); let n = u32(clamp(pixels(mix(s.a.xyz, s.b.xyz, 0.5), len) * 0.08, 5.0, 46.0));
+        for (var i = 0u; i < n; i++) { let t = (f32(i) + hash1(seed + f32(i))) / f32(n); let g = age - t * fly; if (g < 0.0 || g > life) { continue; } let a = g / life; let q = seed + f32(i) * 0.13; puff(way(s, k, t) + hash3(q * 9.0) * 0.5 * big * a + wind * g + vec3f(0.0, 0.5 * g, 0.0), big * (0.35 + 1.5 * sqrt(a)) + len / f32(n) * 0.35, a, q, 1.0, vec3f(0.30, 0.28, 0.26), (1.0 - a) * (1.0 - a) * 0.34); }
+    }
+    // where it lands
+    let hit = age - select(fly, 0.05, beam > 0.0); if (hit < 0.0) { return; }
+    let at = s.b.xyz; let size = k.hit.x * big; let heat = k.more.w;
+    if (hit < 0.10 + 0.05 * size) { let f = 1.0 - hit / (0.10 + 0.05 * size); let px = pixels(at, size); flare(at, max(size * 0.75, 1.1 * size * 0.75 / max(px, 0.05)), 0.0, seed + 0.5, mix(col, vec3f(1.0, 0.7, 0.35), heat), f * f * min(k.colour.w, 9.0) * 0.30 * min(1.0, px * px + 0.1)); }
+    let lt = 0.12 + 0.22 * size; if (hit < lt) { let f = 1.0 - hit / lt; lamp(at + vec3f(0.0, size * 0.3, 0.0), at, k.hit.w * big, mix(col, vec3f(1.0, 0.45, 0.14), heat) * f * f * k.colour.w * (0.05 + 0.024 * size)); }
+    let near = pixels(at, 1.0); let ns = u32(k.hit.y * clamp(near * 0.35 * sqrt(size), 0.0, 1.0)); let st = 0.35 + 0.30 * sqrt(size);
+    if (hit < st) { for (var i = 0u; i < ns; i++) { let q = seed * 91.0 + f32(i); var v = hash3(q); v.y = abs(v.y) * 1.3 + 0.2; v = (v - dir * 0.35) * (3.0 + 4.5 * sqrt(size)) * (0.4 + hash1(q + 5.0)); let g = vec3f(0.0, -9.8, 0.0); let p = at + v * hit + g * hit * hit * 0.5; let u = v + g * hit; streak(p - u * 0.034, p, 0.010 + 0.0035 * size, 0.0, mix(col, vec3f(1.0, 0.55, 0.18), max(heat, 0.5)), (1.0 - hit / st) * 14.0); } }
+    if (size > 0.5) {
+        let burn = 0.42 + 0.42 * sqrt(size); let nf = u32(clamp(near * size * 0.22, 2.0, 16.0));
+        if (hit < burn) { for (var i = 0u; i < nf; i++) { let q = seed + f32(i) * 0.171; let a = hit / burn; var v = hash3(q * 53.0); v.y = abs(v.y) * 1.1; let o = v * size * 1.05 * (1.0 - exp(-hit * 7.0 / sqrt(size))); puff(at + o + vec3f(0.0, size * 0.5 * a, 0.0), size * (0.30 + 0.45 * sqrt(a)) * (0.5 + 0.8 * hash1(q)), a, q, 2.0, mix(col, vec3f(1.0, 0.36, 0.07), heat), (1.0 - a * a) * 0.9); } }
+    }
+    if (k.hit.z > 0.0 && hit < k.hit.z) {
+        let nd = u32(clamp(near * size * 0.10, 1.0, 14.0)); let a = hit / k.hit.z;
+        for (var i = 0u; i < nd; i++) { let q = seed + f32(i) * 0.219; var v = hash3(q * 23.0); v.y = abs(v.y) * 1.6 + 0.15; let o = v * size * (0.9 + 0.5 * hash1(q)) * (1.0 - exp(-hit * 3.0 / sqrt(size + 0.2))); let late = smoothstep(0.0, 0.12, a); puff(at + o * vec3f(1.0, 1.2, 1.0) + wind * hit + vec3f(0.0, sqrt(size) * hit * 0.9, 0.0), size * (0.35 + 1.15 * sqrt(a)), a, q, 1.0, mix(vec3f(0.17, 0.13, 0.095), vec3f(0.10, 0.095, 0.09), hash1(q + 2.0)), late * pow(1.0 - a, 1.4) * select(0.22, 0.62, size > 2.0)); }
+    }
+}
+"#
+
+/// Every lamp drawn from above, as if it hung at the height of whatever it lights: the light itself, and where it comes from (offset, height, reach, each
+/// times the light's strength), so that a surface can put the height back in.
+const LAMPS_IN: str = r#"
+@group(0) @binding(2) var<storage, read> lamps: array<Lamp>;
+struct Out { @builtin(position) p: vec4f, @location(0) w: vec2f, @location(1) @interpolate(flat) i: u32 }
+fn wide(l: Lamp) -> f32 { return max(l.a.w, U.map[WHICH].z / 1024.0 * 1.7); }
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
+    if (i >= arrayLength(&lamps)) { return Out(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), 0u); }
+    let q = vec2f(f32(v & 1u), f32((v >> 1u) & 1u)); let l = lamps[i]; let r = wide(l); let m = U.map[WHICH]; let w = mix(min(l.a.xz, l.b.xz) - r, max(l.a.xz, l.b.xz) + r, q); let u = (w - m.xy) * m.w; return Out(vec4f(u.x * 2.0 - 1.0, 1.0 - u.y * 2.0, 0.0, 1.0), w, i);
+}
+struct Two { @location(0) light: vec4f, @location(1) whence: vec4f }
+@fragment fn fs(o: Out) -> Two {
+    let l = lamps[o.i]; let d = l.b.xz - l.a.xz; let t = clamp(dot(o.w - l.a.xz, d) / max(dot(d, d), 1e-4), 0.0, 1.0); let p = mix(l.a.xyz, l.b.xyz, t); let q = p.xz - o.w; let r = wide(l); let k = l.a.w / r; let x = dot(q, q) / (r * r); if (x >= 1.0) { discard; }
+    let c = l.c.rgb * fall(x) * k * k; let y = max(c.r, max(c.g, c.b)); return Two(vec4f(c, y), vec4f(q.x, p.y, q.y, r) * y);
+}
+"#
+
+const FULL: str = r#"
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+"#
+const FOUR: str = r#"
+@group(0) @binding(0) var a: texture_2d<f32>; @group(0) @binding(1) var edge_: sampler;
+fn four(u: vec2f, r: f32) -> vec4f { let e = r / vec2f(textureDimensions(a)); return (textureSampleLevel(a, edge_, u - e, 0.0) + textureSampleLevel(a, edge_, u + e * vec2f(1.0, -1.0), 0.0) + textureSampleLevel(a, edge_, u + e * vec2f(-1.0, 1.0), 0.0) + textureSampleLevel(a, edge_, u + e, 0.0)) * 0.25; }
+"#
+const SMALLER: str = r#"
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { let u = p.xy * 2.0 / vec2f(textureDimensions(a)); return four(u, 1.0) * 0.6 + four(u, 2.0) * 0.4; }
+"#
+const LARGER: str = r#"
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { let u = p.xy * 0.5 / vec2f(textureDimensions(a)); return four(u, 1.0) * 0.5 + four(u, 0.5) * 0.5; }
+"#
+const BRIGHT: str = r#"
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { let x = min(four(p.xy * 2.0 / vec2f(textureDimensions(a)), 1.0).rgb, vec3f(40.0)); return vec4f(x * smoothstep(0.7, 2.2, max(x.r, max(x.g, x.b))), 1.0); }
+"#
+
+/// Bolts, beams and sparks: ribbons that face the camera. Never thinner than a pixel and a half: what a far one gains in width it loses in strength, so far
+/// fire does not flicker.
+const STREAKS: str = r#"
+@group(0) @binding(2) var<storage, read> streaks: array<Streak>;
+struct Out { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) c: vec4f, @location(2) @interpolate(flat) k: vec2f }
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
+    if (i >= arrayLength(&streaks)) { return Out(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), vec4f(0.0), vec2f(0.0)); }
+    let s = streaks[i]; let q = vec2f(f32(v & 1u) * 2.0 - 1.0, f32((v >> 1u) & 1u)); var a = s.a.xyz; var b = s.b.xyz; let near = 0.3; let za = dot(a - F.eye.xyz, F.ahead.xyz); let zb = dot(b - F.eye.xyz, F.ahead.xyz);
+    if (za < near && zb > near) { a = mix(a, b, (near - za) / (zb - za)); } else if (zb < near && za > near) { b = mix(b, a, (near - zb) / (za - zb)); }
+    var p = mix(a, b, q.y); let d = normalize(b - a + vec3f(1e-6)); let e = normalize(cross(d, p - F.eye.xyz) + vec3f(1e-7)); let far = max(distance(p, F.eye.xyz), 0.3); let px = s.a.w * U.size.x / far;
+    let wide = max(px, 0.75) / px; let w = s.a.w * wide * select(1.0, 2.6, s.b.w > 0.5); p += e * q.x * w + d * (q.y * 2.0 - 1.0) * w * 0.5;
+    return Out(F.view * vec4f(p, 1.0), q, vec4f(s.c.rgb, s.c.w * max(1.0 / wide, 0.06)), vec2f(s.b.w, open_air(far, p) * F.light.w));
+}
+@fragment fn fs(o: Out) -> @location(0) vec4f {
+    let x = abs(o.q.x); let ends = smoothstep(0.0, 0.06, o.q.y) * smoothstep(1.0, 0.94, o.q.y); let core = exp(-x * x * select(4.5, 30.0, o.k.x > 0.5)); let halo = exp(-x * x * 5.0) * 0.16 * o.k.x; let tail = select(1.0, 0.25 + 0.75 * o.q.y, o.k.x < 0.5);
+    return vec4f((mix(o.c.rgb, vec3f(1.0), core * core * core * 0.40 * o.k.x) * core + o.c.rgb * halo) * o.c.w * ends * tail * o.k.y, 0.0);
+}
+"#
+
+/// Flashes.
+const FLARES: str = r#"
+@group(0) @binding(2) var<storage, read> flares: array<Puff>;
+struct Out { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) c: vec4f, @location(2) @interpolate(flat) b: vec4f }
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
+    if (i >= arrayLength(&flares)) { return Out(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), vec4f(0.0), vec4f(0.0)); }
+    let s = flares[i]; let q = vec2f(f32(v & 1u), f32((v >> 1u) & 1u)) * 2.0 - 1.0; let far = distance(s.a.xyz, F.eye.xyz); return Out(F.view * vec4f(s.a.xyz + (normalize(F.side.xyz) * q.x + normalize(F.up.xyz) * q.y) * s.a.w * 1.6, 1.0), q, vec4f(s.c.rgb, s.c.w * open_air(far, s.a.xyz) * F.light.w), s.b);
+}
+@fragment fn fs(o: Out) -> @location(0) vec4f {
+    let r = length(o.q); if (r > 1.0) { discard; } let a = atan2(o.q.y, o.q.x) + o.b.w; let star = pow(abs(cos(a * 2.5 + sin(a * 3.0 + o.b.y * 9.0))), 5.0) * (1.0 - o.b.z); let body = exp(-r * r * 16.0) + exp(-r * r * 60.0) * 1.6 + star * exp(-r * 4.6) * 0.8; return vec4f(mix(o.c.rgb, vec3f(1.0, 0.95, 0.85), exp(-r * r * 40.0)) * body * o.c.w * (1.0 - r), 0.0);
+}
+"#
+
+/// What the lamps give a place. For surfaces, smoke and haze.
+const LAMPS_AT: str = r#"
+@group(0) @binding(21) var lamp_map: texture_2d_array<f32>;
+@group(0) @binding(22) var lamp_whence: texture_2d_array<f32>;
+@group(0) @binding(23) var lamp_soft: sampler;
+// light, the way it comes from, and light from farther round
+struct Fired { light: vec3f, way: vec3f, glow: vec3f }
+fn fired_in(p: vec3f, k: u32) -> Fired {
+    let m = U.map[k]; let u = (p.xz - m.xy) * m.w; let glow = textureSampleLevel(lamp_map, lamp_soft, u, k, 3.0).rgb; if (max(glow.r, max(glow.g, glow.b)) < 1e-4 || any(abs(u - 0.5) > vec2f(0.5))) { return Fired(vec3f(0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0)); }
+    // the map holds each lamp as if at our height; its real height makes it farther
+    let c = textureSampleLevel(lamp_map, lamp_soft, u, k, 0.0); let w = textureSampleLevel(lamp_whence, lamp_soft, u, k, 0.0) / max(c.a, 1e-5); let v = vec3f(w.x, w.y - p.y, w.z); let r2 = max(w.w * w.w, 1.0); let x = dot(w.xz, w.xz) / r2; let less = select(0.0, min(fall(dot(v, v) / r2) / max(fall(x), 1e-4), 1.0), c.a > 1e-5);
+    return Fired(c.rgb * less, v / max(length(v), 0.05), glow * exp(-max(p.y - max(w.y, 0.0), 0.0) / 14.0));
+}
+fn fired_at(p: vec3f) -> Fired {
+    let m = U.map[0]; let u = abs((p.xz - m.xy) * m.w - 0.5); let t = smoothstep(0.42, 0.49, max(u.x, u.y)); if (t <= 0.0) { return fired_in(p, 0u); } let b = fired_in(p, 1u); if (t >= 1.0) { return b; }
+    let a = fired_in(p, 0u); return Fired(mix(a.light, b.light, t), normalize(mix(a.way, b.way, t) + vec3f(0.0, 1e-4, 0.0)), mix(a.glow, b.glow, t));
+}
+"#
+
+/// The hook in every surface: without a battle, nothing.
+const NO_LAMPS: str = r#"
+fn lamps_on(p: vec3f, n: vec3f, e: vec3f, body: vec3f, f0: vec3f, r: f32) -> vec3f { return vec3f(0.0); }
+fn lamps_haze(p: vec3f) -> vec3f { return vec3f(0.0); }
+"#
+const LAMPS_ON: str = r#"
+fn lamps_on(p: vec3f, n: vec3f, e: vec3f, body: vec3f, f0: vec3f, r: f32) -> vec3f {
+    let q = fired_at(p); let g = tame(q.light + q.glow * 0.18, 7.0); if (max(g.r, max(g.g, g.b)) < 1e-4) { return vec3f(0.0); }
+    let nl = saturate(dot(n, q.way)); let h = normalize(e + q.way); let nh = saturate(dot(n, h)); let wide = max(r, 0.22); let a2 = wide * wide * wide * wide; let d = nh * nh * (a2 - 1.0) + 1.0;
+    let shine = (f0 + (1.0 - f0) * pow(1.0 - saturate(dot(e, h)), 5.0)) * min(a2 / (d * d) * 0.25 / max(nl * saturate(dot(n, e)) + 0.12, 0.12), 12.0);
+    return g * (body * (0.14 + 1.1 * nl) + shine * nl);
+}
+fn lamps_haze(p: vec3f) -> vec3f { return tame(fired_at(p).glow, 2.0) * 0.05 * F.light.w; }
+"#
+
+/// Fire and smoke, half size and in no order: each adds its colour times a weight that falls with distance, and the sum is divided by the weights.
+const PUFFS: str = r#"
+@group(0) @binding(2) var<storage, read> puffs: array<Puff>;
+@group(0) @binding(3) var noise: texture_3d<f32>;
+@group(0) @binding(4) var tile: sampler;
+struct Out { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) i: u32, @location(2) @interpolate(flat) g: vec3f, @location(3) @interpolate(flat) far: f32, @location(4) @interpolate(flat) sun: vec3f, @location(5) @interpolate(flat) sky: vec3f, @location(6) @interpolate(flat) haze: vec4f }
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
+    if (i >= arrayLength(&puffs)) { return Out(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), 0u, vec3f(0.0), 0.0, vec3f(0.0), vec3f(0.0), vec4f(0.0)); }
+    let s = puffs[i]; let q = vec2f(f32(v & 1u), f32((v >> 1u) & 1u)) * 2.0 - 1.0; let p = s.a.xyz; let l = fired_at(p); let to = p - F.eye.xyz; let d = length(to);
+    return Out(F.view * vec4f(p + (normalize(F.side.xyz) * q.x + normalize(F.up.xyz) * q.y) * s.a.w, 1.0), q, i, tame(l.light * 0.6 + l.glow * 0.5, 0.9), dot(to, F.ahead.xyz), F.light.rgb * cloud_shade(p), open_from(vec3f(0.0, 1.0, 0.0)) * 0.7 + open_from(vec3f(0.0, -1.0, 0.0)) * 0.3, vec4f(air(to / max(d, 0.01)), open_air(d, p)));
+}
+struct Three { @location(0) sum: vec4f, @location(1) left: f32, @location(2) glow: vec4f }
+@fragment fn fs(o: Out) -> Three {
+    let s = puffs[o.i]; let r2 = dot(o.q, o.q); if (r2 > 1.0) { discard; } let c = cos(s.b.w); let n = sin(s.b.w); let q = vec2f(o.q.x * c - o.q.y * n, o.q.x * n + o.q.y * c);
+    let a = s.b.x; let at = vec3f(q * 0.17 + s.b.y * 7.0, s.b.y * 3.0 + a * 0.30); let z1 = textureSampleLevel(noise, tile, at, 0.0); let z2 = textureSampleLevel(noise, tile, at * 2.7 + vec3f((z1.rg - 0.5) * 0.35, a * 0.4), 0.0);
+    let z = z1 * 0.62 + z2 * 0.38; let shape = 1.0 - r2; let lump = 1.0 - abs(z2.g * 2.0 - 1.0); let body = smoothstep(0.0, 0.34, min(shape * 0.80 + (z.r - 0.5) * 2.3 + (lump - 0.6) * 0.30 - 0.30 - a * 0.18, shape * 1.5 + (z2.r - 0.5) * 1.9 - 0.42)) * smoothstep(0.0, 0.25, shape);
+    let wall = ahead_at(vec2i(o.clip.xy) * 2); let soft_ = clamp((wall - o.far) / (s.a.w * 0.6) + 0.35, 0.0, 1.0) * clamp((o.far - 1.0) / (s.a.w * 2.0 + 3.0), 0.0, 1.0); var k = body * s.c.w * soft_; if (k < 0.003) { discard; }
+    let up = normalize(vec3f(o.q, sqrt(max(1.0 - r2, 0.0)) + 0.2) + vec3f(z1.g - 0.5 + (z2.g - 0.5) * 0.8, z1.r - 0.5 + (z2.r - 0.5) * 0.8, 0.0) * 2.2); let w = normalize(F.side.xyz) * up.x + normalize(F.up.xyz) * up.y - F.ahead.xyz * up.z; let sun = max(dot(w, F.sun.xyz) * 0.6 + 0.4, 0.0);
+    var col = s.c.rgb * (o.sun * sun * 0.55 + o.sky * (0.75 + 0.35 * w.y) + o.g * 1.1); var glow = vec3f(0.0);
+    if (s.b.z > 1.5) { let hot = clamp((1.0 - a * 1.40) * 1.55 * smoothstep(0.28, 0.72, z.r + (lump - 0.5) * 0.35 + 0.10 * (1.0 - a)) * 1.35 * sqrt(max(shape, 0.0)), 0.0, 1.4); let cool = mix(s.c.rgb * vec3f(1.0, 0.55, 0.35), s.c.rgb, clamp(hot * 1.4, 0.0, 1.0)); glow = (cool * hot * hot * 0.85 + mix(s.c.rgb, vec3f(1.0, 0.62, 0.26), 0.6) * pow(hot, 5.0) * 0.35) * k; col = vec3f(0.035, 0.03, 0.028) + o.g * 0.05; k *= 0.55 + 0.4 * a; }
+    col = mix(o.haze.rgb, col * F.light.w, o.haze.w); let weight = k * clamp(40.0 / (1.0 + o.far * o.far * 0.0025), 0.02, 40.0); return Three(vec4f(col * weight, weight), k, vec4f(glow * o.haze.w * F.light.w, 0.0));
+}
+"#
+
+/// Lays the smoke over the picture. Beside an edge it takes from whichever small pixels lie as far away as this one.
+const SMOKED: str = r#"
+@group(0) @binding(7) var smoke_sum: texture_2d<f32>; @group(0) @binding(8) var smoke_left: texture_2d<f32>; @group(0) @binding(9) var smoke_glow: texture_2d<f32>;
+// flames pile up; what is thin stays deep orange, and only the heart goes towards white
+fn warm(g: vec3f) -> vec3f { let m = max(g.r, max(g.g, g.b)); if (m < 1e-4) { return g; } let c = g / m; return mix(c * c, c, smoothstep(0.3, 4.5, m)) * m / (1.0 + m * 0.24); }
+fn picture(p: vec2f) -> vec3f {
+    let z = ahead_at(vec2i(p)); let g = p * 0.5 - 0.5; let start = vec2i(floor(g)); let f = g - floor(g); let size = vec2i(textureDimensions(smoke_sum)) - 1; var sum = vec4f(0.0); var left = 0.0; var glow = vec3f(0.0); var all = 0.0;
+    for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) { let h = clamp(start + vec2i(x, y), vec2i(0), size); let w = (abs(f32(1 - x) - f.x) * abs(f32(1 - y) - f.y) + 0.01) / (0.03 + abs(ahead_at(h * 2) / z - 1.0)); sum += textureLoad(smoke_sum, h, 0) * w; left += textureLoad(smoke_left, h, 0).r * w; glow += textureLoad(smoke_glow, h, 0).rgb * w; all += w; } }
+    left /= all; return mix(sum.rgb / max(sum.a, 1e-6), clean(p), left) + warm(glow / all);
+}
+"#
+const PICTURED: str = r#"
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(picture(p.xy), 1.0); }
+"#
+
+/// The last picture: glare added, and what is very bright turned towards white.
+const GLARED: str = r#"
+@group(0) @binding(0) var seen: texture_2d<f32>; @group(0) @binding(1) var glare: texture_2d<f32>; @group(0) @binding(2) var edge_: sampler;
+fn picture(p: vec2f) -> vec3f { let x = textureLoad(seen, vec2i(p), 0).rgb + textureSampleLevel(glare, edge_, p / vec2f(textureDimensions(seen)), 0.0).rgb * U.wind.w; let top = max(x.r, max(x.g, x.b)); return mix(x, vec3f(top), 0.45 * smoothstep(6.0, 60.0, top)); }
+"#
