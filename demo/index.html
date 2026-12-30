@@ -2,9 +2,9 @@
 <style>html,body{margin:0;height:100%;background:#17130f;color:#eadfca;font:15px/1.5 system-ui}canvas{display:block;width:1280px;height:720px}#o{position:fixed;left:12px;top:12px;background:#0009;padding:8px 12px;white-space:pre}</style>
 <canvas id="c" width="1280" height="720"></canvas><div id="o">loading</div>
 <script type="module">
-// ?balls=smooth or ?balls=flat, with &n=5000, shows many balls instead
+// ?balls=smooth, ?balls=flat or ?balls=levels, with &n=5000, shows many balls instead
 import { play } from '../web/bob.js';
-const q = new URLSearchParams(location.search), o = document.getElementById('o'), kind = { smooth: 1, flat: 2 }[q.get('balls')] ?? 0, n = +(q.get('n') ?? 5000);
+const q = new URLSearchParams(location.search), o = document.getElementById('o'), kind = { smooth: 1, flat: 2, levels: 3, same: 4 }[q.get('balls')] ?? 0, n = +(q.get('n') ?? 5000);
 let run; try { run = await play(document.getElementById('c'), 'demo.wasm', 'demo', [kind, n]); } catch (e) { o.textContent = 'Failed: ' + e.message; throw e; }
 window.run = run; let i = 0; const loop = t => { const s = run.frame(t / 1000); if (i++ % 20 === 0) o.textContent = (kind ? '' : 'flat faces in front, the same shapes smoothed behind\n') + `blood ${(s.blood + s.play).toFixed(1)} ms   graphics card ${s.gpu.toFixed(2)} ms`; requestAnimationFrame(loop); }; requestAnimationFrame(loop);
 </script>

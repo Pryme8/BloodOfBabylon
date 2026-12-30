@@ -9,13 +9,13 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: flat and smooth shapes, one sun with shadows, soft shadows in corners, sky and haze, crowds of instances, packed textures, and your own materials in WGSL. What it lacks:
+What it has today: flat and smooth shapes, one sun with shadows, soft shadows in corners, sky and haze, crowds of instances, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
 more lights, animation, transparency, loading of model files, and much else Babylon.js has had for years.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
 - `web/bob.js` is a small player. It makes what Blood asks for and plays back the list of commands Blood writes each frame.
-- `demo/` shows flat and smooth shapes side by side.
+- `demo/` shows flat and smooth shapes side by side, and a field of balls with levels of detail.
 - `race/` draws one scene with this engine and the same scene with Babylon.js and Babylon Lite, and times them all.
 
 Blood runs as WebAssembly on one thread in the browser.
@@ -69,6 +69,18 @@ A mesh says which it is by its normals: the same on all three corners of every f
 normals at one place make a hard edge, like the rims of the tubes. `bob.smooth(corners, crease)` works normals out for shapes that come without them.
 5,000 balls of 528 triangles take about **0.39 ms** on the graphics card either way.
 
+## Levels of detail
+A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the
+coarsest shape whose error looks smaller than a pixel from where the camera is. A copy that changes is drawn in both shapes for a third of a second, and
+each pixel belongs to exactly one of them, so there is no hole and no jump.
+```
+let tower = s.kind([bob.Level { mesh: fine, material: stone, error: 0.0 }, bob.Level { mesh: rough, material: stone, error: 0.02 }], 500, true)
+let _ = s.place(tower, bob.Inst { x: 0.0, y: 0.0, z: 40.0, scale: 1.0, turn: bob.NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
+```
+5,000 balls, all at their finest (about 9,000 triangles each, 38 million in view): **4.26 ms** on the graphics card. With four levels: half a million
+triangles and **0.20 ms**. The two pictures differ along outlines, by about a pixel. A change between two copies of the same shape does not alter a single
+pixel, whichever moment it is stopped at. Shadows change with the shape at the start of the change and do not blend. Both at 1280 x 720.
+
 ## A scene with real materials
 ![One gateway in three finishes](pictures/gateway.jpg)
 
@@ -85,7 +97,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes, or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

@@ -20,7 +20,8 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
     o
 }
 
-/// kind 0: the shapes, flat in front and smooth behind. 1: many smooth balls. 2: the same balls with flat faces.
+/// kind 0: the shapes, flat in front and smooth behind. 1: many smooth balls. 2: the same balls with flat faces. 3: balls with four levels of
+/// detail. 4: balls with the same level twice, so that a change must not show at all.
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
@@ -28,6 +29,24 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let ground = s.crowd(floor, plain, 1, true, false)
     put(mut s, ground, 0.0, -0.1, 0.0, [0.16, 0.14, 0.11, 0.9])
     if kind > 0 {
+        if kind >= 3 {
+            let levels: Vec<bob.Level> = []
+            for i in 0u64..4 {
+                let around = if kind == 4 { 32u64 } else { 96u64 >> i }
+                let mesh = s.mesh(bob.ball(0.8, around))
+                // how far the middle of a side lies inside the true ball
+                levels.push(bob.Level { mesh, material: plain, error: 0.8 * (1.0 - std.f32.cos(std.f32.PI / around.to_f32())) })
+            }
+            let balls = s.kind(levels, count, true)
+            for i in 0..count {
+                let turn = i.to_f32() * 2.399_963
+                let out = 1.1 * i.to_f32().sqrt()
+                let _ = s.place(balls, bob.Inst { x: std.f32.cos(turn) * out, y: 0.8, z: std.f32.sin(turn) * out, scale: 1.0, turn: bob.NO_TURN, a: 0.10 + (i % 3).to_f32() * 0.12, b: 0.10 + (i % 4).to_f32() * 0.04, c: 0.09, d: 0.5 })
+            }
+            s.camera = bob.Camera { eye: bob.v3(0.0, 9.0, -86.0), ahead: bob.v3(0.0, -0.16, 1.0).unit(), fov: 0.9, near: 0.5, far: 2000.0 }
+            s.sun.reach = 120.0
+            return Demo { scene: s, many: true }
+        }
         let ball = bob.ball(0.8, 24)
         if kind == 2 { bob.smooth(mut ball, 0.0) }
         let mesh = s.mesh(ball)
@@ -72,6 +91,32 @@ pub fn demo_start(h: u64, mut text: [u8]) -> u32 {
         }
         b.len().to_u32()
     })
+}
+
+/// Height of the picture, for choosing levels.
+@export("demo_size")
+pub fn demo_size(h: u64, _w: u32, tall: u32) {
+    let r = std.hot.box_take<Demo>(h)
+    r.scene.tall = tall.to_f32()
+    std.hot.box_put(h, move r)
+}
+
+/// For measuring: holds every ball at a level, part of the way there from another. A fade below 0 lets go.
+@export("demo_hold")
+pub fn demo_hold(h: u64, level: u32, leaving: u32, fade: f32) {
+    let r = std.hot.box_take<Demo>(h)
+    r.scene.hold = if fade < 0.0 { .None } else { .Some(bob.Hold { level, leaving, fade }) }
+    std.hot.box_put(h, move r)
+}
+
+/// Walks the camera forward, and says how many triangles are in view.
+@export("demo_walk")
+pub fn demo_walk(h: u64, metres: f32) -> u32 {
+    let r = std.hot.box_take<Demo>(h)
+    r.scene.camera.eye = r.scene.camera.eye.add(r.scene.camera.ahead.mul(metres))
+    let n = r.scene.triangles.to_u32()
+    std.hot.box_put(h, move r)
+    n
 }
 
 @export("demo_move")

@@ -1,13 +1,17 @@
 // The browser half of Blood of Babylon: makes what Blood describes, then plays back the commands Blood writes each frame. It decides nothing.
-export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '' } = {}) {
+// files: names of files whose bytes `<app>_new` wants before its other arguments, each as one `[u8]`. `<app>_size(h, width, height)` is called on every change of
+// size if the program has it.
+export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', files: wanted = [] } = {}) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw Error('This browser has no WebGPU.');
   const want = ['timestamp-query', 'texture-compression-bc', 'rg11b10ufloat-renderable'].filter(f => adapter.features.has(f));
   const dev = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
   dev.addEventListener('uncapturederror', e => { console.error('GPU: ' + e.error.message); (window.gpuErrors ??= []).push(e.error.message); });
+  const loads = wanted.map(u => fetch(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }));
   const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {}), x = instance.exports, room = n => { const p = x.blood_alloc(n, 16) >>> 0; if (!p) throw Error('out of memory'); return p; };
   x.__wasm_call_ctors?.();
-  const h = x[app + '_new'](...args), textAt = room(262144), n = x[app + '_start'](h, textAt, 262144), S = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, textAt, n)));
+  const given = (await Promise.all(loads)).flatMap(b => { const p = room(Math.max(1, b.byteLength)); new Uint8Array(x.memory.buffer, p, b.byteLength).set(new Uint8Array(b)); return [p, b.byteLength]; });
+  const h = x[app + '_new'](...given, ...args), textAt = room(262144), n = x[app + '_start'](h, textAt, 262144), S = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, textAt, n)));
   const words = 65536, cmdAt = room(words * 4), dataAt = room(data * 4);
   const buffers = S.buffers.map(([size, use]) => dev.createBuffer({ size, usage: GPUBufferUsage[use.toUpperCase()] | GPUBufferUsage.COPY_DST }));
   const files = await Promise.all(S.files.map(([url, format, size, layers, mips, at]) => loadFile(dev, base + url, format, size, layers, mips, at)));
@@ -20,11 +24,11 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '' }
   const pipes = await Promise.all(shaders.map((module, i) => dev.createRenderPipelineAsync(S.corners && i === shaders.length - 1 ? { layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format: 'rg16float' }] } } : i === 1 ? { layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] } }
     : i === 2 ? { layout: 'auto', vertex: { module }, fragment: { module, targets: light }, depthStencil: { ...depth(), depthWriteEnabled: false, depthCompare: 'less-equal' }, multisample: { count: 4 } }
     : i === 0 ? { layout: 'auto', vertex: { module, buffers: verts }, primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth() }
-    : { layout: 'auto', vertex: { module, buffers: verts }, fragment: { module, targets: light }, primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth(), multisample: { count: 4 } })));
+    : { layout: 'auto', vertex: { module, buffers: S.levelled[i - 3] ? [...verts, { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'float32' }] }] : verts }, fragment: { module, targets: light }, primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth(), multisample: { count: 4 } })));
   const samplers = { compare: dev.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' }), smooth: dev.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 }) };
   let screens = [], groups = [], W = 0, H = 0;
   const resize = () => {
-    const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; screens.forEach(t => t.destroy());
+    const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; x[app + '_size']?.(h, W, H); screens.forEach(t => t.destroy());
     screens = S.screens.map(([f, size, count]) => dev.createTexture({ size: size > 0 ? [size, size] : size < 0 ? [Math.ceil(w / 2), Math.ceil(hh / 2)] : [w, hh], format: f, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !(S.corners && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
     groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i], binding) => ({ binding, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'file' ? files[i] : samplers[kind] })) }) : null);
   };

@@ -25,13 +25,13 @@ const LIT: str = r#"
 @group(0) @binding(1) var shadow: texture_depth_2d;
 @group(0) @binding(2) var nearer: sampler_comparison;
 @group(0) @binding(3) var smooth_: sampler;
-// p world, n world. lp, ln: the same in the mesh's own space, so marks stay put when it moves. own: the copy's four numbers.
-struct Spot { p: vec3f, n: vec3f, lp: vec3f, ln: vec3f, own: vec4f, part: u32, id: u32, foot: f32 }
+// p world, n world. lp, ln: the same in the mesh's own space, so marks stay put when it moves. own: the copy's four numbers. foot: size of a pixel on the surface, metres. at: the pixel's place on screen.
+struct Spot { p: vec3f, n: vec3f, lp: vec3f, ln: vec3f, own: vec4f, part: u32, id: u32, foot: f32, at: vec2f }
 // colour, normal in the mesh's own space, roughness, metal (0 or 1), open to the sky (0 to 1), light a non-metal reflects head on, glow
 struct Skin { colour: vec3f, n: vec3f, rough: f32, metal: f32, open_: f32, spec: f32, glow: vec3f }
 fn fold(n: vec3f) -> vec2f { let q = n.xy / (abs(n.x) + abs(n.y) + abs(n.z)); return select(q, (1.0 - abs(q.yx)) * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)), n.z < 0.0); }
 fn unfold(q: vec2f) -> vec3f { let z = 1.0 - abs(q.x) - abs(q.y); let t = max(-z, 0.0); return normalize(vec3f(q - t * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)), z)); }
-@vertex fn vs(i: In) -> Out {
+fn hand(i: In) -> Out {
     var o: Out; o.p = place(i); o.clip = F.view * vec4f(o.p, 1.0); o.lp = i.p.xyz * i.at.w; o.own = i.own; keep(i, &o);
     o.a = vec4u(pack2x16snorm(i.turn.xy), pack2x16snorm(i.turn.zw), pack2x16snorm(fold(i.n.xyz)), u32(i.p.w + 0.5) | (u32(i.n.w + 0.5) << 8u)); return o;
 }
@@ -47,7 +47,7 @@ fn sunlit(p: vec3f, n: vec3f) -> f32 {
 // all: everything. soft: the part that came from the sky and ground all round, which corners take away
 struct Lit { all: vec3f, soft: vec3f }
 fn lit(i: Out) -> Lit {
-    var s: Spot; s.p = i.p; s.lp = i.lp; s.ln = normal(i); let turn = normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); s.n = spin(turn, s.ln); s.own = i.own; s.part = i.a.w & 255u; s.id = i.a.w >> 8u;
+    var s: Spot; s.at = i.clip.xy; s.p = i.p; s.lp = i.lp; s.ln = normal(i); let turn = normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); s.n = spin(turn, s.ln); s.own = i.own; s.part = i.a.w & 255u; s.id = i.a.w >> 8u;
     let far = distance(i.p, F.eye.xyz); s.foot = length(fwidth(i.lp)) * 0.7;
     let k = surface(s); let n = normalize(spin(turn, k.n)); let e = (F.eye.xyz - i.p) / far; let l = F.sun.xyz;
     let nl = saturate(dot(n, l)); let h = normalize(e + l); let nh = saturate(dot(n, h)); let nv = max(dot(n, e), 0.03); let vh = saturate(dot(e, h));
@@ -73,15 +73,31 @@ const FILM: str = r#"
 /// The two ways a shape's normals reach the pixels. What a corner hands on is the main cost of small shapes, so turn, normal, part and id travel
 /// packed: a: turn, turn, normal, part and id. Flat: the whole face takes the first corner's normal.
 const FLAT: str = r#"
-struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f }
+struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f/*fade*/ }
 fn keep(i: In, o: ptr<function, Out>) {}
 fn normal(i: Out) -> vec3f { return unfold(unpack2x16snorm(i.a.z)); }
 "#
 /// Round: the normal changes smoothly from corner to corner. Part and id still come from the first.
 const ROUND: str = r#"
-struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f, @location(4) ln: vec3f }
+struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f, @location(4) ln: vec3f/*fade*/ }
 fn keep(i: In, o: ptr<function, Out>) { (*o).ln = i.n.xyz; }
 fn normal(i: Out) -> vec3f { return normalize(i.ln + vec3f(1e-9)); }
+"#
+
+/// A copy that never changes level is always whole.
+const WHOLE: str = r#"
+@vertex fn vs(i: In) -> Out { return hand(i); }
+fn give_way(i: Out) {}
+"#
+/// A copy that is changing level is drawn at both for a moment, and each pixel belongs to one of them: never a hole, never a double. fade above 0:
+/// arriving, keeps that share of the pixels. Below 0: leaving, keeps the rest. 0: whole.
+const FADES: str = r#"
+@vertex fn vs(i: In, @location(5) fade: f32) -> Out { var o = hand(i); o.fade = fade; return o; }
+fn give_way(i: Out) {
+    if (i.fade == 0.0) { return; }
+    let q = fract(52.9829189 * fract(dot(floor(i.clip.xy), vec2f(0.06711056, 0.00583715))));
+    if (i.fade > 0.0) { if (q >= i.fade) { discard; } } else if (q + i.fade < 0.0) { discard; }
+}
 "#
 
 /// How the pieces above end, without and with corners.
@@ -90,11 +106,11 @@ const SKY_TWO: str = r#"
 struct Two { @location(0) all: vec4f, @location(1) soft: vec4f }
 @fragment fn fs(i: Out) -> Two { return Two(behind(i), vec4f(0.0)); }"#
 const LIT_ONE: str = r#"
-@fragment fn fs(i: Out) -> @location(0) vec4f { return vec4f(lit(i).all, 1.0); }
+@fragment fn fs(i: Out) -> @location(0) vec4f { give_way(i); return vec4f(lit(i).all, 1.0); }
 "#
 const LIT_TWO: str = r#"
 struct Two { @location(0) all: vec4f, @location(1) soft: vec4f }
-@fragment fn fs(i: Out) -> Two { let k = lit(i); return Two(vec4f(k.all, 1.0), vec4f(k.soft, 1.0)); }
+@fragment fn fs(i: Out) -> Two { give_way(i); let k = lit(i); return Two(vec4f(k.all, 1.0), vec4f(k.soft, 1.0)); }
 "#
 const FILM_ONE: str = r#"
 @group(0) @binding(0) var seen: texture_2d<f32>;
