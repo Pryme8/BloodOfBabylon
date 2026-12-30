@@ -29,18 +29,17 @@ const LIT: str = r#"
 struct Spot { p: vec3f, n: vec3f, lp: vec3f, ln: vec3f, own: vec4f, part: u32, id: u32, foot: f32 }
 // colour, normal in the mesh's own space, roughness, metal (0 or 1), open to the sky (0 to 1), light a non-metal reflects head on, glow
 struct Skin { colour: vec3f, n: vec3f, rough: f32, metal: f32, open_: f32, spec: f32, glow: vec3f }
-// what a corner hands to the pixels is the main cost of small shapes, so turn, normal, part and id travel packed: a: turn, turn, normal, part and id
-struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f }
 fn fold(n: vec3f) -> vec2f { let q = n.xy / (abs(n.x) + abs(n.y) + abs(n.z)); return select(q, (1.0 - abs(q.yx)) * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)), n.z < 0.0); }
 fn unfold(q: vec2f) -> vec3f { let z = 1.0 - abs(q.x) - abs(q.y); let t = max(-z, 0.0); return normalize(vec3f(q - t * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)), z)); }
 @vertex fn vs(i: In) -> Out {
-    var o: Out; o.p = place(i); o.clip = F.view * vec4f(o.p, 1.0); o.lp = i.p.xyz * i.at.w; o.own = i.own;
+    var o: Out; o.p = place(i); o.clip = F.view * vec4f(o.p, 1.0); o.lp = i.p.xyz * i.at.w; o.own = i.own; keep(i, &o);
     o.a = vec4u(pack2x16snorm(i.turn.xy), pack2x16snorm(i.turn.zw), pack2x16snorm(fold(i.n.xyz)), u32(i.p.w + 0.5) | (u32(i.n.w + 0.5) << 8u)); return o;
 }
 fn sunlit(p: vec3f, n: vec3f) -> f32 {
     // a step of one and a half shadow pixels off the surface covers the blur below at any slope, so no other margin is needed
     let q = F.shade * vec4f(p + n * F.sun.w * 1.5, 1.0); let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
-    if (any(abs(q.xy) > vec2f(0.995))) { return 1.0; }
+    // past the edges or the far end of what the sun's picture covers, nothing is known to be in the way
+    if (any(abs(q.xy) > vec2f(0.995)) || q.z >= 1.0) { return 1.0; }
     // four looks, each already a blend of four neighbours, cover the same three by three patch as nine
     let e = 0.5 / 2048.0; let z = q.z - 0.00002;
     return 0.25 * (textureSampleCompareLevel(shadow, nearer, uv + vec2f(-e, -e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(e, -e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(-e, e), z) + textureSampleCompareLevel(shadow, nearer, uv + vec2f(e, e), z));
@@ -48,7 +47,7 @@ fn sunlit(p: vec3f, n: vec3f) -> f32 {
 // all: everything. soft: the part that came from the sky and ground all round, which corners take away
 struct Lit { all: vec3f, soft: vec3f }
 fn lit(i: Out) -> Lit {
-    var s: Spot; s.p = i.p; s.lp = i.lp; s.ln = unfold(unpack2x16snorm(i.a.z)); let turn = normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); s.n = spin(turn, s.ln); s.own = i.own; s.part = i.a.w & 255u; s.id = i.a.w >> 8u;
+    var s: Spot; s.p = i.p; s.lp = i.lp; s.ln = normal(i); let turn = normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); s.n = spin(turn, s.ln); s.own = i.own; s.part = i.a.w & 255u; s.id = i.a.w >> 8u;
     let far = distance(i.p, F.eye.xyz); s.foot = length(fwidth(i.lp)) * 0.7;
     let k = surface(s); let n = normalize(spin(turn, k.n)); let e = (F.eye.xyz - i.p) / far; let l = F.sun.xyz;
     let nl = saturate(dot(n, l)); let h = normalize(e + l); let nh = saturate(dot(n, h)); let nv = max(dot(n, e), 0.03); let vh = saturate(dot(e, h));
@@ -69,6 +68,20 @@ const FILM: str = r#"
     let x = max(picture(p.xy) * 0.95, vec3f(0.0)); let c = saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));
     return vec4f(select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308)), 1.0);
 }
+"#
+
+/// The two ways a shape's normals reach the pixels. What a corner hands on is the main cost of small shapes, so turn, normal, part and id travel
+/// packed: a: turn, turn, normal, part and id. Flat: the whole face takes the first corner's normal.
+const FLAT: str = r#"
+struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f }
+fn keep(i: In, o: ptr<function, Out>) {}
+fn normal(i: Out) -> vec3f { return unfold(unpack2x16snorm(i.a.z)); }
+"#
+/// Round: the normal changes smoothly from corner to corner. Part and id still come from the first.
+const ROUND: str = r#"
+struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f, @location(4) ln: vec3f }
+fn keep(i: In, o: ptr<function, Out>) { (*o).ln = i.n.xyz; }
+fn normal(i: Out) -> vec3f { return normalize(i.ln + vec3f(1e-9)); }
 "#
 
 /// How the pieces above end, without and with corners.

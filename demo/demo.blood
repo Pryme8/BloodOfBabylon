@@ -1,0 +1,90 @@
+/// Flat and smooth shapes side by side, and a field of balls to time the two against each other.
+namespace demo
+
+pub struct Demo { scene: bob.Scene, many: bool }
+
+priv fn put(mut s: bob.Scene, crowd: u64, x: f32, y: f32, z: f32, colour: [f32; 4]) {
+    s.crowds[crowd].list.push(bob.Inst { x, y, z, scale: 1.0, turn: bob.yaw(0.5), a: colour[0], b: colour[1], c: colour[2], d: colour[3] })
+}
+
+/// A ball pushed in and out, as a sculpted shape would come: right places, no useful normals.
+fn stone(around: u64) -> Vec<bob.Vertex> {
+    let o = bob.ball(1.0, around)
+    for i in 0..o.len() {
+        let v = o[i]
+        let k = 1.0 + 0.16 * std.f32.sin(v.x * 4.0 + 1.0) * std.f32.cos(v.z * 3.0) + 0.10 * std.f32.sin(v.y * 6.0 + v.x * 2.0)
+        o[i].x = v.x * k
+        o[i].y = v.y * k
+        o[i].z = v.z * k
+    }
+    o
+}
+
+/// kind 0: the shapes, flat in front and smooth behind. 1: many smooth balls. 2: the same balls with flat faces.
+pub fn Demo.new(kind: u32, count: u64) -> Demo {
+    let s = bob.Scene.new()
+    let plain = s.material(bob.plain())
+    let floor = s.mesh(bob.block(4000.0, 0.2, 4000.0))
+    let ground = s.crowd(floor, plain, 1, true, false)
+    put(mut s, ground, 0.0, -0.1, 0.0, [0.16, 0.14, 0.11, 0.9])
+    if kind > 0 {
+        let ball = bob.ball(0.8, 24)
+        if kind == 2 { bob.smooth(mut ball, 0.0) }
+        let mesh = s.mesh(ball)
+        let balls = s.crowd(mesh, plain, count, false, true)
+        for i in 0..count {
+            let turn = i.to_f32() * 2.399_963
+            let out = 1.1 * i.to_f32().sqrt()
+            put(mut s, balls, std.f32.cos(turn) * out, 0.8, std.f32.sin(turn) * out, [0.10 + (i % 3).to_f32() * 0.12, 0.10 + (i % 4).to_f32() * 0.04, 0.09, 0.5])
+        }
+        s.camera = bob.Camera { eye: bob.v3(0.0, 30.0, -80.0), ahead: bob.v3(0.0, -0.36, 1.0).unit(), fov: 0.9, near: 0.5, far: 2000.0 }
+        s.sun.reach = 120.0
+        return Demo { scene: s, many: true }
+    }
+    let colours = [[0.30f32, 0.07, 0.05, 0.35], [0.05, 0.13, 0.15, 0.45], [0.34, 0.24, 0.10, 0.30], [0.22, 0.21, 0.19, 0.75]]
+    for flat in [true, false] {
+        let shapes = [bob.ball(1.0, 20), bob.tube(0.75, 0.75, 2.0, 14), bob.tube(1.0, 0.25, 2.0, 14), stone(28)]
+        for i in 0u64..4 {
+            let c = shapes[i].clone()
+            // the sculpted one has edges to find; the rest know their own normals
+            if flat { bob.smooth(mut c, 0.0) } else if i == 3 { bob.smooth(mut c, 1.0) }
+            let mesh = s.mesh(c)
+            let crowd = s.crowd(mesh, plain, 1, true, true)
+            put(mut s, crowd, i.to_f32() * 2.9 - (if flat { 5.0 } else { 3.7 }), 1.02, if flat { -1.6 } else { 2.4 }, colours[i])
+        }
+    }
+    s.camera = bob.Camera { eye: bob.v3(0.0, 6.4, -12.5), ahead: bob.v3(0.0, -0.44, 1.0).unit(), fov: 0.62, near: 0.3, far: 2000.0 }
+    s.sun.reach = 12.0
+    s.corners = 1.5
+    Demo { scene: s, many: false }
+}
+
+@export("demo_new")
+pub fn demo_new(kind: u32, count: u32) -> u64 { std.hot.box_new(Demo.new(kind, count.to_u64())) }
+
+@export("demo_start")
+pub fn demo_start(h: u64, mut text: [u8]) -> u32 {
+    std.hot.with_box<Demo, u32>(h, { r =>
+        let b = r.scene.start()
+        if b.len() <= text.len() {
+            let q = b.view_of()
+            for i in 0..q.len() { text[i] = q[i] }
+        }
+        b.len().to_u32()
+    })
+}
+
+@export("demo_move")
+pub fn demo_move(_h: u64, _t: f32) {}
+
+@export("demo_frame")
+pub fn demo_frame(h: u64, t: f32, wide: f32, mut cmd: [u32], mut data: [f32]) -> u32 {
+    let r = std.hot.box_take<Demo>(h)
+    // the sun goes slowly round, so that every side is lit in turn
+    let a = t * 0.3 - 2.3
+    r.scene.sun.from = bob.v3(std.f32.sin(a) * 0.8, 0.6, std.f32.cos(a) * 0.8).unit()
+    let at = r.scene.frame(t, wide, mut cmd, mut data)
+    cmd[at.c] = r.scene.drawn.to_u32()
+    std.hot.box_put(h, move r)
+    at.c.to_u32()
+}

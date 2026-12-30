@@ -1,0 +1,139 @@
+/// Basic shapes as corners for Scene.mesh, and smoothing for shapes that come without good normals.
+namespace bob
+
+priv fn corner(p: V3, n: V3) -> Vertex { Vertex { x: p.x, y: p.y, z: p.z, part: 0.0, nx: n.x, ny: n.y, nz: n.z, id: 0.0 } }
+priv fn place_of(v: Vertex) -> V3 { v3(v.x, v.y, v.z) }
+
+/// Adds a triangle, turned so that it faces the way its normals do. One with no area is left out.
+priv fn add(mut o: Vec<Vertex>, a: Vertex, b: Vertex, c: Vertex) {
+    let face = place_of(b).sub(place_of(a)).cross(place_of(c).sub(place_of(a)))
+    if face.size() < 0.000_000_1 { return }
+    o.push(a)
+    if face.dot(v3(a.nx + b.nx + c.nx, a.ny + b.ny + c.ny, a.nz + b.nz + c.nz)) < 0.0 {
+        o.push(c)
+        o.push(b)
+    } else {
+        o.push(b)
+        o.push(c)
+    }
+}
+
+/// A box round its own middle.
+pub fn block(w: f32, h: f32, d: f32) -> Vec<Vertex> {
+    let o: Vec<Vertex> = []
+    let half = v3(w * 0.5, h * 0.5, d * 0.5)
+    for axis in 0u64..3 {
+        for side in [-1.0f32, 1.0] {
+            let n = if axis == 0 { v3(side, 0.0, 0.0) } else if axis == 1 { v3(0.0, side, 0.0) } else { v3(0.0, 0.0, side) }
+            let u = if axis == 0 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }
+            let v = n.cross(u)
+            add(mut o, on_block(half, n, u, v, -1.0, -1.0), on_block(half, n, u, v, 1.0, -1.0), on_block(half, n, u, v, 1.0, 1.0))
+            add(mut o, on_block(half, n, u, v, -1.0, -1.0), on_block(half, n, u, v, 1.0, 1.0), on_block(half, n, u, v, -1.0, 1.0))
+        }
+    }
+    o
+}
+
+priv fn on_block(half: V3, n: V3, u: V3, v: V3, a: f32, b: f32) -> Vertex {
+    let p = n.add(u.mul(a)).add(v.mul(b))
+    corner(v3(p.x * half.x, p.y * half.y, p.z * half.z), n)
+}
+
+/// A smooth ball. around: corners round its middle, 3 or more; half as many from pole to pole.
+pub fn ball(radius: f32, around: u64) -> Vec<Vertex> requires around >= 3 {
+    let o: Vec<Vertex> = []
+    let rows = std.num.max(2, around / 2)
+    for i in 0..rows {
+        for k in 0..around {
+            let a = on_ball(radius, i, k, rows, around)
+            let b = on_ball(radius, i, (k + 1) % around, rows, around)
+            let c = on_ball(radius, i + 1, (k + 1) % around, rows, around)
+            let d = on_ball(radius, i + 1, k, rows, around)
+            add(mut o, a, b, c)
+            add(mut o, a, c, d)
+        }
+    }
+    o
+}
+priv fn on_ball(radius: f32, row: u64, k: u64, rows: u64, around: u64) -> Vertex {
+    // the poles exactly, or every triangle there would end at its own point
+    if row == 0 { return corner(v3(0.0, radius, 0.0), v3(0.0, 1.0, 0.0)) }
+    if row == rows { return corner(v3(0.0, 0.0 - radius, 0.0), v3(0.0, -1.0, 0.0)) }
+    let up = std.f32.PI * row.to_f32() / rows.to_f32()
+    let turn = std.f32.TAU * k.to_f32() / around.to_f32()
+    let n = v3(std.f32.sin(up) * std.f32.cos(turn), std.f32.cos(up), std.f32.sin(up) * std.f32.sin(turn))
+    corner(n.mul(radius), n)
+}
+
+/// An upright tube with closed ends: smooth round the side, a hard edge at each end. low and high: its radius at the bottom and at the top.
+pub fn tube(low: f32, high: f32, height: f32, around: u64) -> Vec<Vertex> requires around >= 3 {
+    let o: Vec<Vertex> = []
+    let h = height * 0.5
+    let dirs: Vec<V3> = []
+    for k in 0..around {
+        let turn = std.f32.TAU * k.to_f32() / around.to_f32()
+        dirs.push(v3(std.f32.cos(turn), 0.0, std.f32.sin(turn)))
+    }
+    for k in 0..around {
+        let p = dirs[k]
+        let q = dirs[(k + 1) % around]
+        let lean = v3(0.0, (low - high) / height, 0.0)
+        let np = p.add(lean).unit()
+        let nq = q.add(lean).unit()
+        let up = v3(0.0, h, 0.0)
+        let a = corner(p.mul(low).sub(up), np)
+        let c = corner(q.mul(high).add(up), nq)
+        add(mut o, a, corner(q.mul(low).sub(up), nq), c)
+        add(mut o, a, c, corner(p.mul(high).add(up), np))
+        for side in [-1.0f32, 1.0] {
+            let n = v3(0.0, side, 0.0)
+            let r = if side < 0.0 { low } else { high }
+            add(mut o, corner(n.mul(h), n), corner(p.mul(r).add(n.mul(h)), n), corner(q.mul(r).add(n.mul(h)), n))
+        }
+    }
+    o
+}
+
+/// Gives a shape new normals from its faces alone. Where two faces meet at less than `crease` (radians between their normals) the edge is smooth,
+/// otherwise it stays hard; 0 makes every face flat. A face counts by the angle it takes up at the corner, so how a surface is cut into triangles does not show.
+pub fn smooth(mut corners: Vec<Vertex>, crease: f32) {
+    let n = corners.len() / 3
+    let faces: Vec<V3> = []
+    let heads: Map<str, u32> = Map.new()
+    let next: Vec<u32> = []
+    for t in 0..n {
+        let a = place_of(corners[t * 3])
+        faces.push(place_of(corners[t * 3 + 1]).sub(a).cross(place_of(corners[t * 3 + 2]).sub(a)).unit())
+        for k in 0u64..3 {
+            let key = spot_key(corners[t * 3 + k])
+            next.push(first_at(heads, key))
+            heads.insert(move key, (t * 3 + k).to_u32())
+        }
+    }
+    let limit = std.f32.cos(crease) - 0.000_01
+    let out: Vec<V3> = []
+    for i in 0..n * 3 {
+        let own = faces[i / 3]
+        let sum = v3(0.0, 0.0, 0.0)
+        let at = first_at(heads, spot_key(corners[i]))
+        while at != NONE {
+            let j = at.to_u64()
+            let f = faces[j / 3]
+            if f.dot(own) >= limit {
+                let p = place_of(corners[j])
+                let u = place_of(corners[j / 3 * 3 + (j + 1) % 3]).sub(p).unit()
+                let v = place_of(corners[j / 3 * 3 + (j + 2) % 3]).sub(p).unit()
+                sum = sum.add(f.mul(std.f32.acos(std.f32.clamp(u.dot(v), -1.0, 1.0))))
+            }
+            at = next[j]
+        }
+        // a corner that ends up where its face already points takes the face's normal to the last bit, so flat shapes still count as flat
+        let n1 = if sum.size() > 0.000_001 { sum.unit() } else { own }
+        out.push(if n1.dot(own) > 0.999_999 { own } else { n1 })
+    }
+    for i in 0..n * 3 {
+        corners[i].nx = out[i].x
+        corners[i].ny = out[i].y
+        corners[i].nz = out[i].z
+    }
+}

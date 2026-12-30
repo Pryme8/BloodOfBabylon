@@ -2,7 +2,7 @@
 /// graphics card must hold; frame() fills two arrays, one of commands and one of numbers, that web/bob.js plays back.
 namespace bob
 
-/// 32 bytes. part (0 to 255) and id (up to 16 million) are free for a material to use; a triangle's three corners must agree on them and on the normal.
+/// 32 bytes. part (0 to 255) and id (up to 16 million) are free for a material to use; a triangle's three corners must agree on them.
 @repr(C)
 @derive(Copy)
 pub struct Vertex { x: f32, y: f32, z: f32, part: f32, nx: f32, ny: f32, nz: f32, id: f32 }
@@ -12,9 +12,10 @@ pub struct Vertex { x: f32, y: f32, z: f32, part: f32, nx: f32, ny: f32, nz: f32
 @derive(Copy)
 pub struct Inst { x: f32, y: f32, z: f32, scale: f32, turn: Turn, a: f32, b: f32, c: f32, d: f32 }
 
-/// A shape, order: its triangles, three corners each. Faces are flat, and a face takes its normal, part and id from its first corner alone,
-/// so faces share corners freely: a box has 8, not 24. radius: from its own origin to its farthest point.
-pub struct Mesh { verts: Vec<Vertex>, order: Vec<u32>, radius: f32, sent: bool }
+/// A shape. order: its triangles, three corners each. A face takes its part and id from its first corner alone, so faces share corners freely.
+/// round: some face has corners with different normals, so normals are smoothed across faces. Otherwise faces are flat and the first corner gives the
+/// normal too: a box then has 8 corners, not 24. radius: from its own origin to its farthest point.
+pub struct Mesh { verts: Vec<Vertex>, order: Vec<u32>, round: bool, radius: f32, sent: bool }
 
 /// How a surface looks: a WGSL function `fn surface(s: Spot) -> Skin` and whatever it reads. See shaders.blood for Spot and Skin.
 /// numbers: arrays the shader reads. files: packed texture files, each giving three texture arrays.
@@ -24,7 +25,11 @@ pub struct Material { wgsl: str, numbers: Vec<Vec<f32>>, pictures: Vec<Picture>,
 pub struct Picture { file: str, format: str, size: u32, layers: u32, mips: u32, at: u64 }
 
 /// Many copies of one mesh in one material: one draw. room: the most there can be.
-pub struct Crowd { mesh: u64, material: u64, room: u64, list: Vec<Inst>, still: bool, shades: bool, sent: bool, mid: V3, radius: f32 }
+pub struct Crowd { mesh: u64, material: u64, look: u64, room: u64, list: Vec<Inst>, still: bool, shades: bool, sent: bool, mid: V3, radius: f32 }
+
+/// A material on flat or on round shapes: the graphics card wants a program for each that is used.
+@derive(Copy)
+pub struct Look { material: u64, round: bool }
 
 @derive(Copy)
 pub struct Camera { eye: V3, ahead: V3, fov: f32, near: f32, far: f32 }
@@ -38,7 +43,7 @@ pub struct Sun { from: V3, colour: V3, reach: f32 }
 pub struct Air { sky: V3, ground: V3, low: V3, high: V3, thick: f32, exposure: f32 }
 
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, drawn: u64, hidden: Vec<u32>, beyond: Vec<u32>, corners: f32 }
+pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, looks: Vec<Look>, drawn: u64, hidden: Vec<u32>, beyond: Vec<u32>, corners: f32 }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -48,20 +53,29 @@ pub fn Scene.new() -> Scene {
         camera: Camera { eye: v3(0.0, 2.0, -10.0), ahead: v3(0.0, 0.0, 1.0), fov: 0.9, near: 0.3, far: 2000.0 }
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
-        meshes: [], materials: [], crowds: [], drawn: 0, hidden: [], beyond: [], corners: 0.0
+        meshes: [], materials: [], crowds: [], looks: [], drawn: 0, hidden: [], beyond: [], corners: 0.0
     }
 }
 
-/// Three corners a triangle, clockwise seen from outside. Puts as few corners on the graphics card as it can.
+/// Three corners a triangle, clockwise seen from outside. Puts as few corners on the graphics card as it can. Normals decide the look: equal on all
+/// three corners of every face means flat faces, anything else a smooth shape, in which corners with different normals at one place make a hard edge.
 pub fn Scene.mesh(mut s: Scene, corners: Vec<Vertex>) -> u64 {
     let verts: Vec<Vertex> = []
     let order: Vec<u32> = []
-    // corners at one place form a chain: heads has the first, next leads on. owned: some face already takes its normal from it
+    let round = false
+    for t in 0..corners.len() / 3 {
+        let a = corners[t * 3]
+        for k in 1u64..3 {
+            let b = corners[t * 3 + k]
+            if a.nx != b.nx || a.ny != b.ny || a.nz != b.nz { round = true }
+        }
+    }
+    // corners at one place (and, on a smooth shape, with one normal) form a chain: heads has the first, next leads on. owned: some face already takes its normal from it
     let heads: Map<str, u32> = Map.new()
     let next: Vec<u32> = []
     let owned: Vec<bool> = []
     for t in 0..corners.len() / 3 {
-        let place = [spot_key(corners[t * 3]), spot_key(corners[t * 3 + 1]), spot_key(corners[t * 3 + 2])]
+        let place = [corner_key(corners[t * 3], round), corner_key(corners[t * 3 + 1], round), corner_key(corners[t * 3 + 2], round)]
         let lead: u64 = 3
         let who = NONE
         // a corner that already carries this face's numbers, or else one no face has claimed
@@ -105,7 +119,7 @@ pub fn Scene.mesh(mut s: Scene, corners: Vec<Vertex>) -> u64 {
     }
     let r: f32 = 0.0
     for v in verts { r = std.f32.max(r, v3(v.x, v.y, v.z).size()) }
-    s.meshes.push(Mesh { verts, order, radius: r, sent: false })
+    s.meshes.push(Mesh { verts, order, round, radius: r, sent: false })
     s.meshes.len() - 1
 }
 pub fn Scene.material(mut s: Scene, move m: Material) -> u64 {
@@ -115,12 +129,22 @@ pub fn Scene.material(mut s: Scene, move m: Material) -> u64 {
 const NONE: u32 = 0xffff_ffff
 // adding nothing turns -0 into 0, which would otherwise count as another place
 priv fn spot_key(v: Vertex) -> str { "${(v.x + 0.0).to_bits()},${(v.y + 0.0).to_bits()},${(v.z + 0.0).to_bits()}" }
+priv fn corner_key(v: Vertex, round: bool) -> str {
+    let place = spot_key(v)
+    if round { "$place,${(v.nx + 0.0).to_bits()},${(v.ny + 0.0).to_bits()},${(v.nz + 0.0).to_bits()}" } else { place }
+}
 priv fn first_at(heads: Map<str, u32>, place: str) -> u32 { if heads.get_view(place) is .Some(v) { v } else { NONE } }
 priv fn same_face(a: Vertex, b: Vertex) -> bool { a.nx == b.nx && a.ny == b.ny && a.nz == b.nz && a.part == b.part && a.id == b.id }
 
 /// still: the copies never change after the first frame that draws them. They are sent once and drawn all or not at all, so give each district its own crowd.
 pub fn Scene.crowd(mut s: Scene, mesh: u64, material: u64, room: u64, still: bool, shades: bool) -> u64 {
-    s.crowds.push(Crowd { mesh, material, room, list: Vec.with_capacity<Inst>(room), still, shades, sent: false, mid: v3(0.0, 0.0, 0.0), radius: 0.0 })
+    let round = s.meshes[mesh].round
+    let look = s.looks.len()
+    for i in 0..s.looks.len() {
+        if s.looks[i].material == material && s.looks[i].round == round { look = i }
+    }
+    if look == s.looks.len() { s.looks.push(Look { material, round }) }
+    s.crowds.push(Crowd { mesh, material, look, room, list: Vec.with_capacity<Inst>(room), still, shades, sent: false, mid: v3(0.0, 0.0, 0.0), radius: 0.0 })
     s.crowds.len() - 1
 }
 
@@ -298,8 +322,9 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         let rest = if s.crowds[i].still { 0 } else { cast[i] }
         if both[i] + all[i] - rest == 0 { continue }
         let m = s.crowds[i].material
-        op(mut cmd, mut at, [3, 3 + m.to_u32(), 4, 0, 3 + 2 * m.to_u32()])
-        if s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, 4 + 2 * m.to_u32()]) }
+        let look = s.crowds[i].look.to_u32()
+        op(mut cmd, mut at, [3, 3 + look, 4, 0, 3 + 2 * look])
+        if s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, 4 + 2 * look]) }
         op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0])
         let corners = s.meshes[s.crowds[i].mesh].order.len().to_u32()
         if both[i] > 0 { op(mut cmd, mut at, [6, corners, both[i], 0]) }
@@ -309,7 +334,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     op(mut cmd, mut at, [3, 2, 4, 0, 2, 9, 3])
     op(mut cmd, mut at, [7])
     if s.corners > 0.0 {
-        let n = s.materials.len().to_u32()
+        let n = s.looks.len().to_u32()
         op(mut cmd, mut at, [2, 3, 3, 3 + n, 4, 0, 3 + 2 * n, 9, 3, 7])
     }
     op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7])
@@ -359,9 +384,10 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if soft { std.json.push_str(mut o, "$COMMON$DEEP$FILM_TWO$FILM") } else { std.json.push_str(mut o, "$FILM_ONE$FILM") }
     o.push_str(",")
     if soft { std.json.push_str(mut o, "$COMMON$SKY$SKY_TWO") } else { std.json.push_str(mut o, "$COMMON$SKY$SKY_ONE") }
-    for m in s.materials {
+    for k in s.looks {
+        let shape = if k.round { ROUND } else { FLAT }
         o.push_str(",")
-        if soft { std.json.push_str(mut o, "$COMMON$LIT$LIT_TWO${m.wgsl}") } else { std.json.push_str(mut o, "$COMMON$LIT$LIT_ONE${m.wgsl}") }
+        if soft { std.json.push_str(mut o, "$COMMON$shape$LIT$LIT_TWO${s.materials[k.material].wgsl}") } else { std.json.push_str(mut o, "$COMMON$shape$LIT$LIT_ONE${s.materials[k.material].wgsl}") }
     }
     if soft {
         o.push_str(",")
@@ -370,11 +396,13 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
     o.push_str("]],[2,0,[[\"buffer\",0]]]")
-    let file: u64 = 0
-    for i in 0..s.materials.len() {
+    for look in 0..s.looks.len() {
+        let i = s.looks[look].material
+        let file: u64 = 0
+        for k in 0..i { file += s.materials[k].pictures.len() }
         // the browser refuses a sampler the shader never reads, so only materials with pictures get one
         let pictured = if s.materials[i].pictures.len() > 0 { ",[\"smooth\",0]" } else { "" }
-        o.push_str(",[${3 + i},0,[[\"buffer\",0],[\"screen\",0],[\"compare\",0]$pictured]],[${3 + i},1,[")
+        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"screen\",0],[\"compare\",0]$pictured]],[${3 + look},1,[")
         let n: u64 = 0
         for k in 0..s.materials[i].numbers.len() {
             if n > 0 { o.push_str(",") }
@@ -389,7 +417,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         }
         o.push_str("]]")
     }
-    if soft { o.push_str(",[${3 + s.materials.len()},0,[[\"buffer\",0],[\"screen\",2]]]") }
+    if soft { o.push_str(",[${3 + s.looks.len()},0,[[\"buffer\",0],[\"screen\",2]]]") }
     o.push_str("]}")
     o
 }

@@ -9,12 +9,13 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: one sun with shadows, soft shadows in corners, sky and haze, crowds of instances, packed textures, and your own materials in WGSL. What it lacks: smooth
-shading, more lights, animation, transparency, loading of model files, and much else Babylon.js has had for years.
+What it has today: flat and smooth shapes, one sun with shadows, soft shadows in corners, sky and haze, crowds of instances, packed textures, and your own materials in WGSL. What it lacks:
+more lights, animation, transparency, loading of model files, and much else Babylon.js has had for years.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
 - `web/bob.js` is a small player. It makes what Blood asks for and plays back the list of commands Blood writes each frame.
+- `demo/` shows flat and smooth shapes side by side.
 - `race/` draws one scene with this engine and the same scene with Babylon.js and Babylon Lite, and times them all.
 
 Blood runs as WebAssembly on one thread in the browser.
@@ -53,13 +54,20 @@ Read it with care:
 - It is one scene, chosen by the people who wrote this engine, and we know our own engine better than we know theirs.
 - Most of the processor win is the game's own sums, done four at a time in WebAssembly against plain JavaScript loops. In the engine's own part
   Babylon does less and is quicker: it uploads everything, while this engine first throws out what can't be seen.
-- Much of the graphics card win comes from flat faces sharing corners, so a box has 8 and not 24. Smooth shapes would gain less, and this engine
-  does not do smooth shapes yet.
+- Much of the graphics card win comes from flat faces sharing corners, so a box has 8 and not 24. Smooth shapes gain
+  less from that, and we have not raced any yet.
 - Every engine had slow spells, and two of the Babylon runs came out up to twice as slow as the rest. Other programs share this card, and we have
   not pinned the cause down, so compare the low ends of the ranges.
 - Browsers round graphics card times to steps of about 0.07 ms.
 
 To download, compressed: 46 KB for this engine and the scene, 133 KB for the same scene in Babylon Lite, 2 MB for the whole of Babylon.js.
+
+## Flat and smooth
+![The same four shapes with flat faces in front and smoothed behind](pictures/shapes.jpg)
+
+A mesh says which it is by its normals: the same on all three corners of every face means flat, anything else means smooth, and corners with different
+normals at one place make a hard edge, like the rims of the tubes. `bob.smooth(corners, crease)` works normals out for shapes that come without them.
+5,000 balls of 528 triangles take about **0.39 ms** on the graphics card either way.
 
 ## A scene with real materials
 ![One gateway in three finishes](pictures/gateway.jpg)
@@ -77,7 +85,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/race/index.html?who=blood&n=100000`. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes, or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

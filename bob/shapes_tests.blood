@@ -1,0 +1,60 @@
+namespace bob
+
+priv fn outward(c: Vec<Vertex>) -> bool {
+    for t in 0..c.len() / 3 {
+        let a = place_of(c[t * 3])
+        let f = place_of(c[t * 3 + 1]).sub(a).cross(place_of(c[t * 3 + 2]).sub(a))
+        if f.dot(v3(c[t * 3].nx, c[t * 3].ny, c[t * 3].nz)) <= 0.0 { return false }
+    }
+    true
+}
+
+test "shapes face outwards, and share corners as their normals allow" {
+    let s = Scene.new()
+    assert outward(block(1.0, 2.0, 3.0)) && outward(ball(1.0, 16)) && outward(tube(1.0, 0.5, 2.0, 12))
+    let b = s.mesh(block(1.0, 2.0, 3.0))
+    assert !s.meshes[b].round
+    assert s.meshes[b].verts.len() == 8
+    let o = s.mesh(ball(2.0, 16))
+    assert s.meshes[o].round
+    // seven rings of sixteen and two poles
+    assert s.meshes[o].verts.len() == 114
+    assert (s.meshes[o].radius - 2.0).abs() < 0.0001
+    // the ends stay hard: a corner for the side and one for the end at every place, and two middles
+    let t = s.mesh(tube(1.0, 1.0, 2.0, 12))
+    assert s.meshes[t].verts.len() == 12 * 4 + 2
+}
+
+test "smoothing finds a ball's own normals, and leaves a box hard" {
+    let true_ = ball(1.0, 24)
+    let c = true_.clone()
+    for i in 0..c.len() {
+        c[i].nx = 0.0
+        c[i].ny = 1.0
+        c[i].nz = 0.0
+    }
+    smooth(mut c, 1.0)
+    for i in 0..c.len() { assert c[i].nx * true_[i].nx + c[i].ny * true_[i].ny + c[i].nz * true_[i].nz > 0.995 }
+    let b = block(1.0, 1.0, 1.0)
+    let was = b.clone()
+    smooth(mut b, 1.0)
+    let s = Scene.new()
+    let m = s.mesh(b)
+    assert !s.meshes[m].round
+    smooth(mut c, 0.0)
+    let facets = s.mesh(c)
+    assert !s.meshes[facets].round
+    for i in 0..b.len() { assert b[i].nx * was[i].nx + b[i].ny * was[i].ny + b[i].nz * was[i].nz > 0.9999 }
+}
+
+test "each material gets a program for flat and one for round shapes, only when used" {
+    let s = Scene.new()
+    let p = s.material(plain())
+    let b = s.mesh(block(1.0, 1.0, 1.0))
+    let o = s.mesh(ball(1.0, 8))
+    let _ = s.crowd(b, p, 1, false, true)
+    assert s.looks.len() == 1
+    let _ = s.crowd(o, p, 1, false, true)
+    let _ = s.crowd(o, p, 1, false, true)
+    assert s.looks.len() == 2
+}
