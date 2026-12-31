@@ -110,13 +110,16 @@ pub fn Scene.first_body(s: Scene, kinds: [u64], from: V3, way: V3, far: f32) -> 
             for b in 0..s.bodies[body.to_u64()].bones.len() { poses.push(s.pose_on(kind, k, b)) }
             let spots: Vec<V3> = Vec.with_capacity<V3>(s.meshes[mesh].verts.len())
             let list = s.tied[ties].list.view_of()
+            let more = s.tied[ties].more.view_of()
             for i in 0..list.len() {
                 let v = s.meshes[mesh].verts[i]
                 let sum = v3(0.0, 0.0, 0.0)
-                for h in 0u32..4 {
-                    let much = ((list[i].shares >> (h * 8)) & 255).to_f32() / 255.0
+                for n in 0u32..(if more.len() > 0 { 8 } else { 4 }) {
+                    let h = n % 4
+                    let tie_ = if n < 4 { list[i] } else { more[i] }
+                    let much = ((tie_.shares >> (h * 8)) & 255).to_f32() / 255.0
                     if much == 0.0 { continue }
-                    let b = poses[((list[i].bones >> (h * 8)) & 255).to_u64()]
+                    let b = poses[((tie_.bones >> (h * 8)) & 255).to_u64()]
                     sum = sum.add(b.turn.rot(v3(v.x, v.y, v.z)).add(b.at).mul(much))
                 }
                 spots.push(sum)

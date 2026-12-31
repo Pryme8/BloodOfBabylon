@@ -24,7 +24,8 @@ pub struct Body { pub bones: Vec<Bone>, pub rest: Vec<Pose>, pub clips: Vec<Clip
 /// Which four bones a corner follows, and how much, a byte each.
 @derive(Copy)
 pub struct Tie { pub bones: u32, pub shares: u32 }
-pub struct Tied { pub mesh: u64, pub list: Vec<Tie>, pub sent: bool }
+/// more: four more bones for each corner, or none for the whole mesh.
+pub struct Tied { pub mesh: u64, pub list: Vec<Tie>, pub sent: bool, pub more: Vec<Tie> = [] }
 
 /// What a copy is doing: a clip since when and how fast, and the one it is coming from, which fades out over `blend` seconds.
 @derive(Copy)
@@ -61,6 +62,35 @@ pub fn tie(bones: [u32; 4], shares: [f32; 4]) -> Tie {
         w = w | (share << (i.to_u32() * 8))
     }
     Tie { bones: b, shares: w }
+}
+
+/// The same for up to eight bones: the four that pull hardest, then the others. A bone named twice pulls with both shares.
+pub fn tie_eight(bones: [u32; 8], shares: [f32; 8]) -> (Tie, Tie) {
+    let (b, w) = (bones, shares)
+    let sum: f32 = 0.0
+    for i in 0u64..8 {
+        for j in i + 1..8 { if b[j] == b[i] {
+            w[i] += w[j]
+            w[j] = 0.0
+        } }
+        sum += w[i]
+    }
+    for i in 0u64..7 { for j in i + 1..8 { if w[j] > w[i] {
+        let (x, y) = (w[i], b[i])
+        w[i] = w[j]
+        b[i] = b[j]
+        w[j] = x
+        b[j] = y
+    } } }
+    let o = [Tie { bones: 0, shares: 0 }, Tie { bones: 0, shares: 0 }]
+    for i in 0u64..8 {
+        let share = (w[i] / sum * 255.0 + 0.5).to_u32()
+        if share == 0 { continue }
+        let at = (i % 4).to_u32() * 8
+        o[i / 4].bones = o[i / 4].bones | (b[i] << at)
+        o[i / 4].shares = o[i / 4].shares | (share << at)
+    }
+    (o[0], o[1])
 }
 
 pub fn Body.new(bones: Vec<Bone>) -> Body requires bones.len() > 0 && bones.len() <= 256 {
@@ -246,6 +276,12 @@ pub fn Scene.body(mut s: Scene, move b: Body) -> u64 requires b.clips.len() > 0 
 
 /// Says which bones the corners of a mesh follow, one Tie for each of `meshes[mesh].verts`.
 pub fn Scene.tie(mut s: Scene, mesh: u64, list: Vec<Tie>) requires list.len() == s.meshes[mesh].verts.len() { s.tied.push(Tied { mesh, list: list.clone(), sent: false }) }
+/// With up to eight bones for each corner, see tie_eight. Only such meshes pay for it.
+pub fn Scene.tie_more(mut s: Scene, mesh: u64, list: Vec<Tie>, more: Vec<Tie>) requires list.len() == s.meshes[mesh].verts.len() && (more.len() == 0 || more.len() == list.len()) { s.tied.push(Tied { mesh, list: list.clone(), sent: false, more: more.clone() }) }
+pub fn Scene.eight(s: Scene, mesh: u64) -> bool {
+    for t in s.tied.view_of() { if t.mesh == mesh { return t.more.len() > 0 } }
+    false
+}
 
 /// As kind(), for a body. A mesh that was never tied follows the first bone whole. Copies come from place() and stand in clip 0 until act() says otherwise.
 /// Bodies throw and take shadows and are lit like all else, but bounced light does not see them.

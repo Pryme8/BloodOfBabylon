@@ -14,7 +14,7 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **Light:** several suns, lamps with an area.
+1. **Light:** which lights shine on which things.
 2. **Loose ends:** variants and visibility that change while the game runs, animation of materials, strips of sprites that play.
 3. **Small gaps** listed below.
 
@@ -84,13 +84,13 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | Hemispheric Light | ✅ | ✅ | `air.sky` and `air.ground` |
-| Directional Light | ✅ | ⚡ | one, the sun |
+| Directional Light | ✅ | ✅ | `scene.sun`, and `Light.sun` for more, without shadows |
 | Point Light | ✅ | ✅ | `Light.lamp` |
 | Spot Light | ✅ | ✅ | `Light.spot` |
 | Multi-Light (N lights) | ✅ | ✅ | up to 1024 in view, by tile and slice, so a pixel pays only for those that reach it |
 | Per-Mesh Light Inclusion | ✅ | — |  |
 | Light Intensity / Color | ✅ | ✅ |  |
-| Area Lights | ✅ | — |  |
+| Area Lights | ✅ | ✅ | `Light.panel` |
 
 ## Cameras
 
@@ -133,7 +133,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | --- | :-: | :-: | --- |
 | Skeletal Animation | ✅ | ✅ | dual quaternions, 40,000 figures |
 | 4-Bone Skinning | ✅ | ✅ |  |
-| 8-Bone Skinning | ✅ | ⚡ | the four that pull hardest; checked against the same figure with four |
+| 8-Bone Skinning | ✅ | ✅ | only shapes that have more than four pay for it |
 | Morph Targets | ✅ | ✅ | only corners that move are sent; normals too, no tangents |
 | Animation Groups | ✅ | ⚡ | `Scene.act`, `Troupe.act`: start, speed, loop |
 | Linear Interpolation | ✅ | ✅ | moves are worked out once, 16 bytes a copy a frame |

@@ -279,7 +279,7 @@ scene.words.set_fill(bar, health)
 
 **On top:** what is on the screen lies over labels of the world, and the pointer finds no label that stands behind a thing, unless it is drawn `through`. On a picture taller than wide, points are counted along its width, so text fits a phone held upright.
 
-**Limits:** a clip is a rectangle, and a list within a list is cut by the inner one only; what is typed has a caret only if you write one.
+**Limits:** a clip is a rectangle; what is typed has a caret only if you write one.
 
 ## The finished picture, and cameras
 
@@ -317,7 +317,9 @@ would take more than 600 draws, the nearest keep their exact order and the rest 
 
 `scene.bends = true` before start() lets glass from a model show what is behind it as that glass would: bent by how thick it is and by its kind, smeared where it is rough, coloured by how far light goes in it, and split into colours if the file asks for that (transmission, volume, ior and dispersion in glTF). Left off, such glass is plainly see-through and costs no more than any other. See `?model=...&more=4096`.
 
-**Limits:** it shows what is on the picture, so nothing from beyond its rim, and no other glass; and glass is not seen in polished floors while this is on.
+Glass behind glass shows too: where they overlap the picture is put away once more, `scene.glimpses` times a frame at most, 2 unless you say otherwise; glass side by side costs nothing extra.
+
+**Limits:** it shows what is on the picture, so nothing from beyond its rim; and fire, smoke and text behind such glass are not seen through it.
 
 ## Wet streets and polished floors
 `scene.echo.smooth = 0.35` before `start()`: surfaces smoother than that mirror what stands on them, as the picture of the frame before showed it. About 0.1 ms on the graphics card at 1280×720 with a floor that fills half the picture; nothing when it is off. See `?model=your.glb&more=2048`.
@@ -335,6 +337,16 @@ scene.lights.list.push(bob.Light.spot(at, way, colour, 9.0, 0.5, 0.9))
 The list may be as long as you like and change every frame. Blood throws out what reaches nothing in view, cuts the picture into 32 by 18 tiles and the way ahead into 64 slices, and a pixel only looks at the lights its tile and slice have in common.
 
 **Cost:** 4,000 lights in the list, the nearest 1,024 of those in view drawn, a third of them spotlights that turn: 0.52 ms for the whole picture on the graphics card and 0.8 ms in Blood, at 1280 x 720 on our one test machine with other programs running. Without `room` nothing is added to any shader.
+
+### Panels, and more than one sun
+
+```blood
+scene.lights.shapes = true                                                       // before start(); left off, neither is in any shader
+scene.lights.list.push(bob.Light.panel(at, way, 4.0, 1.4, colour, 14.0))         // a window, a screen, a strip along the ceiling
+scene.lights.list.push(bob.Light.sun(way, colour))                               // a moon, or light that fills the shade
+```
+
+A panel shines to one side, softer the larger it is, and shows as a panel in what is smooth. `roll` turns it round the way it looks. With `shade` it throws the shadows of a lamp in its middle. Suns of this kind throw none: the one that does is `scene.sun`. See `?model=...&more=8192`.
 
 ### Their shadows
 
@@ -420,7 +432,9 @@ ways.block(bob.Area.rect(29.0, 12.0, 31.0, 18.0))               // a gate shuts;
 
 It finds the ground a walker can stand on by height, step and slope, floors above each other included, and searches its cells in clusters first. Walkers keep out of each other's way and out of walls. See `?lights=walk&n=1000`; a click sends all of them.
 
-**Limits:** paths are short but not always the shortest; no walker wider than the `Stride` it was built with; a walker shut in by a block goes to the nearest open place, which may be on the other side; no jumps or ladders.
+`path` is within two in a hundred of the shortest way on average, now and then a sixth longer, and takes about 0.24 ms on 100 by 100 metres full of walls; `best_path` is never more than three in a hundred longer and takes about 0.8 ms. One that a gate shuts on is pushed out along the ground, never through a wall.
+
+**Limits:** no walker wider than the `Stride` it was built with: build a second one for giants; no jumps or ladders.
 
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the

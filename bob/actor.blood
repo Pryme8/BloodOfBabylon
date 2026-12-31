@@ -4,8 +4,9 @@
 namespace bob
 
 /// All corners that share one material, as one shape. Its corners lie as the body rests.
-priv struct ActorPart { mesh: Mesh, ties: Vec<Tie>, paint: u64, coarser: Vec<ActorLevel> }
-priv struct ActorLevel { mesh: Mesh, ties: Vec<Tie>, error: f32 }
+/// more: four more bones for each corner where the file has them, or none.
+priv struct ActorPart { mesh: Mesh, ties: Vec<Tie>, more: Vec<Tie> = [], paint: u64, coarser: Vec<ActorLevel> }
+priv struct ActorLevel { mesh: Mesh, ties: Vec<Tie>, more: Vec<Tie>, error: f32 }
 /// What baking a move needs to know of the file the figure came from. calm: how far each face is pulled when no move says so. pulled: which faces each node has.
 priv struct ActorFrame { names: Vec<str>, rest: Vec<ActorPose>, still: Vec<Option<Stand>>, up: Vec<u64>, order: Vec<u64>, bones: Vec<ActorBone>, calm: Vec<f32>, pulled: Vec<(u64, Vec<u64>)> }
 priv fn no_frame() -> ActorFrame { ActorFrame { names: [], rest: [], still: [], up: [], order: [], bones: [], calm: [], pulled: [] } }
@@ -354,8 +355,10 @@ pub fn Actor.add_part(mut o: Actor, mut m: Model, d: ModelFile, b: [u8], data: u
         let shares_too = if q.skin is .Some(_) { d.numbers_if(data, p.attributes.WEIGHTS_1) } else { Option<Numbers>.None }
         for i in 0..n {
             let c = if from.len() > 0 { from[i].to_u64() } else { i }
-            let bones: [u32; 4] = [place[q.bones[0]].to_u32(), 0, 0, 0]
-            let much: [f32; 4] = [1.0, 0.0, 0.0, 0.0]
+            let bones: [u32; 8] = [0; 8]
+            let much: [f32; 8] = [0.0; 8]
+            bones[0] = place[q.bones[0]].to_u32()
+            much[0] = 1.0
             if joints is .Some(j) { if shares is .Some(w) {
                 let sum: f32 = 0.0
                 for h in 0u64..4 {
@@ -363,20 +366,18 @@ pub fn Actor.add_part(mut o: Actor, mut m: Model, d: ModelFile, b: [u8], data: u
                     sum += much[h]
                     if much[h] > 0.0 { bones[h] = place[q.bones[j.get(b, c, h).to_u64()]].to_u32() }
                 }
-                // of eight bones the four that pull hardest stay: the others would cost every corner twice the reading and are hardly seen
                 if joints_too is .Some(k) { if shares_too is .Some(x) { for h in 0u64..4 {
-                    let more = x.get(b, c, h)
-                    let least: u64 = 0
-                    for l in 1u64..4 { if much[l] < much[least] { least = l } }
-                    if more > much[least] {
-                        much[least] = more
-                        bones[least] = place[q.bones[k.get(b, c, h).to_u64()]].to_u32()
-                    }
-                    sum += more
+                    much[4 + h] = x.get(b, c, h)
+                    sum += much[4 + h]
+                    if much[4 + h] > 0.0 { bones[4 + h] = place[q.bones[k.get(b, c, h).to_u64()]].to_u32() }
                 } } }
-                if sum <= 0.0 { much = [1.0, 0.0, 0.0, 0.0] }
+                if sum <= 0.0 { much[0] = 1.0 }
             } }
-            o.parts[to].ties.push(tie(bones, much))
+            let (hard, soft) = tie_eight(bones, much)
+            // corners before the first that needs more than four, and those after it, have nothing in the second four
+            if soft.shares != 0 && o.parts[to].more.len() == 0 { for _ in 0..o.parts[to].ties.len() { o.parts[to].more.push(Tie { bones: 0, shares: 0 }) } }
+            if soft.shares != 0 || o.parts[to].more.len() > 0 { o.parts[to].more.push(soft) }
+            o.parts[to].ties.push(hard)
         }
         for t in 0..p.targets.len() {
             let at = if p.targets[t].POSITION is .Some(v) { d.threes(b, data, v) } else { [] }
@@ -428,7 +429,7 @@ pub fn Actor.thin(mut o: Actor) {
             strays += error
             let (mesh, from) = o.parts[i].mesh.with_only(next)
             if next.len() / 3 * 8 < whole { mesh.pulls = [] }
-            o.parts[i].coarser.push(ActorLevel { mesh, ties: [o.parts[i].ties[c.to_u64()] for c in from], error: std.f32.max(strays, tall * 0.0002) })
+            o.parts[i].coarser.push(ActorLevel { mesh, ties: [o.parts[i].ties[c.to_u64()] for c in from], more: if o.parts[i].more.len() > 0 { [o.parts[i].more[c.to_u64()] for c in from] } else { [] }, error: std.f32.max(strays, tall * 0.0002) })
             order = move next
             goal /= 3
         }
@@ -453,11 +454,11 @@ pub fn Scene.troupe(mut s: Scene, move o: Actor, room: u64, shades: bool) -> Tro
         let paint = s.sheer_material(Material { wgsl, numbers: [], pictures: std.mem.take(mut o.paints[k].material.pictures), sent: false }, o.paints[k].sheer.how, o.paints[k].sheer.both)
         s.meshes.push(std.mem.replace(mut o.parts[i].mesh, Mesh { verts: [], order: [], round: true, radius: 0.0, sent: false }))
         let mesh = s.meshes.len() - 1
-        s.tie(mesh, o.parts[i].ties)
+        s.tie_more(mesh, o.parts[i].ties, o.parts[i].more)
         let levels: Vec<Level> = [Level { mesh, material: paint, error: 0.0 }]
         for q in std.mem.take(mut o.parts[i].coarser) {
             s.meshes.push(q.mesh.clone())
-            s.tie(s.meshes.len() - 1, q.ties)
+            s.tie_more(s.meshes.len() - 1, q.ties, q.more)
             levels.push(Level { mesh: s.meshes.len() - 1, material: paint, error: q.error })
         }
         t.kinds.push(s.figure(levels, body, room, shades))

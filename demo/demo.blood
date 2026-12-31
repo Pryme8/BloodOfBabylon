@@ -221,6 +221,16 @@ pub fn demo_model(file: [u8], name: [u8], light: [u8], light_name: [u8], count: 
     if more & 1 != 0 { scene.bounce = 0.25 }
     if more & 2048 != 0 { scene.echo.smooth = 0.4 }
     scene.bends = more & 4096 != 0
+    if more & 8192 != 0 {
+        // a strip of light on the floor to one side, a window on the other, and a weak blue sun against the first
+        scene.lights.room = 32
+        scene.lights.shapes = true
+        scene.sun.colour = bob.v3(0.05, 0.05, 0.05)
+        scene.lights.shadows = 6
+        scene.lights.list.push(bob.Light { shade: 0.1, ..bob.Light.panel(bob.v3(-3.0, 1.0, 0.0), bob.v3(1.0, 0.0, 0.0), 4.0, 1.4, bob.v3(9.0, 5.0, 2.0), 14.0) })
+        scene.lights.list.push(bob.Light.panel(bob.v3(3.0, 1.5, -1.0), bob.v3(-1.0, -0.2, 0.2), 0.5, 2.5, bob.v3(2.0, 5.0, 9.0), 14.0))
+        scene.lights.list.push(bob.Light.sun(bob.v3(0.5, -0.4, 1.0), bob.v3(0.05, 0.10, 0.3)))
+    }
     scene.effects.on = more & 2 != 0
     scene.effects.bubbles = more & 6 == 6
     scene.weather.on = more & 8 != 0

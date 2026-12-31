@@ -938,6 +938,8 @@ priv fn Hand.new() -> Hand { Hand { over: NOBODY, down: NOBODY, button: 0, focus
 /// Which live label lies uppermost under a place of the picture, x and y -1 to 1, right and up; and where on it. A label in the world that something stands in
 /// front of is not found there, unless it shows through things.
 pub fn Scene.label_at(s: Scene, x: f32, y: f32) -> Option<(u64, f32, f32)> {
+    // how far the first thing stands that is not a label: one look, and only once a label needs to know
+    let wall: f32 = -1.0
     for through in [true, false] {
         for o in 0..s.words.order.len() {
             let i = s.words.order[s.words.order.len() - 1 - o]
@@ -948,21 +950,23 @@ pub fn Scene.label_at(s: Scene, x: f32, y: f32) -> Option<(u64, f32, f32)> {
             if a.clipped && (p.0 < a.clip[0] || p.1 < a.clip[1] || p.0 > a.clip[2] || p.1 > a.clip[3]) { continue }
             let q = s.words.share_of(i, a, p)
             if q.0 < 0.0 || q.0 > 1.0 || q.1 < 0.0 || q.1 > 1.0 { continue }
-            if !through && s.covered(x, y, far) { continue }
+            if !through && far > 0.0 {
+                if wall < 0.0 { wall = s.wall(x, y) }
+                if wall < far * 0.995 - 0.01 { continue }
+            }
             return .Some((i + s.words.list[i].turn.to_u64() * LIVES, q.0, q.1))
         }
     }
     .None
 }
-/// Does anything stand in front of a place `far` metres off?
-priv fn Scene.covered(s: Scene, x: f32, y: f32, far: f32) -> bool {
+/// How far off the first thing under the pointer is.
+priv fn Scene.wall(s: Scene, x: f32, y: f32) -> f32 {
     let way = s.camera.through(x, y, s.words.seen[0]).unit()
-    let near = far * 0.995 - 0.01
-    if near <= 0.0 { return false }
-    if s.first(s.camera.eye, way, near) is .Some(_) { return true }
+    let near = if s.first(s.camera.eye, way, 1.0e9) is .Some(f) { f.far } else { 1.0e9f32 }
     let moving: Vec<u64> = []
     for k in 0..s.kinds.len() { if s.crowds[s.kinds[k].crowds[0]].body != NONE { moving.push(k) } }
-    if s.first_body(moving, s.camera.eye, way, near) is .Some(_) { true } else { false }
+    if moving.len() == 0 { return near }
+    if s.first_body(moving, s.camera.eye, way, near) is .Some(f) { f.far } else { near }
 }
 /// Where on a label the pointer is, 0 to 1 from its left and top, if it can be said.
 priv fn Scene.on_label(s: Scene, i: u64, x: f32, y: f32) -> Option<(f32, f32)> {

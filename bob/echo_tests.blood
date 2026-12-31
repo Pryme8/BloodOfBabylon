@@ -21,3 +21,23 @@ test "glass is given what is behind it only where the scene asks for that" {
     s.bends = true
     assert !s.shows(0) && (s.start().to_str() ?? "").contains("\"bends\":true")
 }
+
+test "glass behind glass has the picture put away once more, as often as is allowed, and glass side by side does not" {
+    for (step, most, looks) in [(0.0f32, 2u32, 2u64), (0.0, 1, 1), (0.0, 0, 0), (6.0, 2, 0)] {
+        let s = Scene.new()
+        s.bends = true
+        s.glimpses = most
+        let m = s.sheer_material(Material { wgsl: "var<private> through: vec4f;\nfn surface(s: Spot) -> Skin { return Skin(s.own.rgb, s.ln, 0.1, 0.0, 1.0, 0.04, vec3f(0.0)); }\nfn cover(s: Spot) -> f32 { return 0.07; }\n", numbers: [], pictures: [], sent: false }, .Glass, false)
+        let c = s.crowd(s.mesh(ball(1.0, 12)), m, 4, .Moving, false)
+        let ahead = s.camera.ahead.unit()
+        let right = v3(0.0, 1.0, 0.0).cross(ahead).unit()
+        for i in 0u64..3 {
+            let p = s.camera.eye.add(ahead.mul(20.0 + i.to_f32() * 4.0)).add(right.mul((i.to_f32() - 1.0) * step))
+            s.crowds[c].list.push(Inst { x: p.x, y: p.y, z: p.z, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 })
+        }
+        let cmd: Vec<u32> = Vec.filled(65536, 0)
+        let data: Vec<f32> = Vec.filled(400_000, 0.0)
+        let _ = s.frame(0.0, 1.6, mut cmd, mut data)
+        assert s.panes.stops.len() == looks && s.panes.runs.len() == looks + 1
+    }
+}

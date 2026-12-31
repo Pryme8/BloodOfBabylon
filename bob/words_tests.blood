@@ -318,3 +318,22 @@ test "a row of a list is clicked where the list has been moved to, and lies over
     assert clicked.len() == 1
     assert clicked[0] == rows[3]
 }
+
+test "a list in a list is cut by both, and the wheel moves the inner one" {
+    let s = lettered()
+    let on = Text { side: 0.5, drop: 0.5, live: true, ..on_screen(0.5, 0.5, 1.0) }
+    let outer = s.words.add_panel(on.clone(), Panel { wide: 300.0, tall: 200.0, clip: true, long: 600.0 })
+    let inner = s.words.add_panel(Text { layer: 1, dy: 80.0, ..on.clone() }, Panel { wide: 200.0, tall: 160.0, clip: true, long: 900.0 })
+    let row = s.words.add_panel(Text { layer: 2, ..on }, Panel { wide: 180.0, tall: 900.0 })
+    s.words.join(inner, outer)
+    s.words.join(row, inner)
+    let cmd: Vec<u32> = Vec.filled(65536, 0)
+    let data: Vec<f32> = Vec.filled(400_000, 0.0)
+    let _ = s.frame(0.0, 1.0, mut cmd, mut data)
+    // points below the middle: 90 is in both, 110 only in the inner one, 40 above in the outer one alone
+    assert under(s, 90.0) == row && under(s, 110.0) == 9999 && under(s, -40.0) == outer
+    let _ = s.point(0.0, -0.1, 0, 0.0)
+    let _ = s.point(0.0, -0.1, 0, -1.0)
+    assert s.words.scroll(inner) > 0.0 && s.words.scroll(outer) == 0.0
+}
+priv fn under(s: Scene, down: f32) -> u64 { (s.label_at(0.0, 0.0 - down / 540.0) ?? (9999, 0.0f32, 0.0f32)).0 }

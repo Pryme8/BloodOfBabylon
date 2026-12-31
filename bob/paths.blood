@@ -618,6 +618,26 @@ priv fn Paths.close(p: Paths, at: V3, island: u32) -> u32 {
     }
     best
 }
+/// The way out for one that something was put down on: the first open cell got to by steps over shut ones, so never one beyond a wall. Asked for few, now and then.
+priv fn Paths.way_out(mut p: Paths, c: u32) -> u32 {
+    p.fresh()
+    p.chain.clear()
+    p.chain.push(c)
+    p.seen[c.to_u64()] = p.round
+    let k: u64 = 0
+    while k < p.chain.len() && k < 40_000 {
+        let q = p.chain[k].to_u64()
+        k += 1
+        if p.shut[q] == 0 { return q.to_u32() }
+        for d in 0u64..4 {
+            let o = p.links[q * 8 + d]
+            if o == NO_CELL || p.seen[o.to_u64()] == p.round { continue }
+            p.seen[o.to_u64()] = p.round
+            p.chain.push(o)
+        }
+    }
+    NO_CELL
+}
 /// A place within its own cell stays as it is; elsewhere the cell's middle.
 priv fn Paths.spot(p: Paths, at: V3, c: u32) -> V3 {
     if p.under(at) == c { v3(at.x, p.ys[c.to_u64()], at.z) } else { p.middle(c) }
@@ -795,7 +815,11 @@ priv fn Paths.search(mut p: Paths, a: u32, b: u32) -> bool {
 
 /// The way from one place to another as corners to walk to in turn, written into `out`, which is emptied first: the first is `from` (or the walkable place
 /// nearest it), the last `to`. False when `to` cannot be got to; then the way leads to the nearest place that can.
-pub fn Paths.path(mut p: Paths, from: V3, to: V3, mut out: Vec<V3>) -> bool {
+pub fn Paths.path(mut p: Paths, from: V3, to: V3, mut out: Vec<V3>) -> bool { p.path_by(from, to, false, mut out) }
+/// The same, but it looks everywhere: at most two in a hundred longer than the shortest, where `path` is now and then as much as a sixth, and some times as long at work.
+/// For one that matters: the way shown to the player, or how far something is on foot.
+pub fn Paths.best_path(mut p: Paths, from: V3, to: V3, mut out: Vec<V3>) -> bool { p.path_by(from, to, true, mut out) }
+priv fn Paths.path_by(mut p: Paths, from: V3, to: V3, best: bool, mut out: Vec<V3>) -> bool {
     out.clear()
     let a = p.close(from, NO_CELL)
     if a == NO_CELL { return false }
@@ -811,7 +835,7 @@ pub fn Paths.path(mut p: Paths, from: V3, to: V3, mut out: Vec<V3>) -> bool {
         return reached
     }
     p.fresh()
-    p.corridor(p.zone[a.to_u64()], p.zone[b.to_u64()])
+    if best { for r in 0..p.rway.len() { p.rway[r] = p.round } } else { p.corridor(p.zone[a.to_u64()], p.zone[b.to_u64()]) }
     if !p.search(a, b) { return false }
     p.pull(start, end, mut out)
     reached
@@ -1238,11 +1262,17 @@ pub fn Herd.step(mut h: Herd, mut p: Paths, flows: [Flow], dt: f32) {
         let c = h.cell[i]
         // shut in by something put down on it: out to the nearest open place
         if c == NO_CELL || p.shut[c.to_u64()] > 0 {
-            let o = p.close(at, NO_CELL)
-            if o != NO_CELL {
+            let o = if c == NO_CELL { p.close(at, NO_CELL) } else { p.way_out(c) }
+            if o == NO_CELL { continue }
+            // pushed out, quickly but not at once
+            let to = p.middle(o).sub(at)
+            let far = to.size()
+            let pace = std.f32.max(h.top[i] * 2.0, 2.0) * dt
+            h.speed[i] = v3(0.0, 0.0, 0.0)
+            if far <= pace || c == NO_CELL {
                 h.cell[i] = o
                 h.at[i] = p.middle(o)
-            }
+            } else { h.at[i] = at.add(to.mul(pace / far)) }
             continue
         }
         let v = h.speed[i]

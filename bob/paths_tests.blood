@@ -264,3 +264,68 @@ test "a gate that shuts on a crowd, and frames that come far too late, leave eve
         }
     }
 }
+
+test "one that a gate shuts on is pushed out along the ground, never through the wall beside it" {
+    // a wall along x with a room behind it, and a gate put down that reaches from the front to the wall
+    let things = [Area.rect(4.0, 10.0, 16.0, 10.4)]
+    let p = Paths.from_land(Land.flat(), 0.0, 0.0, 20.0, 20.0, things, Stride.new())
+    let h = Herd.new()
+    let i = h.add(p, v3(10.0, 0.0, 9.5), 0.25, 3.0)
+    let none: Vec<Flow> = []
+    p.block(Area.rect(7.0, 7.0, 13.0, 10.0))
+    for n in 0u64..120 {
+        let was = h.at[i]
+        h.step(mut p, none, 1.0 / 60.0)
+        assert h.at[i].z < 9.8 && h.at[i].sub(was).size() < 0.2
+    }
+    assert p.clear_line(h.at[i], h.at[i]) && (h.at[i].z < 7.0 || h.at[i].x < 7.0 || h.at[i].x > 13.0)
+}
+
+test "best paths are as good as the shortest, and quick ones nearly: measured against a field that knows the true distance" {
+    let things: Vec<Area> = []
+    for k in 0u64..60 {
+        let x = std.f32.sin(k.to_f32() * 12.9898) * 43758.547
+        let z = std.f32.sin(k.to_f32() * 78.233) * 43758.547
+        let q = v3((x - std.f32.floor(x)) * 56.0 + 2.0, 0.0, (z - std.f32.floor(z)) * 56.0 + 2.0)
+        things.push(if k % 2 == 0 { Area.rect(q.x - 3.0, q.z - 0.4, q.x + 3.0, q.z + 0.4) } else { Area.rect(q.x - 0.4, q.z - 3.0, q.x + 0.4, q.z + 3.0) })
+    }
+    let p = Paths.from_land(Land.flat(), 0.0, 0.0, 60.0, 60.0, things, Stride.new())
+    let worst: f32 = 1.0
+    let sum: f32 = 0.0
+    let many: f32 = 0.0
+    let f = Flow.new()
+    let out: Vec<V3> = []
+    for g in 0u64..8 {
+        let goal = p.random(g * 31 + 5)
+        p.flow(goal, mut f)
+        for k in 0u64..25 {
+            let from = p.random(g * 1000 + k)
+            if !f.reaches(p, from) || !p.best_path(from, goal, mut out) { continue }
+            let long: f32 = 0.0
+            for i in 1..out.len() { long += out[i].sub(out[i - 1]).size() }
+            let quick: f32 = 0.0
+            let _ = p.path(from, goal, mut out)
+            for i in 1..out.len() { quick += out[i].sub(out[i - 1]).size() }
+            // the field followed in small steps
+            let at = from
+            let true_: f32 = 0.0
+            for _ in 0u64..4000 {
+                let left = goal.sub(at).size()
+                if left < 0.3 {
+                    true_ += left
+                    break
+                }
+                let w = f.way(p, at)
+                at = p.nearest(at.add(w.mul(0.05)))
+                true_ += 0.05
+            }
+            if true_ < 5.0 { continue }
+            worst = std.f32.max(worst, long / true_)
+            sum += quick / true_
+            many += 1.0
+        }
+    }
+    assert many > 100.0
+    assert sum / many < 1.02
+    assert worst < 1.03
+}

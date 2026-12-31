@@ -106,3 +106,13 @@ test "a move added to another turns each bone further, on the joint where it is 
     let h = b.skin_at((b.clips[half.to_u64()].first + b.clips[half.to_u64()].frames - 1).to_u64(), 1)
     assert h.turn.rot(hand).add(h.at).sub(round.rot(v3(0.0, 1.0, 0.0).add(about(v3(1.0, 0.0, 0.0), 0.6).rot(v3(0.0, 1.0, 0.0))))).size() < 0.02
 }
+
+test "eight bones a corner: the strongest come first, one named twice counts once, all shares make a whole" {
+    let (a, b) = tie_eight([1, 2, 3, 4, 5, 6, 2, 0], [0.05, 0.2, 0.05, 0.1, 0.1, 0.2, 0.3, 0.0])
+    assert a.bones & 0xffff == 2 | (6 << 8)
+    let sum: u32 = 0
+    for i in 0u32..4 { sum += ((a.shares >> (i * 8)) & 255) + ((b.shares >> (i * 8)) & 255) }
+    assert sum >= 253 && sum <= 257 && b.shares != 0
+    let (c, d) = tie_eight([7, 0, 0, 0, 0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    assert c.bones == 7 && c.shares == 255 && d.shares == 0
+}

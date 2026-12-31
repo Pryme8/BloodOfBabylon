@@ -91,14 +91,28 @@ pub fn Scene.bone_groups(s: Scene, k: Look) -> str {
 }
 /// BONES with what this look needs and no more.
 pub fn Scene.bones_for(s: Scene, k: Look) -> str {
-    if !k.pulled && !k.parted && !k.sized { return "$BONES$BEND_PLAIN" }
-    let o = std.text.replace(BONES, "@location(8) moves: vec4f }", "@location(8) moves: vec4f${if k.pulled { ", @location(12) pulls: u32" } else { "" }}${if k.parted { ", @location(13) over: vec4f" } else { "" }} }")
+    let bones = if k.eight { eight_of(BONES) } else { BONES.clone() }
+    if !k.pulled && !k.parted && !k.sized { return "$bones${if k.eight { eight_of(BEND_PLAIN) } else { BEND_PLAIN.clone() }}" }
+    let o = std.text.replace(bones, "@location(8) moves: vec4f }", "@location(8) moves: vec4f${if k.pulled { ", @location(12) pulls: u32" } else { "" }}${if k.parted { ", @location(13) over: vec4f" } else { "" }} }")
     let slot = if k.parted { SLOT_PARTED } else { SLOT_PLAIN }
-    o = "$o$SLOT$slot${if k.parted { BEND_PARTED } else { BEND_ONLY }}"
+    o = "$o$SLOT$slot${if k.eight { eight_of(if k.parted { BEND_PARTED } else { BEND_ONLY }) } else if k.parted { BEND_PARTED.clone() } else { BEND_ONLY.clone() }}"
     if k.pulled { o = "$o$PULLED" }
     // sizes lie right behind the bones
-    let size = if k.sized { "let u = vec4u(${s.bodies[k.body.to_u64()].bones.len() * 8}u) + t.bones; j.p = vec4f(j.p.xyz * (t.shares.x * slot(t, u.x) + t.shares.y * slot(t, u.y) + t.shares.z * slot(t, u.z) + t.shares.w * slot(t, u.w)) / dot(t.shares, vec4f(1.0)), j.p.w);" } else { "" }
+    let (more, sum) = if k.eight { (" + t.shares2.x * slot(t, u2.x) + t.shares2.y * slot(t, u2.y) + t.shares2.z * slot(t, u2.z) + t.shares2.w * slot(t, u2.w)", " + dot(t.shares2, vec4f(1.0))") } else { ("", "") }
+    let second = if k.eight { "let u2 = u - t.bones + t.bones2; " } else { "" }
+    let size = if k.sized { "let u = vec4u(${s.bodies[k.body.to_u64()].bones.len() * 8}u) + t.bones; ${second}j.p = vec4f(j.p.xyz * (t.shares.x * slot(t, u.x) + t.shares.y * slot(t, u.y) + t.shares.z * slot(t, u.z) + t.shares.w * slot(t, u.w)$more) / (dot(t.shares, vec4f(1.0))$sum), j.p.w);" } else { "" }
     "${o}fn mould(i: In, t: Tied, b: Bent) -> In { var j = i;${if k.pulled { " pull(t, &j);" } else { "" }} $size j.p = vec4f(bent(b, j.p.xyz), j.p.w); return j; }\n"
+}
+/// The same shader text for eight bones a corner: the second four go round by way of `more_b` and `more_s`, so that only shapes that have them read them.
+priv fn eight_of(code: str) -> str {
+    let o = std.text.replace(code, "struct Tied { ", "var<private> more_b: vec4u;\nvar<private> more_s: vec4f;\nstruct Tied { @location(14) bones2: vec4u, @location(15) shares2: vec4f, ")
+    o = std.text.replace(o, "for (var k = 0; k < 4; k++) {\n            let w = shares[k] * part;", "for (var k = 0; k < 8; k++) {\n            let j = k & 3; let bone = select(more_b[j], bones[j], k < 4); let w = select(more_s[j], shares[j], k < 4) * part;")
+    o = std.text.replace(o, "whole * many + bones[k]", "whole * many + bone")
+    o = std.text.replace(o, "fn bend(t: Tied) -> Bent {", "fn bend(t: Tied) -> Bent { more_b = t.bones2; more_s = t.shares2;")
+    o = std.text.replace(o, "if (m.x + m.y + m.z + m.w == 0.0)", "let m2 = vec4f(rows[mask + t.bones2.x * 2u].x, rows[mask + t.bones2.y * 2u].x, rows[mask + t.bones2.z * 2u].x, rows[mask + t.bones2.w * 2u].x) * t.shares2 * (much / 0.998); if (dot(m, vec4f(1.0)) + dot(m2, vec4f(1.0)) == 0.0)")
+    o = std.text.replace(o, "let a = gather(", "more_s = max(t.shares2 - m2, vec4f(0.0)); let a = gather(")
+    o = std.text.replace(o, "var b = gather(", "more_s = m2; var b = gather(")
+    std.text.replace(o, "let holder =", "more_s = vec4f(0.0); let holder =")
 }
 priv const BEND_ONLY: str = r#"
 fn bend(t: Tied) -> Bent { return whole(gather(t.bones, t.shares, t.moves.xyz, u32(t.moves.w))); }

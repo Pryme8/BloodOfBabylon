@@ -41,9 +41,10 @@ priv struct Pane { key: u32, crowd: u32, at: u32, fade: f32 }
 
 priv const NO_PANE: Pane = Pane { key: 0, crowd: 0, at: 0, fade: 0.0 }
 
-/// What sorting glass needs, kept from frame to frame. runs: what is drawn, in order: crowd, first copy, how many.
-pub struct Panes { priv list: Vec<Pane>, priv other: Vec<Pane>, priv tally: Vec<u32>, pub runs: Vec<[u32; 3]> }
-pub fn Panes.new() -> Panes { Panes { list: [], other: [], tally: [], runs: [] } }
+/// What sorting glass needs, kept from frame to frame. runs: what is drawn, in order: crowd, first copy, how many. stops: before which
+/// of the runs the picture is put away once more, so that glass that bends shows the glass behind it.
+pub struct Panes { priv list: Vec<Pane>, priv other: Vec<Pane>, priv tally: Vec<u32>, pub runs: Vec<[u32; 3]>, pub stops: Vec<u32> }
+pub fn Panes.new() -> Panes { Panes { list: [], other: [], tally: [], runs: [], stops: [] } }
 
 /// 22 bits hold a distance to one part in thirty thousand, and two rounds of sorting deal with them.
 priv const KEY_BITS: u32 = 22
@@ -117,12 +118,48 @@ pub fn Panes.sort(mut p: Panes, crowds: u64, most: u64) {
     p.round(far, false, 0)
 }
 
+/// Which of the sorted copies bend what is behind them and have other glass there: circles on the picture, farthest first. Only so many of the nearest count.
+priv fn Scene.glass_over_glass(s: Scene, list: [Pane]) -> Vec<u32> {
+    let bends: Vec<bool> = [s.shows(c.material) for c in s.crowds]
+    let laid: Vec<[f32; 3]> = []
+    let all: Vec<u32> = []
+    let ahead = s.camera.ahead.unit()
+    let side = if ahead.y.abs() > 0.999 { v3(0.0, 0.0, 1.0) } else { v3(0.0, 1.0, 0.0) }
+    let right = side.cross(ahead).unit()
+    let up = ahead.cross(right)
+    for k in 0..list.len() {
+        let i = list[k].crowd.to_u64()
+        let q = if s.crowds[i].levelled { s.kinds[s.crowds[i].kind].copies[list[k].at.to_u64()] } else { s.crowds[i].list[list[k].at.to_u64()] }
+        let d = v3(q.x, q.y, q.z).sub(s.camera.eye)
+        let r = s.meshes[s.crowds[i].mesh].radius * q.scale
+        let far = d.dot(ahead)
+        // one we stand in is all over the picture
+        let me = if far > r { [d.dot(right) / far, d.dot(up) / far, r / (far * far - r * r).sqrt()] } else { [0.0f32, 0.0, 1.0e9] }
+        if bends[i] {
+            let over = for o in laid.view_of() {
+                let (x, y, w) = (o[0] - me[0], o[1] - me[1], o[2] + me[2])
+                if x * x + y * y < w * w { break true }
+            } else { false }
+            if over {
+                all.push(k.to_u32())
+                laid.clear()
+            }
+        }
+        // so many that do not touch are a field of small things, where nobody will look for this
+        if laid.len() < 256 { laid.push(me) }
+    }
+    let n = all.len()
+    let most = s.glimpses.to_u64()
+    if n > most { all[n - most..n].to_vec() } else { all }
+}
+
 /// Finds the glass in view, sorts it, sends it, and notes the draws in `panes.runs`.
 pub fn Scene.glass_step(mut s: Scene, see: Sight, coarse: f32, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
     // out of the scene while at work
     let p = std.mem.replace(mut s.panes, Panes.new())
     p.list.clear()
     p.runs.clear()
+    p.stops.clear()
     for i in 0..s.crowds.len() {
         if s.sheer[s.crowds[i].material].how != .Glass { continue }
         let c = i.to_u32()
@@ -173,7 +210,16 @@ pub fn Scene.glass_step(mut s: Scene, see: Sight, coarse: f32, mut cmd: [u32], m
             s.triangles += n * s.meshes[s.crowds[i].mesh].order.len() / 3
         }
         let done: Vec<u64> = Vec.filled(s.crowds.len(), 0)
+        let stops = if s.bends && s.glimpses > 0 { s.glass_over_glass(p.list) } else { [] }
+        let turn: u64 = 0
+        let count: u32 = 0
         for q in p.list.view_of() {
+            let stop = turn < stops.len() && stops[turn] == count
+            count += 1
+            if stop {
+                turn += 1
+                p.stops.push(p.runs.len().to_u32())
+            }
             let i = q.crowd.to_u64()
             let from = starts[i]
             let j = done[i]
@@ -188,7 +234,7 @@ pub fn Scene.glass_step(mut s: Scene, see: Sight, coarse: f32, mut cmd: [u32], m
                 if s.parted(i) { std.simd.f32x4.store_slice(s.kinds[s.crowds[i].kind].overs[q.at.to_u64()].now(s.bodies[b], s.time, far), mut data, from + sizes[i] * 17 + j * 4) }
             }
             let last = p.runs.len()
-            if last > 0 && p.runs[last - 1][0] == q.crowd { p.runs[last - 1][2] += 1 } else { p.runs.push([q.crowd, j.to_u32(), 1]) }
+            if !stop && last > 0 && p.runs[last - 1][0] == q.crowd { p.runs[last - 1][2] += 1 } else { p.runs.push([q.crowd, j.to_u32(), 1]) }
         }
     }
     s.panes = move p

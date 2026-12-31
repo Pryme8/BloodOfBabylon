@@ -431,7 +431,8 @@ priv fn Model.add_light(mut m: Model, d: ModelFile, i: u64, s: Stand) {
     // lights look along their own -z, which is +z here
     let way = s.z.unit()
     if all[i].type == "directional" {
-        if m.sun is .None { m.sun = .Some(way.mul(-1.0)) }
+        // the first one is the scene's own to take over, the others are lights like any
+        if m.sun is .None { m.sun = .Some(way.mul(-1.0)) } else { m.lights.push(Light.sun(way, colour)) }
         return
     }
     // with no range given, as far as it still shows

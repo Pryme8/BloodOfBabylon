@@ -90,3 +90,19 @@ test "every point a light reaches finds it in its tile and slice" {
     }
     assert checked > 2000
 }
+
+test "panels and suns ask for a shader of their own, and only then are sent with their shape" {
+    let s = hall(32)
+    s.lights.list.push(Light.sun(v3(0.0, -1.0, 0.2), v3(0.5, 0.5, 0.6)))
+    s.lights.list.push(Light.panel(v3(0.0, 0.0, 10.0), v3(0.0, 0.0, -1.0), 4.0, 1.0, v3(3.0, 3.0, 3.0), 20.0))
+    assert !(s.start().to_str() ?? "").contains("fn shaped(")
+    assert sent_to(mut s, 0).len() == 12 && s.lights.drawn == 1
+    let t = hall(32)
+    t.lights.shapes = true
+    t.lights.list = s.lights.list.clone()
+    assert (t.start().to_str() ?? "").contains("fn shaped(")
+    let o = sent_to(mut t, 0)
+    // the sun is everywhere, so it comes first
+    assert o.len() == 32 && t.lights.drawn == 2 && o[3] == -1.0
+    assert o[19] == 2.0 && o[27] == 0.5 && o[16].abs() == 1.0
+}

@@ -34,6 +34,12 @@ pub fn Scene.echo_keep(s: Scene, mut cmd: [u32], mut at: Cursor) {
     let b = s.echo_base()
     op(mut cmd, mut at, [16, 0, 0, 1, b.screen, 0, 0, 0, 3, b.pipe, 4, 0, b.group, 9, 3, 7])
 }
+/// In the middle of the picture: puts away what there is of it, and goes on where it was.
+pub fn Scene.glimpse(s: Scene, mut cmd: [u32], mut at: Cursor) {
+    op(mut cmd, mut at, [7])
+    s.echo_keep(mut cmd, mut at)
+    op(mut cmd, mut at, [20])
+}
 /// The lighting of a material with it.
 pub fn Echo.heard(e: Echo, lit: str) -> str {
     let o = std.text.replace(lit, "open_shine(back, r) * k.open_ * round_tint(about, back)", "echoed(i.p, s.n, back, r, i.clip.xy, open_shine(back, r) * k.open_ * round_tint(about, back))")
@@ -86,19 +92,21 @@ pub fn bent(lit: str) -> str {
     std.text.replace(o, "+ k.glow * some +", "+ k.glow +")
 }
 priv const BEHIND: str = r#"
-fn behind_one(p: vec3f, n: vec3f, e: vec3f, bend: f32, long: f32, r: f32, own: vec4f) -> vec3f {
-    let size = vec2f(textureDimensions(before_)); var uv = own.xy / size; let w = own.w; let d = refract(-e, n, 1.0 / bend);
-    if (long > 0.0) { let q = F.view * vec4f(p + d * long, 1.0); if (q.w > 0.01) { uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5; } }
+fn bent_to(p: vec3f, n: vec3f, e: vec3f, bend: f32, long: f32) -> vec2f { let q = F.view * vec4f(p + refract(-e, n, 1.0 / bend) * long, 1.0); return q.xy / max(q.w, 0.01) * vec2f(0.5, -0.5) + 0.5; }
+fn behind_one(p: vec3f, n: vec3f, e: vec3f, bend: f32, long: f32, r: f32, own: vec4f, least: f32) -> vec3f {
+    let size = vec2f(textureDimensions(before_)); let w = own.w; let uv = bent_to(p, n, e, bend, long);
     // what stands before the glass is not seen through it
     let at = clamp(uv, vec2f(0.0), vec2f(1.0)) * size; let last = vec2i(size) - 1; if (textureLoad(before_, min(vec2i(at), last), 0).a < w - 0.02) { return textureLoad(before_, min(vec2i(own.xy), last), 0).rgb; }
-    let f = fract(at - 0.5); let o = vec2i(floor(at - 0.5)); let wide = r * r * size.y * 0.09 * min(1.0, 2.0 / w + long); if (wide < 0.7) {
+    let f = fract(at - 0.5); let o = vec2i(floor(at - 0.5)); let wide = max(r * r * size.y * 0.09 * min(1.0, 2.0 / w + long), least); if (wide < 0.7) {
         let a = mix(textureLoad(before_, clamp(o, vec2i(0), last), 0).rgb, textureLoad(before_, clamp(o + vec2i(1, 0), vec2i(0), last), 0).rgb, f.x); let b = mix(textureLoad(before_, clamp(o + vec2i(0, 1), vec2i(0), last), 0).rgb, textureLoad(before_, clamp(o + vec2i(1, 1), vec2i(0), last), 0).rgb, f.x); return mix(a, b, f.y); }
     var sum = vec3f(0.0); let turn = fract(52.9829189 * fract(dot(floor(own.xy), vec2f(0.06711056, 0.00583715)))) * 6.2831853;
     for (var k = 0; k < 12; k++) { let g = turn + f32(k) * 2.39996; let q = at + vec2f(cos(g), sin(g)) * wide * sqrt((f32(k) + 0.5) / 12.0); sum += min(textureLoad(before_, clamp(vec2i(q), vec2i(0), last), 0).rgb, vec3f(12.0)); } return sum / 12.0;
 }
 fn behind_(p: vec3f, n: vec3f, e: vec3f, r: f32, size: f32, clip: vec4f) -> vec3f {
     let own = vec4f(clip.xyz, 1.0 / clip.w); let long = through.z * size; var c: vec3f;
-    if (through.w > 0.0) { let g = (through.y - 1.0) * 0.025 * through.w; c = vec3f(behind_one(p, n, e, through.y - g, long, r, own).r, behind_one(p, n, e, through.y, long, r, own).g, behind_one(p, n, e, through.y + g, long, r, own).b); } else { c = behind_one(p, n, e, through.y, long, r, own); }
+    // at the rim much of the picture comes together in a pixel or two
+    let least = min((length(fwidth(bent_to(p, n, e, through.y, long) * vec2f(textureDimensions(before_)))) - 2.0) * 0.35, 24.0);
+    if (through.w > 0.0) { let g = (through.y - 1.0) * 0.025 * through.w; c = vec3f(behind_one(p, n, e, through.y - g, long, r, own, least).r, behind_one(p, n, e, through.y, long, r, own, least).g, behind_one(p, n, e, through.y + g, long, r, own, least).b); } else { c = behind_one(p, n, e, through.y, long, r, own, least); }
     if (murk.w > 0.0) { c *= pow(max(murk.rgb, vec3f(1e-3)), vec3f(through.z / murk.w)); } return c;
 }
 "#
