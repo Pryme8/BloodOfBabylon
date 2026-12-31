@@ -198,3 +198,12 @@ test "a picture given to a material is always one its program reads" {
         for i in 0..m.paints[0].material.pictures.len() { assert m.paints[0].material.wgsl.contains("textureSample(picture$i,") }
     }
 }
+
+test "a shape that shares its list of corners with others takes only its own" {
+    let order: Vec<u32> = [7, 3, 5, 5, 3, 7]
+    let from = used(mut order, 9)
+    assert from.len() == 3 && from[0] == 3 && from[1] == 5 && from[2] == 7
+    assert order[0] == 2 && order[1] == 0 && order[2] == 1 && order[5] == 2
+    let all: Vec<u32> = [2, 1, 0]
+    assert used(mut all, 3).len() == 0 && all[0] == 2
+}

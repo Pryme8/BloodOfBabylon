@@ -356,10 +356,14 @@ pub fn Model.add_shape(mut m: Model, d: ModelFile, b: [u8], data: u64, q: ModelF
             for c in [x, y, line[i]] { order.push(c) }
         }
     }
+    // many shapes may share one long list of corners: take only those this one uses, or it would seem as large as all of them. Empty: all, as they are
+    let from = used(mut order, p.count)
+    let count = if from.len() > 0 { from.len() } else { p.count }
     let low = v3(1.0e9, 1.0e9, 1.0e9)
     let high = v3(-1.0e9, -1.0e9, -1.0e9)
-    let spots: Vec<V3> = Vec.with_capacity<V3>(p.count)
-    for i in 0..p.count {
+    let spots: Vec<V3> = Vec.with_capacity<V3>(count)
+    for k in 0..count {
+        let i = came(from, k)
         let raw = p.three(b, i)
         let v = v3(raw.x, raw.y, 0.0 - raw.z)
         if baked is .Some(s) { v = s.put(v) }
@@ -375,11 +379,11 @@ pub fn Model.add_shape(mut m: Model, d: ModelFile, b: [u8], data: u64, q: ModelF
         order[t * 3 + 1] = order[t * 3 + 2]
         order[t * 3 + 2] = k
     } }
-    let normals: Vec<V3> = Vec.with_capacity<V3>(p.count)
+    let normals: Vec<V3> = Vec.with_capacity<V3>(count)
     if q.attributes.NORMAL is .Some(v) {
         let n = d.numbers(data, v)
-        for i in 0..p.count {
-            let raw = n.three(b, i)
+        for k in 0..count {
+            let raw = n.three(b, came(from, k))
             let w = v3(raw.x, raw.y, 0.0 - raw.z)
             if baked is .Some(s) {
                 // across a stretched shape a normal turns the other way: the rows of the inverse, but for their size
@@ -421,7 +425,7 @@ pub fn Model.add_shape(mut m: Model, d: ModelFile, b: [u8], data: u64, q: ModelF
         let tint = d.numbers_if(data, q.attributes.COLOR_0)
         wraps.reserve(verts.len())
         for k in 0..verts.len() {
-            let i = if own_corners { order[k].to_u64() } else { k }
+            let i = came(from, if own_corners { order[k].to_u64() } else { k })
             let w = if uv is .Some(n) { Wrap.at(n.get(b, i, 0), n.get(b, i, 1)) } else { Wrap.at(0.0, 0.0) }
             if uv2 is .Some(n) { w.second = half(n.get(b, i, 0)) | (half(n.get(b, i, 1)) << 16) }
             if tint is .Some(n) {
@@ -432,10 +436,35 @@ pub fn Model.add_shape(mut m: Model, d: ModelFile, b: [u8], data: u64, q: ModelF
         }
     }
     // from which of the file's corners each came, where that is not one and the same
-    m.sources.push(if own_corners { order.clone() } else { [] })
+    m.sources.push(if own_corners { [came(from, k.to_u64()).to_u32() for k in order] } else { move from })
     if own_corners { for k in 0..order.len() { order[k] = k.to_u32() } }
     m.meshes.push(Mesh { verts, order, round: true, radius, sent: false, wraps })
     .Some((m.meshes.len() - 1, mid))
+}
+@inline
+priv fn came(from: [u32], k: u64) -> u64 { if from.len() > 0 { from[k].to_u64() } else { k } }
+/// Leaves out the corners no triangle uses: numbers the rest anew and says which each was, or nothing when all are used.
+priv fn used(mut order: Vec<u32>, count: u64) -> Vec<u32> {
+    let name: Vec<u32> = Vec.filled(count, NONE)
+    let from: Vec<u32> = []
+    for i in order.view_of() {
+        if name[i.to_u64()] != NONE { continue }
+        name[i.to_u64()] = 0
+        from.push(i)
+    }
+    if from.len() == count || from.len() == 0 { return [] }
+    // in the order of the file, which its maker chose for the card
+    from.clear()
+    for i in 0..count {
+        if name[i] == NONE { continue }
+        name[i] = from.len().to_u32()
+        from.push(i.to_u32())
+    }
+    for k in 0..order.len() {
+        let i = order[k].to_u64()
+        order[k] = name[i]
+    }
+    from
 }
 priv fn byte(v: f32) -> u32 { (std.f32.clamp(v, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
 

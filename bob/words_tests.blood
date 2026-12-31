@@ -337,3 +337,20 @@ test "a list in a list is cut by both, and the wheel moves the inner one" {
     assert s.words.scroll(inner) > 0.0 && s.words.scroll(outer) == 0.0
 }
 priv fn under(s: Scene, down: f32) -> u64 { (s.label_at(0.0, 0.0 - down / 540.0) ?? (9999, 0.0f32, 0.0f32)).0 }
+
+test "a strip is sent once and then plays by itself" {
+    let s = lettered()
+    s.words.fonts.icons.push("burst")
+    s.words.fonts.dots.push([64.0, 32.0])
+    let id = s.words.add_panel(on_screen(0.5, 0.5, 1.0), Panel { wide: 20.0, tall: 20.0, icon: s.words.icon("burst"), strip: .Some(Strip { across: 4, down: 2, many: 7, once: true }) })
+    assert shown(mut s).1 > 0
+    s.time = 2.0
+    assert shown(mut s).1 == 0
+    s.words.play(id, 2.0)
+    assert shown(mut s).1 > 0
+    let as_sent = s.words.blocks.contains((4u32 - 1 + 64 + 6 * 4096).to_f32()) && s.words.blocks.contains(-12.0)
+    assert as_sent
+    s.words.set_strip(id, .None)
+    let _ = shown(mut s)
+    assert !s.words.blocks.contains(-12.0)
+}

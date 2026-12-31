@@ -15,7 +15,7 @@ here, with an honest mark, and moves the commit above.
 ## Next, in this order
 
 1. **Light:** which lights shine on which things.
-2. **Loose ends:** animation of materials, strips of sprites that play.
+2. **Loose ends:** animation of materials.
 3. **Small gaps** listed below.
 
 Waiting: Gaussian splatting. Not wanted: VR and AR, the `.babylon` format.
@@ -286,7 +286,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Particle System | ⚡ | ✅ | `Spray`: worked out on the graphics card, a million at once |
 | Post-Processing Pipeline | ✅ | ⚡ | film, corners, glare |
 | GUI (2D / 3D UI) | — | ⚡ | panels, icons, bars, buttons, lists that scroll, groups, pointer and keys |
-| Sprites / SpriteManager | ⚡ | ⚡ | icons in panels, on the screen and in the world; no strips that play |
+| Sprites / SpriteManager | ⚡ | ⚡ | icons in panels, on the screen and in the world, that stand or play |
 | Gaussian Splatting | ✅ | — |  |
 | Octree / Frustum Culling | ⚡ | ✅ | all copies, every frame, in Blood; also for each shadow square |
 | Level of Detail (LOD) | ⚡ | ✅ | any count of levels, without a pop; `thin()` makes them by itself |

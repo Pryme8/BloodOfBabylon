@@ -5,7 +5,7 @@ namespace demo
 @derive(Copy)
 pub struct Foe { bar: u64, back: u64, health: f32 }
 @derive(Copy)
-pub struct Slot { icon: u64, since: f32 }
+pub struct Slot { icon: u64, since: f32, flash: u64 }
 pub struct Gui { pub on: bool, pub box: u64 = 0, pub foes: Vec<Foe> = [], pub slots: Vec<Slot> = [], pub rows: Vec<u64> = [], pub button: u64 = 0, pub said: u64 = 0, pub track: u64 = 0, pub knob: u64 = 0, pub line: u64 = 0, pub typed: u64 = 0, pub name: str = "", pub hits: u32 = 0, pub fast: f32 = 0.5, pub clock: f32 = 0.0, pub last: f32 = 0.0 }
 
 priv const DARK: bob.V3 = bob.V3 { x: 0.04, y: 0.05, z: 0.08 }
@@ -42,7 +42,10 @@ pub fn serve(mut s: bob.Scene, file: [u8], count: u64) -> Night {
         let key = s.words.add(bob.Text { dx: (i.to_f32() - 2.0) * 84.0 + 28.0, dy: -16.0, bold: true, edge: 0.12, layer: 2, ..bob.on_screen(0.5, 1.0, 22.0) }, "${i + 1}")
         s.words.join(icon, shelf)
         s.words.join(key, shelf)
-        g.slots.push(Slot { icon, since: -100.0 })
+        // rings that play once when it is used, all the time on the last
+        let flash = s.words.add_panel(bob.Text { dx: (i.to_f32() - 2.0) * 84.0, dy: 0.0 - 18.0 + 36.0, layer: 3, ..bob.on_screen(0.5, 1.0, 1.0) }, bob.Panel { wide: 72.0, tall: 144.0, icon: s.words.icon("burst"), strip: .Some(bob.Strip { across: 4, down: 2, many: 8, rate: 12.0, once: i < 4, since: -100.0 }) })
+        s.words.join(flash, shelf)
+        g.slots.push(Slot { icon, since: -100.0, flash })
     }
     g.button = s.words.add_panel(bob.Text { dx: 28.0, dy: 28.0, colour: bob.v3(0.16, 0.32, 0.62), edge: 2.0, edge_colour: bob.v3(0.5, 0.7, 1.0), live: true, ..bob.on_screen(0.0, 0.0, 1.0) }, bob.Panel { wide: 260.0, tall: 64.0, round: 14.0 })
     let label = s.words.add(bob.Text { dx: 130.0, dy: 32.0, side: 0.5, drop: 0.5, layer: 1, ..bob.on_screen(0.0, 0.0, 30.0) }, "<icon=sword> <b>Hit everyone</b>")
@@ -106,7 +109,10 @@ pub fn Gui.step(mut g: Gui, mut s: bob.Scene, t: f32) {
             s.words.set_text(g.typed, if s.words.focus() is .Some(_) { "${bob.untagged(g.name)}<color=cyan>|</color>" } else if g.name.len() == 0 { "<cover=0.5>type a name</cover>" } else { bob.untagged(g.name) })
         } else if e.what == .Click {
             for i in 0..g.rows.len() { if g.rows[i] == e.label { s.words.set_text(g.said, "Took thing <b>${i + 1}</b>") } }
-            for i in 0..g.slots.len() { if g.slots[i].icon == e.label && t - g.slots[i].since > 3.0 { g.slots[i].since = t } }
+            for i in 0..g.slots.len() { if g.slots[i].icon == e.label && t - g.slots[i].since > 3.0 {
+                g.slots[i].since = t
+                s.words.play(g.slots[i].flash, t)
+            } }
             for i in 0..n { if g.foes[i].back == e.label { g.hit(mut s, i) } }
         }
     }

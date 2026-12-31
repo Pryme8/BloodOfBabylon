@@ -217,7 +217,7 @@ cast.act(mut scene, hero, RUN, 1.0, 0.2)               // run, over 0.2 seconds
 cast.over(mut scene, hero, 0, WAVE, 1.0, 0.2)          // and wave: only the part of the body named before start()
 ```
 
-`actor.added("limping walk", "walk", "limp", 1.0, .None)`, before the actor goes into the scene, lays one move over another and makes a third of them, which costs no more to play than any other. Of models with eight bones for a corner the four that pull hardest are used.
+`actor.added("limping walk", "walk", "limp", 1.0, .None)`, before the actor goes into the scene, lays one move over another and makes a third of them, which costs no more to play than any other. A corner may follow up to eight bones; a thousand figures of which every corner has more than four take 3.2 ms a frame instead of 2.4, and others pay nothing.
 
 `Actor` (`bob/actor.blood`) takes the whole character: every shape, bones, moves, and the faces it can pull (morph targets). Faces are moves too: a corner costs something only if a face moves it. `Scene.first_body` finds which figure a line hits, and at which bone.
 
@@ -272,11 +272,11 @@ scene.words.follow(back, kind, copy, .Some(HEAD))        // so the whole group f
 scene.words.set_fill(bar, health)
 ```
 
-`way: .Round` empties like a clock, for cooldowns; `slice` keeps the rim of a frame its size while the rest stretches. Nearer groups lie over farther ones, unless `words.sorted` is off, and a group never gets between the parts of another.
+`way: .Round` empties like a clock, for cooldowns; `slice` keeps the rim of a frame its size while the rest stretches. An icon that is a sheet of pictures plays with `strip: .Some(bob.Strip { across: 4, down: 2, rate: 12.0 })`, over and over or `once`; `words.play(panel, scene.time)` begins it anew. The graphics card turns the pages, so it costs no more than one that stands still. Nearer groups lie over farther ones, unless `words.sorted` is off, and a group never gets between the parts of another.
 
 **Pointer and keys:** hand them over with `scene.point(x, y, held, wheel)` and `scene.words.key(what, key)` whenever they change; `web/game.js` does if the game exports `<app>_point` and `<app>_key`. Then `words.events` says what became of labels that are `live`, on the screen or in the world: `In Out Move Down Up Click Wheel Focus Blur KeyDown KeyUp Typed`, and where on the label. A label that was pressed keeps the pointer until it is let go, for sliders and dragging.
 
-**Cost:** panels, icons and letters are one draw together. 100 figures that move, each with a backing, a skull, a name and a bar: 0.1 ms in Blood, 0.1 to send; 1,000: 1.5 and 0.4; 0.07 on the graphics card. See `?lights=gui&n=100`.
+**Cost:** panels, icons and letters are one draw together. 100 figures that move, each with a backing, a skull, a name and a bar: 0.1 ms in Blood, 0.1 to send; 1,000: 1.0 and 0.3; under 0.1 on the graphics card. A move of the pointer over 1,000 of them takes 0.07 ms. See `?lights=gui&n=100`.
 
 **Lists that scroll:** a panel with `clip: true` shows what has joined it only inside of itself, and with `long` higher than the panel the wheel or a drag moves that. `words.set_scroll` does it from code. A row that was dragged along is not clicked.
 
@@ -325,6 +325,8 @@ Glass behind glass shows too: where they overlap the picture is put away once mo
 Fire, smoke, bolts, bubbles and text behind such glass show through it as well, and what stands before it does not. `bob.lens(1.5, 1.2)` is such a glass ready made, with how strongly it bends and how thick it is; give it to `sheer_material` as `.Glass`.
 
 **Limits:** light that it bends in from outside the picture brings the colour of the open sky and ground, not the things that stand there. `scene.glimpses` is chosen before start().
+
+**Cost**, whole frames by the clock at 1280 x 720 on our one test machine: six balls of such glass side by side 0.37 ms, no more than as plain glass; where they stand behind each other 0.48; three with a fire, lamps' shadows and text behind them 0.57, against 0.45 without the glass.
 
 ## Wet streets and polished floors
 `scene.echo.smooth = 0.35` before `start()`: surfaces smoother than that mirror what stands on them, as the picture of the frame before showed it. About 0.1 ms on the graphics card at 1280×720 with a floor that fills half the picture; nothing when it is off. See `?model=your.glb&more=2048`.
@@ -437,7 +439,7 @@ ways.block(bob.Area.rect(29.0, 12.0, 31.0, 18.0))               // a gate shuts;
 
 It finds the ground a walker can stand on by height, step and slope, floors above each other included, and searches its cells in clusters first. Walkers keep out of each other's way and out of walls. See `?lights=walk&n=1000`; a click sends all of them.
 
-`path` is within two in a hundred of the shortest way on average, now and then a sixth longer, and takes about 0.24 ms on 100 by 100 metres full of walls; `best_path` is never more than three in a hundred longer and takes about 0.8 ms. One that a gate shuts on is pushed out along the ground, never through a wall.
+`path` is within two in a hundred of the shortest way on average, now and then a sixth longer, and takes about 0.24 ms on 100 by 100 metres full of walls; `best_path` is never more than three in a hundred longer and takes about 0.8 ms. A thousand walkers that keep apart and follow one flow take 0.4 ms a frame in Blood, with drawing them. One that a gate shuts on is pushed out along the ground, never through a wall.
 
 **Jumps and ladders** join places that nobody can walk between: `paths.hop(bob.Hop.jump(from, to))` over a gap or off a ledge, one way unless `both` is set, and `paths.hop(bob.Hop.ladder(foot, top, 2.0))` up and down at two metres a second. From then on paths, flows and walkers use them wherever that is less trouble than walking; `cost` says how much trouble. A crowd goes one after the other. `herd.hopping(paths, i)` tells which kind walker i is on and how far along, for its animation; on a path of your own, `paths.hop_between(corner, next)` does. `unhop` takes one away. See `?lights=walk`.
 

@@ -91,13 +91,17 @@ priv fn Fonts.letter(f: Fonts, face: u64, code: u32) -> u32 {
 /// Which way a panel fills: to the right, upwards, or round like a clock's hand.
 @derive(Copy, Eq)
 pub enum Way { Right, Up, Round }
+/// An icon that is a sheet of pictures shown one after the other: how many side by side and one above the other, read like a page; many: how many of them, 0 for all;
+/// rate: how many a second. once: stops at the last one, else it begins again. since: the scene's time when it began, see Words.play. It runs on the graphics
+/// card by itself: a panel that plays costs no more than one that does not.
+@derive(Copy)
+pub struct Strip { pub across: u32, pub down: u32, pub many: u32 = 0, pub rate: f32 = 12.0, pub once: bool = false, pub since: f32 = 0.0 }
 /// A panel: a backing, a button, an icon, a bar of health, all in one. wide, tall, round: how large, and how round its corners are, in points or metres. The label's
 /// colour and cover are its own; with an icon they tint that: white leaves it as it is.
 /// icon: which picture, from Words.icon. slice: so many dots of the picture's rim keep their size while the rest stretches, for frames; thick: how wide the rim
 /// then is, 0 for a point a dot. clip: what belongs to it, see join, is seen only inside of it. long: how tall all of that is; if taller than the panel, the wheel and
-/// a drag move it, `scroll` says how far. fill: how much of it is there, 0 to 1; the rest is `empty`, times the icon if there is one.
-@derive(Copy)
-pub struct Panel { pub wide: f32, pub tall: f32, pub round: f32 = 0.0, pub icon: Option<u32> = Option<u32>.None, pub slice: f32 = 0.0, pub thick: f32 = 0.0, pub fill: f32 = 1.0, pub way: Way = Way.Right, pub empty: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub empty_cover: f32 = 0.6, pub clip: bool = false, pub long: f32 = 0.0, pub scroll: f32 = 0.0 }
+/// a drag move it, `scroll` says how far. strip: the icon is a sheet of pictures and plays; such a one has no `slice`. fill: how much of it is there, 0 to 1; the rest is `empty`, times the icon if there is one.
+pub struct Panel { pub wide: f32, pub tall: f32, pub round: f32 = 0.0, pub icon: Option<u32> = Option<u32>.None, pub strip: Option<Strip> = Option<Strip>.None, pub slice: f32 = 0.0, pub thick: f32 = 0.0, pub fill: f32 = 1.0, pub way: Way = Way.Right, pub empty: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub empty_cover: f32 = 0.6, pub clip: bool = false, pub long: f32 = 0.0, pub scroll: f32 = 0.0 }
 
 /// How a label stands. Screen: at a place of the picture. Over: at a place in the world, always as large on the screen. Facing: in the world, turned to the camera.
 /// Upright: the same, but it only turns round and never leans. Sign: in the world, turned as `turn` says.
@@ -181,7 +185,7 @@ pub fn Words.add_panel(mut w: Words, move like: Text, pane: Panel) -> u64 { w.pu
 priv const NO_PANEL: Panel = Panel { wide: 0.0, tall: 0.0 }
 priv fn Words.put_label(mut w: Words, move like: Text, text: str, pane: Panel) -> u64 {
     let place = like.at
-    let q = Label { like, text: text.clone(), pane, marks: [], tones: [], first: NONE, place, stale: 2, on: true, turn: 0, leash: .None, kind: 0, copy: 0, bone: 0, there: true, long: 0.0, tall: 0.0, lead: NONE, crew: [], clipped: false }
+    let q = Label { like, text: text.clone(), pane: pane.clone(), marks: [], tones: [], first: NONE, place, stale: 2, on: true, turn: 0, leash: .None, kind: 0, copy: 0, bone: 0, there: true, long: 0.0, tall: 0.0, lead: NONE, crew: [], clipped: false }
     w.changed = 2
     if w.free.len() > 0 {
         let i = (w.free.pop() ?? 0).to_u64()
@@ -276,6 +280,17 @@ priv fn Words.list_round(w: Words, i: u64) -> Option<u64> {
         k = w.list[k].lead.to_u64()
     }
     .None
+}
+/// Has a panel's icon play, or stand as one picture again with .None.
+pub fn Words.set_strip(mut w: Words, id: u64, v: Option<Strip>) {
+    if w.find(id) is .Some(i) {
+        w.list[i].pane.strip = v
+        w.touch(i, 1)
+    }
+}
+/// Begins a strip anew at `now`, the scene's time: an explosion, a flash on a button.
+pub fn Words.play(mut w: Words, id: u64, now: f32) {
+    if w.find(id) is .Some(i) { if w.list[i].pane.strip is .Some(v) { w.set_strip(id, .Some(Strip { since: now, ..v })) } }
 }
 pub fn Words.set_icon(mut w: Words, id: u64, v: Option<u32>) {
     if w.find(id) is .Some(i) {
@@ -889,7 +904,13 @@ priv fn Words.put_tones(mut w: Words, i: u64) {
         let there = sign.to_u64() < w.fonts.icons.len()
         w.row(k, v3(if there { sign.to_f32() + 1.0 } else { 0.0 }, match q.way { .Right => 0.0, .Up => 1.0, .Round => 2.0 }, q.fill), if q.thick > 0.0 { q.thick } else { q.slice })
         w.row(k + 4, q.empty, q.empty_cover * a.cover)
-        w.row(k + 8, if there { v3(q.slice / w.fonts.dots[sign.to_u64()][0], q.slice / w.fonts.dots[sign.to_u64()][1], 0.0) } else { v3(0.0, 0.0, 0.0) }, 0.0)
+        if there && q.strip is .Some(v) {
+            // below 0 the first number says that it plays, and how fast; the third holds how many across, down and in all
+            let across = std.num.clamp(v.across, 1u32, 64u32)
+            let down = std.num.clamp(v.down, 1u32, 64u32)
+            let many = if v.many == 0 { across * down } else { std.num.min(v.many, across * down) }
+            w.row(k + 8, v3(0.0 - std.f32.max(v.rate, 0.001), v.since, (across - 1 + (down - 1) * 64 + (many - 1) * 4096).to_f32()), if v.once { 1.0 } else { 0.0 })
+        } else { w.row(k + 8, if there { v3(q.slice / w.fonts.dots[sign.to_u64()][0], q.slice / w.fonts.dots[sign.to_u64()][1], 0.0) } else { v3(0.0, 0.0, 0.0) }, 0.0) }
         k += BLOCK
     }
     if a.clipped { w.row(k, v3(a.clip[0], a.clip[1], a.clip[2]), a.clip[3]) }
@@ -1359,8 +1380,14 @@ fn written(i: Out) -> vec4f {
                 if (more.z <= 0.0) { part = 0.0; } c = mix(vec4f(left.rgb, 1.0) * left.w, c, part);
             }
             if (more.x > 0.5) {
-                let place = shapes[(ICONS + u32(more.x) - 1u) * 2u + 1u]; let s = W[b + 8u].xy; var x = vec2f(u.x, 1.0 / pane.x); var y = vec2f(u.y, 1.0 / pane.y); if (s.x > 0.0) { x = sliced(u.x * pane.x, pane.x, s.x, more.w); y = sliced(u.y * pane.y, pane.y, s.y, more.w); }
-                let g = vec2f(x.y, y.y) * place.zw; c *= icon_at(vec2f(fract(place.x), place.y) + vec2f(x.x, y.x) * place.zw, u32(place.x), ax * g, ay * g);
+                let place = shapes[(ICONS + u32(more.x) - 1u) * 2u + 1u]; let play_ = W[b + 8u]; let s = play_.xy; var x = vec2f(u.x, 1.0 / pane.x); var y = vec2f(u.y, 1.0 / pane.y); if (s.x > 0.0) { x = sliced(u.x * pane.x, pane.x, s.x, more.w); y = sliced(u.y * pane.y, pane.y, s.y, more.w); }
+                var u0 = vec2f(x.x, y.x);
+                if (s.x < 0.0) {
+                    let n = u32(play_.z); let grid = vec2f(f32(n % 64u) + 1.0, f32((n / 64u) % 64u) + 1.0); let many = f32(n / 4096u) + 1.0; let gone = max(floor((F.eye.w - s.y) * -s.x), 0.0); let k = select(gone - floor(gone / many) * many, min(gone, many - 1.0), play_.w > 0.5);
+                    // half a dot from the side, or the pictures beside it shine in
+                    let rim = min(max(0.5 * grid / (vec2f(textureDimensions(icons)) * place.zw), 0.5 * dot_ / pane.xy), vec2f(0.5)); u0 = (vec2f(k - floor(k / grid.x) * grid.x, floor(k / grid.x)) + clamp(u, rim, 1.0 - rim)) / grid; x.y /= grid.x; y.y /= grid.y;
+                }
+                let g = vec2f(x.y, y.y) * place.zw; c *= icon_at(vec2f(fract(place.x), place.y) + u0 * place.zw, u32(place.x), ax * g, ay * g);
             }
         }
         if (rim.w <= 0.0) { return c * inner; }
