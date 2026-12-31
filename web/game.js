@@ -3,7 +3,9 @@
 //   x, y: which way to go, -1 to 1, from WASD, the arrows, the left stick or a finger's drag. aimX, aimY: the pointer, -1 to 1, right and up.
 //   lookX, lookY: how far the mouse (once caught, see `lock`), the right stick or a second finger has gone since the last frame, in thousandths of the window's height.
 //   held, pressed: buttons that are down, and those that went down since the last frame, see BUTTONS. Add them up.
-// and, if it has words to show, <app>_words(h, text) -> how many bytes: whatever it writes there is handed to `words` when it changes.
+// and, for buttons and the like in the picture, <app>_point(h, x, y, held, wheel) -> whether a label has the pointer, for `Scene.point`, and <app>_key(h, what, key) -> whether one took the
+// key, for `Words.key`: what is 0 for down, 1 for up, 2 for a typed character. What a label took the game does not hear of.
+// and, if it has words for the page itself to show (text in the picture is scene.words), <app>_words(h, text) -> how many bytes: whatever it writes there is handed to `words` when it changes.
 // and, for sound, what web/sound.js asks for and <app>_heard(h, rows) -> how many numbers of Ear.rows it wrote.
 import { play } from './bob.js';
 import { listen } from './sound.js';
@@ -18,13 +20,15 @@ export async function run(canvas, wasm, app, args = [], { sharp = 2, lock = fals
   const game = await play(canvas, wasm, app, args, more), { x, h } = game, down = new Set(), fingers = new Map(); let mouse = 0, aim = [0, 0], look = [0, 0], tapped = 0, was = 0;
   // the graphics card can be taken away, by a new driver or a laptop going to sleep: begin again
   game.dev.lost.then(e => { if (e.reason !== 'destroyed') location.reload(); });
-  addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (KEYS[e.code] || WAYS[e.code]) e.preventDefault(); if (!e.repeat) { down.add(e.code); tapped |= KEYS[e.code] ?? 0; } });
-  addEventListener('keyup', e => down.delete(e.code)); addEventListener('blur', () => { down.clear(); mouse = 0; fingers.clear(); });
+  addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; let taken = x[app + '_key']?.(h, 0, e.keyCode) ?? 0; if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) taken |= x[app + '_key']?.(h, 2, e.key.codePointAt(0)) ?? 0; if (taken) return e.preventDefault(); if (KEYS[e.code] || WAYS[e.code]) e.preventDefault(); if (!e.repeat) { down.add(e.code); tapped |= KEYS[e.code] ?? 0; } });
+  addEventListener('keyup', e => { down.delete(e.code); x[app + '_key']?.(h, 1, e.keyCode); }); if (x[app + '_point']) canvas.addEventListener('wheel', e => { e.preventDefault(); tell(e, e.buttons & 3, -e.deltaY / 100); }, { passive: false }); addEventListener('blur', () => { down.clear(); mouse = 0; fingers.clear(); });
   const at = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2]; };
+  // a pointer that went down on a label is that label's until it goes up
+  let owned = null; const tell = (e, held, wheel = 0) => document.pointerLockElement ? 0 : x[app + '_point']?.(h, ...at(e), held, wheel) ?? 0, gone = () => x[app + '_point']?.(h, 9, 9, 0, 0);
   canvas.style.touchAction = 'none'; canvas.addEventListener('contextmenu', e => e.preventDefault());
-  canvas.addEventListener('pointerdown', e => { aim = at(e); if (e.pointerType === 'touch') { fingers.set(e.pointerId, { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, left: e.clientX < innerWidth / 2 }); if (e.clientX >= innerWidth / 2) tapped |= 1; } else { const b = e.button === 2 ? 2 : 1; mouse |= b; tapped |= b; if (lock && !document.pointerLockElement) canvas.requestPointerLock(); } });
-  addEventListener('pointermove', e => { const f = fingers.get(e.pointerId); if (f) { if (!f.left) { look[0] += (e.clientX - f.x) / innerHeight * 1000; look[1] -= (e.clientY - f.y) / innerHeight * 1000; aim = at(e); } f.x = e.clientX; f.y = e.clientY; } else { aim = at(e); if (document.pointerLockElement) { look[0] += e.movementX / innerHeight * 1000; look[1] -= e.movementY / innerHeight * 1000; } } });
-  const up = e => { if (!fingers.delete(e.pointerId)) mouse &= ~(e.button === 2 ? 2 : 1); }; addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  canvas.addEventListener('pointerdown', e => { if (owned === null || owned === e.pointerId) { if (tell(e, e.buttons & 3)) { owned = e.pointerId; return; } if (e.pointerType === 'touch') gone(); } aim = at(e); if (e.pointerType === 'touch') { fingers.set(e.pointerId, { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, left: e.clientX < innerWidth / 2 }); if (e.clientX >= innerWidth / 2) tapped |= 1; } else { const b = e.button === 2 ? 2 : 1; mouse |= b; tapped |= b; if (lock && !document.pointerLockElement) canvas.requestPointerLock(); } });
+  addEventListener('pointermove', e => { if (owned === e.pointerId || owned === null && e.pointerType !== 'touch') tell(e, e.buttons & 3); if (owned === e.pointerId) return; const f = fingers.get(e.pointerId); if (f) { if (!f.left) { look[0] += (e.clientX - f.x) / innerHeight * 1000; look[1] -= (e.clientY - f.y) / innerHeight * 1000; aim = at(e); } f.x = e.clientX; f.y = e.clientY; } else { aim = at(e); if (document.pointerLockElement) { look[0] += e.movementX / innerHeight * 1000; look[1] -= e.movementY / innerHeight * 1000; } } });
+  const up = e => { if (owned === e.pointerId) { tell(e, e.buttons & 3); if (e.buttons & 3) return; owned = null; if (e.pointerType === 'touch') gone(); return; } if (owned === null && e.pointerType !== 'touch') tell(e, e.buttons & 3); if (!fingers.delete(e.pointerId)) mouse &= ~(e.button === 2 ? 2 : 1); }; addEventListener('pointerup', up); addEventListener('pointercancel', up);
   const room = words && x[app + '_words'] ? x.blood_alloc(4096, 16) >>> 0 : 0; let shown = null, start = null;
   const input = () => {
     let gx = 0, gy = 0, held = mouse; for (const k of down) { held |= KEYS[k] ?? 0; const w = WAYS[k]; if (w) { gx += w[0]; gy += w[1]; } }

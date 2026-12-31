@@ -1,0 +1,32 @@
+namespace bob
+
+test "a view comes before the picture, as often as it was asked for, and leaves the camera and the clock alone" {
+    let s = Scene.new()
+    let k = s.thing_of_test()
+    let eye = s.camera.eye
+    let (i, picture) = s.view("map", 256, 128, Camera { eye: v3(0.0, 50.0, 0.0), ahead: v3(0.0, -1.0, 0.01), fov: 0.9, near: 0.3, far: 200.0 }, 2)
+    let text = s.start().to_str() ?? ""
+    assert picture.format == "live" && text.contains("\"views\":[\"map\"]")
+    let cmd: Vec<u32> = Vec.filled(65536, 0)
+    let data: Vec<f32> = Vec.filled(400_000, 0.0)
+    let seen: Vec<bool> = []
+    for n in 0u64..6 {
+        let _ = s.frame(n.to_f32() * 0.1, 1.5, mut cmd, mut data)
+        while cmd[0] == 19 {
+            seen.push(true)
+            assert cmd[1] == 0 && s.camera.eye.sub(eye).size() == 0.0 && s.crowds[k].list.len() == 1
+            let _ = s.frame(n.to_f32() * 0.1, 1.5, mut cmd, mut data)
+        }
+        seen.push(false)
+        assert s.time == n.to_f32() * 0.1
+    }
+    assert seen == [false, false, true, false, false, true, false, false]
+    s.views[i].on = false
+    let _ = s.frame(0.6, 1.5, mut cmd, mut data)
+    assert cmd[0] != 19
+}
+pub fn Scene.thing_of_test(mut s: Scene) -> u64 {
+    let c = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), s.material(plain()), 1, .Moving, true)
+    s.crowds[c].list.push(Inst { x: 0.0, y: 0.5, z: 0.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.5 })
+    c
+}

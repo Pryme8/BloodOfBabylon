@@ -96,7 +96,7 @@ pub fn Scene.light_step(mut s: Scene, wide: f32, mut cmd: [u32], mut data: [f32]
     if s.lights.room == 0 { return }
     s.lights.look(s.camera, wide)
     let dark = s.lights.shadows > 0
-    if dark { s.dark_step(mut cmd, mut data, mut at) }
+    if dark && s.glance == .None { s.dark_step(mut cmd, mut data, mut at) }
     let n = s.lights.drawn
     let buffer = light_place(s)
     if n == 0 {

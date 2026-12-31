@@ -1,7 +1,7 @@
 namespace starter
 
 test "running into a light scores, and the third brings a foe that ends the game" {
-    let g = new_game([], "", [])
+    let g = new_game([], "", [], [])
     for n in 0u32..3 {
         g.at = g.lights[0]
         g.step(0.008)
@@ -19,7 +19,7 @@ test "running into a light scores, and the third brings a foe that ends the game
 }
 
 test "a jump goes up, comes down, and stays inside the field" {
-    let g = new_game([], "", [])
+    let g = new_game([], "", [], [])
     g.lights = []
     g.input = Input { x: 1.0, y: 0.0, held: 0, pressed: JUMP }
     g.step(0.008)
@@ -42,5 +42,42 @@ test "every sound is heard: loud enough, never past full, and silent again at it
         let top: f32 = 0.0
         for v in out { top = std.f32.max(top, std.f32.abs(v)) }
         assert top > 0.1 && top <= 1.0 && std.f32.abs(out[47990]) < 0.001 && std.f32.abs(out[95990]) < 0.001
+    }
+}
+
+test "a gathered light lets a number fly up, and it goes away again" {
+    let g = new_game([], "", [], [])
+    g.at = g.lights[0]
+    g.step(0.008)
+    assert g.flying.len() == 1 && g.scene.words.has(g.flying[0].label)
+    let label = g.flying[0].label
+    g.show(0.008)
+    assert g.scene.words.text(g.points) == "1"
+    g.time = 2.0
+    g.show(0.008)
+    assert g.flying.len() == 0 && !g.scene.words.has(label)
+}
+
+test "a click on the button begins again, and only once the game is over" {
+    // a file of one font without a single letter: panels need none
+    let font: Vec<u8> = Vec.filled(96, 0)
+    let at: u64 = 0
+    for b in [0x42u8, 0x4f, 0x42, 0x46] {
+        font[at] = b
+        at += 1
+    }
+    font[16] = 1
+    font[20] = 96
+    let g = new_game([], "", [], font)
+    let cmd: Vec<u32> = Vec.filled(65536, 0)
+    let data: Vec<f32> = Vec.filled(2_000_000, 0.0)
+    for over in [false, true] {
+        g.over = over
+        g.show(0.0)
+        let _ = g.scene.frame(1.0, 1.5, mut cmd, mut data)
+        let on = g.scene.point(0.0, -0.64, 1, 0.0)
+        assert on == over && g.scene.point(0.0, -0.64, 0, 0.0) == over
+        g.buttons()
+        assert !g.over
     }
 }

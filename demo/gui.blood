@@ -1,0 +1,111 @@
+/// What a game shows its player: over every box a name, a skull and a bar of health, which follow it; a row of slots that cool down; a button, a slider and a line to
+/// type in. A click on a box's bar hits it. All of it is one draw.
+namespace demo
+
+@derive(Copy)
+pub struct Foe { bar: u64, back: u64, health: f32 }
+@derive(Copy)
+pub struct Slot { icon: u64, since: f32 }
+pub struct Gui { pub on: bool, pub box: u64 = 0, pub foes: Vec<Foe> = [], pub slots: Vec<Slot> = [], pub button: u64 = 0, pub said: u64 = 0, pub track: u64 = 0, pub knob: u64 = 0, pub line: u64 = 0, pub typed: u64 = 0, pub name: str = "", pub hits: u32 = 0, pub fast: f32 = 0.5, pub clock: f32 = 0.0, pub last: f32 = 0.0 }
+
+priv const DARK: bob.V3 = bob.V3 { x: 0.04, y: 0.05, z: 0.08 }
+priv const LIME: bob.V3 = bob.V3 { x: 0.35, y: 0.85, z: 0.35 }
+
+pub fn serve(mut s: bob.Scene, file: [u8], count: u64) -> Night {
+    s.fonts(try { bob.Fonts.read(file)? } catch { bob.NoFont { .. } => return Night.none() })
+    s.words.letters = 2048 + count * 16
+    s.words.tones = 256 + count * 8
+    s.sun.colour = bob.v3(1.0, 0.9, 0.8)
+    s.air = bob.Air { sky: bob.v3(0.10, 0.13, 0.20), ground: bob.v3(0.03, 0.03, 0.03), low: bob.v3(0.10, 0.12, 0.17), high: bob.v3(0.03, 0.05, 0.10), thick: 0.004, exposure: 1.0 }
+    s.sun.reach = 30.0
+    let plain = s.material(bob.plain())
+    let floor = s.crowd(s.mesh(bob.block(400.0, 0.2, 400.0)), plain, 1, .Still, false)
+    s.crowds[floor].list.push(bob.Inst { x: 0.0, y: -0.1, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.10, b: 0.11, c: 0.13, d: 0.8 })
+    let box = s.crowd(s.mesh(bob.capsule(0.35, 1.4, 20)), plain, count, .Moving, true)
+    let g = Gui { on: true, box }
+    let skull = s.words.icon("skull")
+    for i in 0..count {
+        s.crowds[box].list.push(bob.Inst { x: 0.0, y: 0.7, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.5, b: 0.14, c: 0.12, d: 0.5 })
+        // the backing leads: the others stand on it and count from its place
+        let back = s.words.add_panel(bob.Text { off: bob.v3(0.0, 0.95, 0.0), reach: 70.0, colour: DARK, cover: 0.7, live: true, ..bob.over(bob.v3(0.0, 0.0, 0.0), 1.0) }, bob.Panel { wide: 150.0, tall: 42.0, round: 8.0 })
+        s.words.follow_crowd(back, box, i)
+        let sign = s.words.add_panel(bob.Text { dx: -56.0, dy: -7.0, layer: 1, ..bob.over(bob.v3(0.0, 0.0, 0.0), 1.0) }, bob.Panel { wide: 28.0, tall: 28.0, icon: skull })
+        let name = s.words.add(bob.Text { dx: -36.0, dy: -18.0, side: 0.0, layer: 1, ..bob.over(bob.v3(0.0, 0.0, 0.0), 18.0) }, "<b>Foe</b> <color=gold>${i + 1}</color>")
+        let bar = s.words.add_panel(bob.Text { dx: -36.0, dy: -7.0, side: 0.0, layer: 1, colour: LIME, ..bob.over(bob.v3(0.0, 0.0, 0.0), 1.0) }, bob.Panel { wide: 104.0, tall: 10.0, round: 5.0, empty: bob.v3(0.35, 0.05, 0.05), empty_cover: 1.0 })
+        for q in [sign, name, bar] { s.words.join(q, back) }
+        g.foes.push(Foe { bar, back, health: 1.0 })
+    }
+    // the slots, in a frame whose corners keep their size
+    let shelf = s.words.add_panel(bob.Text { dy: -24.0, ..bob.on_screen(0.5, 1.0, 1.0) }, bob.Panel { wide: 5.0 * 84.0 + 28.0, tall: 108.0, icon: s.words.icon("frame"), slice: 20.0 })
+    for i in 0u64..5 {
+        let icon = s.words.add_panel(bob.Text { dx: (i.to_f32() - 2.0) * 84.0, dy: -18.0, layer: 1, live: true, ..bob.on_screen(0.5, 1.0, 1.0) }, bob.Panel { wide: 72.0, tall: 72.0, round: 12.0, icon: s.words.icon(if i % 2 == 0 { "sword" } else { "heart" }), way: .Round, empty: bob.v3(0.35, 0.35, 0.4), empty_cover: 0.8 })
+        let key = s.words.add(bob.Text { dx: (i.to_f32() - 2.0) * 84.0 + 28.0, dy: -16.0, bold: true, edge: 0.12, layer: 2, ..bob.on_screen(0.5, 1.0, 22.0) }, "${i + 1}")
+        s.words.join(icon, shelf)
+        s.words.join(key, shelf)
+        g.slots.push(Slot { icon, since: -100.0 })
+    }
+    g.button = s.words.add_panel(bob.Text { dx: 28.0, dy: 28.0, colour: bob.v3(0.16, 0.32, 0.62), edge: 2.0, edge_colour: bob.v3(0.5, 0.7, 1.0), live: true, ..bob.on_screen(0.0, 0.0, 1.0) }, bob.Panel { wide: 260.0, tall: 64.0, round: 14.0 })
+    let label = s.words.add(bob.Text { dx: 130.0, dy: 32.0, side: 0.5, drop: 0.5, layer: 1, ..bob.on_screen(0.0, 0.0, 30.0) }, "<icon=sword> <b>Hit everyone</b>")
+    s.words.join(label, g.button)
+    g.said = s.words.add(bob.Text { dx: 28.0, dy: 212.0, wide: 420.0, ..bob.on_screen(0.0, 0.0, 26.0) }, "<icon=heart> Pictures stand <icon=skull> in a text, too")
+    g.track = s.words.add_panel(bob.Text { dx: 28.0, dy: 116.0, colour: bob.v3(0.5, 0.7, 1.0), live: true, ..bob.on_screen(0.0, 0.0, 1.0) }, bob.Panel { wide: 260.0, tall: 18.0, round: 9.0, fill: 0.5, empty: bob.v3(0.1, 0.12, 0.2), empty_cover: 0.9 })
+    g.knob = s.words.add_panel(bob.Text { dx: 130.0, dy: 9.0, side: 0.5, drop: 0.5, layer: 1, edge: 2.0, edge_colour: DARK, ..bob.on_screen(0.0, 0.0, 1.0) }, bob.Panel { wide: 28.0, tall: 28.0, round: 14.0 })
+    s.words.join(g.knob, g.track)
+    g.line = s.words.add_panel(bob.Text { dx: 28.0, dy: 152.0, colour: DARK, cover: 0.85, edge: 2.0, edge_colour: bob.v3(0.3, 0.35, 0.5), live: true, ..bob.on_screen(0.0, 0.0, 1.0) }, bob.Panel { wide: 260.0, tall: 46.0, round: 8.0 })
+    g.typed = s.words.add(bob.Text { dx: 12.0, dy: 23.0, drop: 0.5, layer: 1, ..bob.on_screen(0.0, 0.0, 26.0) }, "<cover=0.5>type a name</cover>")
+    s.words.join(g.typed, g.line)
+    let o = bob.Orbit.new(bob.v3(0.0, 1.0, 0.0), 13.0)
+    o.tilt = 0.4
+    Night { on: true, orbit: o, last: 0.0, swings: false, gui: g }
+}
+
+pub fn Gui.step(mut g: Gui, mut s: bob.Scene, t: f32) {
+    if !g.on { return }
+    g.clock += (t - g.last) * g.fast
+    g.last = t
+    let n = g.foes.len()
+    for i in 0..n {
+        let (x, z) = std.f32.sin_cos(g.clock * 0.4 + i.to_f32() * 2.399963)
+        let far = 1.5 + (i.to_f32()).sqrt() * 1.5
+        s.crowds[g.box].list[i].x = x * far
+        s.crowds[g.box].list[i].z = z * far
+    }
+    for e in s.words.events.clone() {
+        if e.label == g.button {
+            if e.what == .In { s.words.set_colour(g.button, bob.v3(0.24, 0.45, 0.85)) }
+            if e.what == .Out { s.words.set_colour(g.button, bob.v3(0.16, 0.32, 0.62)) }
+            if e.what == .Down { s.words.set_shift(g.button, 28.0, 31.0) }
+            if e.what == .Up { s.words.set_shift(g.button, 28.0, 28.0) }
+            if e.what == .Click { for i in 0..n { g.hit(mut s, i) } }
+        } else if e.label == g.track {
+            if e.what == .Down || (e.what == .Move && e.button == 1) {
+                g.fast = std.f32.clamp(e.x, 0.0, 1.0)
+                s.words.set_fill(g.track, g.fast)
+                s.words.set_shift(g.knob, g.fast * 260.0, 9.0)
+            }
+        } else if e.label == g.line {
+            if e.what == .Focus { s.words.set_edge_colour(g.line, bob.v3(0.5, 0.8, 1.0)) }
+            if e.what == .Blur { s.words.set_edge_colour(g.line, bob.v3(0.3, 0.35, 0.5)) }
+            if e.what == .Typed && g.name.len() < 18 { g.name.push(e.letter()) }
+            // the key that takes a letter back
+            if e.what == .KeyDown && e.key == 8 && g.name.len() > 0 {
+                let end = g.name.len() - 1
+                while end > 0 && g.name.byte(end) & 0xc0 == 0x80 { end -= 1 }
+                g.name = g.name[0..end].clone()
+            }
+            s.words.set_text(g.typed, if s.words.focus() is .Some(_) { "${bob.untagged(g.name)}<color=cyan>|</color>" } else if g.name.len() == 0 { "<cover=0.5>type a name</cover>" } else { bob.untagged(g.name) })
+        } else if e.what == .Click {
+            for i in 0..g.slots.len() { if g.slots[i].icon == e.label && t - g.slots[i].since > 3.0 { g.slots[i].since = t } }
+            for i in 0..n { if g.foes[i].back == e.label { g.hit(mut s, i) } }
+        }
+    }
+    for q in g.slots { s.words.set_fill(q.icon, std.f32.min((t - q.since) / 3.0, 1.0)) }
+}
+priv fn Gui.hit(mut g: Gui, mut s: bob.Scene, i: u64) {
+    g.hits += 1
+    g.foes[i].health = if g.foes[i].health <= 0.11 { 1.0 } else { g.foes[i].health - 0.1 }
+    let h = g.foes[i].health
+    s.words.set_fill(g.foes[i].bar, h)
+    s.words.set_colour(g.foes[i].bar, if h > 0.5 { LIME } else if h > 0.25 { bob.v3(0.95, 0.75, 0.2) } else { bob.v3(0.95, 0.25, 0.2) })
+    s.words.set_text(g.said, "<icon=skull> <b>${g.hits}</b> hits")
+}

@@ -350,6 +350,8 @@ pub fn Actor.add_part(mut o: Actor, mut m: Model, d: ModelFile, b: [u8], data: u
         }
         let joints = if q.skin is .Some(_) { d.numbers_if(data, p.attributes.JOINTS_0) } else { Option<Numbers>.None }
         let shares = if q.skin is .Some(_) { d.numbers_if(data, p.attributes.WEIGHTS_0) } else { Option<Numbers>.None }
+        let joints_too = if q.skin is .Some(_) { d.numbers_if(data, p.attributes.JOINTS_1) } else { Option<Numbers>.None }
+        let shares_too = if q.skin is .Some(_) { d.numbers_if(data, p.attributes.WEIGHTS_1) } else { Option<Numbers>.None }
         for i in 0..n {
             let c = if from.len() > 0 { from[i].to_u64() } else { i }
             let bones: [u32; 4] = [place[q.bones[0]].to_u32(), 0, 0, 0]
@@ -361,6 +363,17 @@ pub fn Actor.add_part(mut o: Actor, mut m: Model, d: ModelFile, b: [u8], data: u
                     sum += much[h]
                     if much[h] > 0.0 { bones[h] = place[q.bones[j.get(b, c, h).to_u64()]].to_u32() }
                 }
+                // of eight bones the four that pull hardest stay: the others would cost every corner twice the reading and are hardly seen
+                if joints_too is .Some(k) { if shares_too is .Some(x) { for h in 0u64..4 {
+                    let more = x.get(b, c, h)
+                    let least: u64 = 0
+                    for l in 1u64..4 { if much[l] < much[least] { least = l } }
+                    if more > much[least] {
+                        much[least] = more
+                        bones[least] = place[q.bones[k.get(b, c, h).to_u64()]].to_u32()
+                    }
+                    sum += more
+                } } }
                 if sum <= 0.0 { much = [1.0, 0.0, 0.0, 0.0] }
             } }
             o.parts[to].ties.push(tie(bones, much))
@@ -388,6 +401,13 @@ priv fn named(names: [str], name: str) -> Option<u64> {
 pub fn Actor.clip(o: Actor, name: str) -> Option<u32> { if named(o.moves, name) is .Some(i) { .Some(i.to_u32()) } else { .None } }
 pub fn Actor.bone(o: Actor, name: str) -> Option<u64> { named(o.bones, name) }
 pub fn Actor.face(o: Actor, name: str) -> Option<u64> { named(o.faces, name) }
+/// A new move: `base` with what `extra` does added to it, see Body.added. Both by name; None if there is no such move.
+pub fn Actor.added(mut o: Actor, name: str, base: str, extra: str, much: f32, from: Option<u64>) -> Option<u32> {
+    let a = if o.clip(base) is .Some(v) { v } else { return .None }
+    let e = if o.clip(extra) is .Some(v) { v } else { return .None }
+    o.moves.push(name.clone())
+    .Some(o.body.added(a, e, much, from))
+}
 /// This move ends where it ends and does not start over: a jump, a fall.
 pub fn Actor.once(mut o: Actor, clip: u32) { o.body.clips[clip.to_u64()].loops = false }
 

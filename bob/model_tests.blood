@@ -13,10 +13,11 @@ priv fn packed(text: str, numbers: [f32]) -> Vec<u8> {
     o
 }
 /// One triangle that looks along the file's +z, with normals and places in a picture. nodes, more: the rest of the text.
-priv fn one_face(nodes: str, more: str, normals: bool) -> Vec<u8> {
+priv fn one_face(nodes: str, more: str, normals: bool) -> Vec<u8> { face_with(nodes, more, normals, "") }
+priv fn face_with(nodes: str, more: str, normals: bool, face: str) -> Vec<u8> {
     let numbers: Vec<f32> = [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.5, 1.0, 0.0, 0.25]
     let has = if normals { ",\"NORMAL\":1" } else { "" }
-    packed("{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[$nodes],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":2$has},\"material\":0}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24}]$more}", numbers)
+    packed("{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[$nodes],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":2$has},\"material\":0$face}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24}]$more}", numbers)
 }
 priv const BARE: str = ",\"materials\":[{}]"
 
@@ -111,4 +112,30 @@ test "a copy that leaves makes room for the next, at once and when thinned" {
         assert s.crowds[p.crowds[0]].list[a].scale < 0.0 && s.crowds[p.crowds[0]].list[b].scale == 1.0
         assert p.stand(mut s, q) == a && p.copies == 2 && s.crowds[p.crowds[0]].list[a].scale == 1.0
     }
+}
+
+test "a layer is in the shader only of a surface that asks for it" {
+    let plain_ = Model.read(one_face("{\"mesh\":0}", ",\"materials\":[{}]", true), "a.glb")?.paints[0].material.wgsl.clone()
+    assert !plain_.contains("var<private>") && layered(LIT.clone(), plain_) == LIT
+    let all = ",\"materials\":[{\"extensions\":{\"KHR_materials_clearcoat\":{\"clearcoatFactor\":1,\"clearcoatTexture\":{\"index\":0}},\"KHR_materials_sheen\":{\"sheenColorFactor\":[1,0,0]},\"KHR_materials_anisotropy\":{\"anisotropyStrength\":0.5},\"KHR_materials_iridescence\":{\"iridescenceFactor\":1},\"KHR_materials_specular\":{\"specularColorFactor\":[1,0.5,0]}}}],\"textures\":[{\"source\":0}],\"images\":[{\"uri\":\"a.png\"}]"
+    let q = Model.read(one_face("{\"mesh\":0}", all, true), "a.glb")?.paints[0].material.clone()
+    assert q.pictures.len() == 1
+    // which of them is missing, one digit each
+    let missing: u64 = 0
+    for word in ["coat = vec2f(1.0 * textureSample(picture0", "fuzz = vec4f(vec3f(1.0, 0.0, 0.0)", "grain = vec4f(along_from(", "shimmer = vec3f(1.0, ", "tone = min("] { missing = missing * 10 + (if q.wgsl.contains(word) { 0 } else { 1 }) }
+    assert missing == 0
+    for how in [Cover.Solid, Cover.Glass] {
+        let lit = layered(lit_for(Sheer { how, both: false }), q.wgsl)
+        for word in ["mix(tone,", "shimmered(mix(", "gloss(cl", "cloth(nh", "cross(y, e)", "return Lit("] { assert lit.contains(word) }
+        assert lit.contains("k.glow * some") == (how == .Glass)
+    }
+}
+
+test "a model puts on the look it is asked for" {
+    let file = face_with("{\"mesh\":0}", ",\"materials\":[{},{},{}],\"extensions\":{\"KHR_materials_variants\":{\"variants\":[{\"name\":\"day\"},{\"name\":\"night\"}]}}", true, ",\"extensions\":{\"KHR_materials_variants\":{\"mappings\":[{\"material\":1,\"variants\":[0]},{\"material\":2,\"variants\":[1]}]}}")
+    let m = Model.read(file, "a.glb")?
+    assert m.variants.len() == 2 && m.variants[1] == "night"
+    let was = m.parts[0].paint
+    assert !m.wear("noon") && m.parts[0].paint == was
+    assert m.wear("night") && m.parts[0].paint == 2
 }

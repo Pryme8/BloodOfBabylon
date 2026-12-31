@@ -81,3 +81,28 @@ test "a scene without bodies has no buffers for them" {
     let s = Scene.new()
     assert s.body_buffers() == 0
 }
+
+test "a move added to another turns each bone further, on the joint where it is by then" {
+    // an upper arm at the origin, a lower arm one metre above it
+    let b = Body.new([Bone { parent: 0, turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }, Bone { parent: 0, turn: NO_TURN, at: v3(0.0, 1.0, 0.0) }])
+    let still = Pose { turn: NO_TURN, at: v3(0.0, 1.0, 0.0) }
+    let round = about(v3(0.0, 0.0, 1.0), 1.0)
+    // one move raises the whole arm, the other bends the elbow
+    let raise = b.clip(1.0, false, [Pose { turn: round, at: v3(0.0, 0.0, 0.0) }, still, Pose { turn: round, at: v3(0.0, 0.0, 0.0) }, still])
+    let bend = b.clip(0.5, false, [Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }, still, Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }, Pose { turn: about(v3(1.0, 0.0, 0.0), 1.2), at: v3(0.0, 1.0, 0.0) }])
+    let both = b.added(raise, bend, 1.0, .None)
+    let c = b.clips[both.to_u64()]
+    assert c.seconds == 1.0 && !c.loops
+    let last = (c.first + c.frames - 1).to_u64()
+    // the hand, two metres up at rest
+    let hand = v3(0.0, 2.0, 0.0)
+    let q = b.skin_at(last, 1)
+    let want = round.rot(v3(0.0, 1.0, 0.0).add(about(v3(1.0, 0.0, 0.0), 1.2).rot(v3(0.0, 1.0, 0.0))))
+    assert q.turn.rot(hand).add(q.at).sub(want).size() < 0.001
+    let start = b.skin_at(c.first.to_u64(), 1)
+    assert start.turn.rot(hand).add(start.at).sub(round.rot(hand)).size() < 0.001
+    // half as much, and none where it may not
+    let half = b.added(raise, bend, 0.5, .Some(1))
+    let h = b.skin_at((b.clips[half.to_u64()].first + b.clips[half.to_u64()].frames - 1).to_u64(), 1)
+    assert h.turn.rot(hand).add(h.at).sub(round.rot(v3(0.0, 1.0, 0.0).add(about(v3(1.0, 0.0, 0.0), 0.6).rot(v3(0.0, 1.0, 0.0))))).size() < 0.02
+}

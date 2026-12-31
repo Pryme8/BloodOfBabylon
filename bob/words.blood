@@ -1,0 +1,1285 @@
+/// Text, and panels to go with it: on the screen, over things, in the world. `scene.words` keeps all of it: the fonts, the one picture their letters
+/// are drawn from, and every label. A label is made once with what it is like, and stays; each of its properties can be read and set at any time by its number:
+/// ```
+/// let score = scene.words.add(bob.Text { bold: true, ..bob.on_screen(0.02, 0.02, 48.0) }, "0")
+/// scene.words.set_text(score, "Got <b>3</b> <color=#ffcc00>gold</color>")
+/// scene.words.set_colour(score, bob.v3(1.0, 0.3, 0.2))
+/// ```
+/// The picture holds how far every dot is from a letter's edge (web/font.js makes it from any fonts), so letters are sharp at any size and an outline costs
+/// nothing more to look up. However many labels there are, in whatever fonts and styles, they are one draw for what lies over the picture and one for what is in
+/// the world. What does not change costs nothing; a new colour or place sends that label's numbers, a new text lays out that label alone.
+///
+/// Tags within a text change how it goes on, until `</b>` and so on, or `</>` for whichever came last. They go over what the label itself says:
+/// `<b>` bold, `<i>` slanted, `<u>` underlined, `<s>` struck out, `<color=#ffcc00>` or by name, see `tint_named`, `<size=1.5>` times as large, `<font=1>` another font,
+/// `<cover=0.5>` seen through, `<edge=#000000>` or `<edge=#000000,0.1>` an outline and how wide, `<icon=heart>` a picture as tall as the font, `<wave>` and `<shake>` move by themselves. `<<` is a plain <, and
+/// what is no tag stays as it is. `untagged` makes safe what a player typed.
+namespace bob
+
+/// One letter: how far to the next, its box from the pen's place, y down, and its place in the picture. All in heights of the font.
+@derive(Copy)
+priv struct Letter { code: u32, wide: f32, left: f32, top: f32, w: f32, h: f32, u: f32, v: f32, uw: f32, vh: f32 }
+/// up, down: how far a line reaches over and under where letters stand. from, count: its letters in the list of all. first: the letters below 256. close: how
+/// much nearer than usual two letters stand.
+priv struct FontFace { up: f32, down: f32, from: u32, count: u32, first: Vec<u32>, close: Vec<f32> }
+/// Every font has four faces: plain, bold, slanted, both. spread: how far from the edge the picture knows about; no outline is wider.
+/// icons: names of the pictures that came along, which stand in `letters` from `signs` on; their size in dots is in `dots`.
+pub struct Fonts { priv picture: Picture, priv icons_from: Picture, pub spread: f32, priv faces: Vec<FontFace>, priv letters: Vec<Letter>, priv signs: u32, pub icons: Vec<str>, priv dots: Vec<[f32; 2]> }
+/// These bytes are no fonts made by web/font.js, or not all of them: how far they made sense.
+@derive(Copy)
+pub struct NoFont { pub at: u64 }
+
+priv const PAIRS: u64 = 128
+priv fn no_fonts() -> Fonts { Fonts { picture: Picture { file: "", format: "r8unorm", size: 0, layers: 0, mips: 0, at: 0 }, icons_from: Picture { file: "", format: "rgba8unorm", size: 0, layers: 0, mips: 0, at: 0 }, spread: 0.0, faces: [], letters: [], signs: 0, icons: [], dots: [] } }
+pub fn Fonts.read(b: [u8]) -> Fonts fails { NoFont } {
+    if b.len() < 80 || word(b, 0) != 0x4642_4f42 { fail NoFont { at: 0 } }
+    let start = word(b, 20).to_u64()
+    if b.len() < start { fail NoFont { at: b.len() } }
+    let name: Vec<u8> = []
+    for i in 64u64..80 { if b[i] != 32 { name.push(b[i]) } }
+    let f = Fonts { picture: Picture { file: std.text.from_utf8(name) ?? "", format: "r8unorm", size: word(b, 4), layers: word(b, 12), mips: word(b, 8), at: start }, icons_from: Picture { file: std.text.from_utf8(name) ?? "", format: "rgba8unorm", size: word(b, 32), layers: word(b, 36), mips: word(b, 40), at: word(b, 44).to_u64() }, spread: std.f32.from_bits(word(b, 24)), faces: [], letters: [], signs: 0, icons: [], dots: [] }
+    let at: u64 = 80
+    for _ in 0..word(b, 16) {
+        if at + 16 > start { fail NoFont { at } }
+        let n = word(b, at + 8).to_u64()
+        let pairs = word(b, at + 12).to_u64()
+        if at + 16 + n * 40 + pairs * 8 > start { fail NoFont { at } }
+        let face = FontFace { up: std.f32.from_bits(word(b, at)), down: std.f32.from_bits(word(b, at + 4)), from: f.letters.len().to_u32(), count: n.to_u32(), first: Vec.filled(256, NONE), close: Vec.filled(PAIRS * PAIRS, 0.0) }
+        at += 16
+        for _ in 0..n {
+            let r: [f32; 9] = [0.0; 9]
+            for k in 0u64..9 { r[k] = std.f32.from_bits(word(b, at + 4 + k * 4)) }
+            let code = word(b, at)
+            if code < 256 { face.first[code.to_u64()] = f.letters.len().to_u32() }
+            f.letters.push(Letter { code, wide: r[0], left: r[1], top: r[2], w: r[3], h: r[4], u: r[5], v: r[6], uw: r[7], vh: r[8] })
+            at += 40
+        }
+        for _ in 0..pairs {
+            let k = word(b, at)
+            face.close[((k >> 16) & 127).to_u64() * PAIRS + (k & 127).to_u64()] = std.f32.from_bits(word(b, at + 4))
+            at += 8
+        }
+        f.faces.push(move face)
+    }
+    f.signs = f.letters.len().to_u32()
+    for _ in 0..word(b, 28) {
+        if at + 64 > start { fail NoFont { at } }
+        let sign: Vec<u8> = []
+        for i in at..at + 32 { sign.push(b[i]) }
+        f.icons.push((std.text.from_utf8(sign) ?? "").trim())
+        let q: [f32; 7] = [0.0; 7]
+        for k in 0u64..7 { q[k] = std.f32.from_bits(word(b, at + 32 + k * 4)) }
+        // in a text it is as tall as the font and stands a little under the line
+        f.letters.push(Letter { code: 0, wide: q[0] + 0.1, left: 0.05, top: -0.84, w: q[0], h: 1.0, u: q[1], v: q[2], uw: q[3], vh: q[4] })
+        f.dots.push([q[5], q[6]])
+        at += 64
+    }
+    f
+}
+/// Which letter stands for a character, or NONE.
+priv fn Fonts.letter(f: Fonts, face: u64, code: u32) -> u32 {
+    if code < 256 { return f.faces[face].first[code.to_u64()] }
+    let a = f.faces[face].from.to_u64()
+    let end = a + f.faces[face].count.to_u64()
+    let b = end
+    while a < b {
+        let m = (a + b) / 2
+        if f.letters[m].code < code { a = m + 1 } else { b = m }
+    }
+    if a < end && f.letters[a].code == code { a.to_u32() } else { NONE }
+}
+
+/// Which way a panel fills: to the right, upwards, or round like a clock's hand.
+@derive(Copy, Eq)
+pub enum Way { Right, Up, Round }
+/// A panel: a backing, a button, an icon, a bar of health, all in one. wide, tall, round: how large, and how round its corners are, in points or metres. The label's
+/// colour and cover are its own; with an icon they tint that: white leaves it as it is.
+/// icon: which picture, from Words.icon. slice: so many dots of the picture's rim keep their size while the rest stretches, for frames; thick: how wide the rim
+/// then is, 0 for a point a dot. fill: how much of it is there, 0 to 1; the rest is `empty`, times the icon if there is one.
+@derive(Copy)
+pub struct Panel { pub wide: f32, pub tall: f32, pub round: f32 = 0.0, pub icon: Option<u32> = Option<u32>.None, pub slice: f32 = 0.0, pub thick: f32 = 0.0, pub fill: f32 = 1.0, pub way: Way = Way.Right, pub empty: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub empty_cover: f32 = 0.6 }
+
+/// How a label stands. Screen: at a place of the picture. Over: at a place in the world, always as large on the screen. Facing: in the world, turned to the camera.
+/// Upright: the same, but it only turns round and never leans. Sign: in the world, turned as `turn` says.
+@derive(Copy, Eq)
+pub enum Stance { Screen, Over, Facing, Upright, Sign }
+
+/// What a label is like; begin with one of on_screen, over, facing, upright, sign and change what you like: `Text { colour: .., ..bob.over(p, 30.0) }`.
+/// at: where. For Screen x and y, 0 to 1 from the left and from the top; else in the world. off: metres from there, for what follows something, see follow.
+/// through: drawn over the finished picture, so nothing hides it; else things in front do. reach: from how far it can be seen, fading out before; 0 for any.
+/// size: height of the font. For Screen and Over that and all else that is long is in points, of which the picture is always 1080 tall; else in metres.
+/// dx, dy: moves it right and down from its place. side: which part of it is at its place, 0 its left edge, 0.5 the middle, 1 the right; its lines keep to that
+/// side too. drop: 0 its top, 1 its bottom. wide: lines break so as to be no longer; 0 for never. line: from line to line, in heights of the font.
+/// colour: 0 to 1 as the screen shows it for what is drawn `through`; else as light, like everything in the world. cover: 0 not there, 1 solid.
+/// edge: an outline that wide, in heights of the font, up to a seventh. soft: how much of it fades, 0 to 1: a glow, or a shadow. font: which of those asked for.
+/// layer: higher ones lie over lower ones, -2000 to 2000; within a group, see join, it counts from the one that leads. Else nearer ones lie over farther ones, and
+/// later ones over earlier ones. shown: false for not now. live: the pointer finds it, see Scene.point.
+pub struct Text {
+    pub stance: Stance, pub at: V3, pub size: f32, pub turn: Turn = Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, pub off: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub through: bool = false, pub reach: f32 = 0.0, pub font: u32 = 0, pub bold: bool = false, pub slant: bool = false
+    pub dx: f32 = 0.0, pub dy: f32 = 0.0, pub side: f32 = 0.5, pub drop: f32 = 0.5, pub wide: f32 = 0.0, pub line: f32 = 1.2, pub colour: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, pub cover: f32 = 1.0
+    pub edge: f32 = 0.0, pub edge_colour: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub soft: f32 = 0.0, pub layer: i32 = 0, pub shown: bool = true, pub live: bool = false
+}
+/// What it says keeps to that side of the picture: at x 1 it ends there, at 0.5 its middle is there.
+pub fn on_screen(x: f32, y: f32, size: f32) -> Text { Text { stance: .Screen, at: v3(x, y, 0.0), size, through: true, side: x, drop: y } }
+/// Names, damage: stands on its place, and nothing hides it unless `through` is set to false. size in points.
+pub fn over(p: V3, size: f32) -> Text { Text { stance: .Over, at: p, size, through: true, drop: 1.0 } }
+/// size in metres, as for the next two.
+pub fn facing(p: V3, size: f32) -> Text { Text { stance: .Facing, at: p, size } }
+pub fn upright(p: V3, size: f32) -> Text { Text { stance: .Upright, at: p, size } }
+/// Without a turn it is read by who looks along +z.
+pub fn sign(p: V3, turn: Turn, size: f32) -> Text { Text { stance: .Sign, at: p, turn, size } }
+
+/// What tags change. bits: 1 bold, 2 slanted, 4 underlined, 8 struck out, 16 waves, 32 shakes. own: what tags said and the label itself does not: 1 colour,
+/// 2 cover, 4 the outline.
+@derive(Copy)
+priv struct Style { colour: V3, cover: f32, edge_colour: V3, edge: f32, size: f32, font: u32, bits: u32, tag: u32, own: u32 }
+/// A letter where it stands. x: from the left of its line. wide: how far it reaches, with any gap after it.
+@derive(Copy)
+priv struct Pen { x: f32, y: f32, wide: f32, letter: u32, style: u32 }
+/// Up to which letter a line goes, and how wide it is.
+@derive(Copy)
+priv struct Row { to: u64, wide: f32 }
+/// One set of numbers that letters of a label share: a style; what an outline of 1 is long; how large a letter is; for a panel how wide, tall and round it is.
+priv struct Tone { style: Style, edge: f32, size: f32, more: V3 }
+/// Where a label stands once those it belongs to are asked.
+@derive(Copy)
+priv struct Footing { place: V3, turn: Turn, stance: Stance, through: bool, shown: bool, reach: f32, cover: f32, dx: f32, dy: f32 }
+/// What a label goes along with: a copy of a kind and maybe one of its bones, or a copy in a crowd.
+@derive(Copy, Eq)
+priv enum Leash { None, Copy, Bone, Crowd }
+/// text: what it says. pane: how wide, tall and round, if it is one. marks: its letters laid out, x, y, which, and which of `tones`. first: where its tones begin in
+/// `blocks`, or NONE. lead: which label it belongs to, or NONE; crew: which belong to it. place: where it is this frame, if it follows something. stale: 1 its numbers changed, 2 how it is laid out.
+priv struct Label { like: Text, text: str, pane: Panel, marks: Vec<[f32; 4]>, tones: Vec<Tone>, first: u32, place: V3, stale: u32, on: bool, turn: u32, leash: Leash, kind: u64, copy: u64, bone: u64, there: bool, long: f32, tall: f32, lead: u32, crew: Vec<u32> }
+
+/// letters, tones: how much there is room for, choose before start(). An outlined letter counts twice; a label takes one tone, and one more for every change of
+/// style in it, a panel two. lost: letters there is no room for. sorted: nearer labels in the world lie over farther ones, which is looked at when the camera moves.
+pub struct Words {
+    pub letters: u64, pub tones: u64, pub lost: u64, pub sorted: bool, pub events: Vec<Event>, priv hand: Hand, priv fonts: Fonts, priv list: Vec<Label>, priv free: Vec<u32>, priv order: Vec<u64>, priv first: Vec<u64>, priv next: Vec<u64>, priv leashed: u64, priv blocks: Vec<f32>, priv scene: Vec<[f32; 4]>, priv screen: Vec<[f32; 4]>
+    priv pens: Vec<Pen>, priv styles: Vec<Style>, priv open: Vec<u32>, priv rows: Vec<Row>, priv changed: u32, priv sent: bool, priv seen: [f32; 2], priv eye: [V3; 2]
+}
+priv const BLOCK: u64 = 24
+priv const HOLLOW: u32 = 0x8000_0000
+priv const PANE: u32 = 0x7fff_ffff
+/// A line under or through letters: a pane without the second set of numbers.
+priv const STROKE: u32 = 0x7fff_fffe
+priv const LIVES: u64 = 1_048_576
+pub fn Words.new() -> Words { Words { letters: 8192, tones: 2048, lost: 0, sorted: true, events: [], hand: Hand.new(), fonts: no_fonts(), list: [], free: [], order: [], first: [], next: [], leashed: 0, blocks: [], scene: [], screen: [], pens: [], styles: [], open: [], rows: [], changed: 0, sent: false, seen: [0.0, 0.0], eye: [V3 { x: 0.0, y: 0.0, z: 0.0 }; 2] } }
+pub fn Words.on(w: Words) -> bool { w.fonts.faces.len() > 0 }
+
+/// The fonts to write with, made by web/font.js. Before start(). Without any nothing is drawn, and nothing is paid.
+pub fn Scene.fonts(mut s: Scene, move f: Fonts) { s.words.fonts = move f }
+
+/// Which icon has this name, if any.
+pub fn Words.icon(w: Words, name: str) -> Option<u32> {
+    for i in 0..w.fonts.icons.len() { if w.fonts.icons[i] == name { return .Some(i.to_u32()) } }
+    .None
+}
+/// Makes a label and returns its number.
+pub fn Words.add(mut w: Words, move like: Text, text: str) -> u64 { w.put_label(move like, text, NO_PANEL) }
+/// Makes a panel. It is a label too, but its `size` does not matter, and `edge` is as long as the pane is: in points or metres.
+pub fn Words.add_panel(mut w: Words, move like: Text, pane: Panel) -> u64 { w.put_label(move like, "", Panel { wide: std.f32.max(pane.wide, 0.0001), ..pane }) }
+priv const NO_PANEL: Panel = Panel { wide: 0.0, tall: 0.0 }
+priv fn Words.put_label(mut w: Words, move like: Text, text: str, pane: Panel) -> u64 {
+    let place = like.at
+    let q = Label { like, text: text.clone(), pane, marks: [], tones: [], first: NONE, place, stale: 2, on: true, turn: 0, leash: .None, kind: 0, copy: 0, bone: 0, there: true, long: 0.0, tall: 0.0, lead: NONE, crew: [] }
+    w.changed = 2
+    if w.free.len() > 0 {
+        let i = (w.free.pop() ?? 0).to_u64()
+        q.turn = w.list[i].turn
+        w.list[i] = move q
+        return i + w.list[i].turn.to_u64() * LIVES
+    }
+    w.list.push(move q)
+    w.list.len() - 1
+}
+/// Where a label is in the list, if it is still there.
+priv fn Words.find(w: Words, id: u64) -> Option<u64> {
+    let i = id % LIVES
+    if i < w.list.len() && w.list[i].on && w.list[i].turn.to_u64() == id / LIVES { .Some(i) } else { .None }
+}
+pub fn Words.has(w: Words, id: u64) -> bool { w.find(id) is .Some(_) }
+/// Takes a label away, and all that belong to it. Its number stands for nothing from then on, and setting anything by it does nothing.
+pub fn Words.remove(mut w: Words, id: u64) {
+    if w.find(id) is .Some(i) {
+        w.leave_lead(i)
+        while w.list[i].crew.len() > 0 {
+            let k = w.list[i].crew[0].to_u64()
+            w.remove(k + w.list[k].turn.to_u64() * LIVES)
+        }
+        if w.list[i].leash != .None { w.leashed -= 1 }
+        w.list[i].on = false
+        w.list[i].turn += 1
+        w.free.push(i.to_u32())
+        w.changed = 2
+    }
+}
+/// Takes all of them away.
+pub fn Words.clear(mut w: Words) {
+    for i in 0..w.list.len() { if w.list[i].on { w.remove(i + w.list[i].turn.to_u64() * LIVES) } }
+}
+/// Everything a label is like, at once, or None if it is gone.
+pub fn Words.like(w: Words, id: u64) -> Option<Text> { if w.find(id) is .Some(i) { Option<Text>.Some(w.list[i].like.clone()) } else { Option<Text>.None } }
+/// Changes everything about it at once.
+pub fn Words.set_like(mut w: Words, id: u64, move like: Text) {
+    if w.find(id) is .Some(i) {
+        w.list[i].like = move like
+        w.touch(i, 2)
+    }
+}
+priv fn Words.touch(mut w: Words, i: u64, how: u32) {
+    w.list[i].stale = std.num.max(w.list[i].stale, how)
+    w.changed = std.num.max(w.changed, how)
+    for k in 0..w.list[i].crew.len() { w.touch(w.list[i].crew[k].to_u64(), std.num.min(how, 1)) }
+}
+/// The same text again costs a look at it and no more, so a score may be set every frame.
+pub fn Words.set_text(mut w: Words, id: u64, text: str) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].text == text { return }
+        w.list[i].text = text.clone()
+        w.touch(i, 2)
+    }
+}
+pub fn Words.text(w: Words, id: u64) -> str { if w.find(id) is .Some(i) { w.list[i].text.clone() } else { "" } }
+pub fn Words.panel(w: Words, id: u64) -> Panel { if w.find(id) is .Some(i) { w.list[i].pane } else { NO_PANEL } }
+pub fn Words.set_panel(mut w: Words, id: u64, v: Panel) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].pane.wide <= 0.0 { return }
+        w.list[i].pane = Panel { wide: std.f32.max(v.wide, 0.0001), ..v }
+        w.touch(i, 2)
+    }
+}
+/// How full a panel is, 0 to 1: health, a cooldown.
+pub fn Words.fill(w: Words, id: u64) -> f32 { w.panel(id).fill }
+pub fn Words.set_fill(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].pane.fill == v { return }
+        w.list[i].pane.fill = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.set_icon(mut w: Words, id: u64, v: Option<u32>) {
+    if w.find(id) is .Some(i) {
+        w.list[i].pane.icon = v
+        w.touch(i, 1)
+    }
+}
+
+/// Makes a label belong to another, as a name and a bar of health to the backing they stand on. From then on where it stands, how it is turned, whether things hide
+/// it and how far it is seen are the other's; dx and dy count from the other's place, cover is times the other's, and it is shown only while that is. What the other
+/// follows, it follows, and it goes when the other is removed. A group moves at the cost of one change.
+pub fn Words.join(mut w: Words, id: u64, lead: u64) {
+    if w.find(id) is .Some(i) { if w.find(lead) is .Some(k) {
+        // nobody belongs to himself, not even by way of others
+        let up = k
+        while true {
+            if up == i { return }
+            if w.list[up].lead == NONE { break }
+            up = w.list[up].lead.to_u64()
+        }
+        w.leave_lead(i)
+        w.list[i].lead = k.to_u32()
+        w.list[k].crew.push(i.to_u32())
+        w.touch(i, 2)
+    } }
+}
+/// It stands by itself again, where it says itself.
+pub fn Words.leave(mut w: Words, id: u64) {
+    if w.find(id) is .Some(i) {
+        w.leave_lead(i)
+        w.touch(i, 2)
+    }
+}
+priv fn Words.leave_lead(mut w: Words, i: u64) {
+    let k = w.list[i].lead
+    if k == NONE { return }
+    let left: Vec<u32> = []
+    for j in w.list[k.to_u64()].crew { if j.to_u64() != i { left.push(j) } }
+    w.list[k.to_u64()].crew = move left
+    w.list[i].lead = NONE
+}
+priv fn Words.stand(w: Words, i: u64) -> Footing {
+    let k = w.list[i].lead
+    let (cover, dx, dy, shown) = (w.list[i].like.cover, w.list[i].like.dx, w.list[i].like.dy, w.list[i].like.shown)
+    if k != NONE {
+        let a = w.stand(k.to_u64())
+        return Footing { cover: cover * a.cover, dx: dx + a.dx, dy: dy + a.dy, shown: shown && a.shown, ..a }
+    }
+    Footing { place: if w.list[i].leash == .None { w.list[i].like.at.add(w.list[i].like.off) } else { w.list[i].place }, turn: w.list[i].like.turn, stance: w.list[i].like.stance, through: w.list[i].like.through, shown: shown && w.list[i].there, reach: w.list[i].like.reach, cover, dx, dy }
+}
+
+// Every property of a label, to read and to set; what they mean is said at Text. One that is gone has none and takes none.
+pub fn Words.at(w: Words, id: u64) -> V3 { if w.find(id) is .Some(i) { w.list[i].like.at } else { v3(0.0, 0.0, 0.0) } }
+pub fn Words.set_at(mut w: Words, id: u64, v: V3) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.at.sub(v).size() == 0.0 { return }
+        w.list[i].like.at = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.off(w: Words, id: u64) -> V3 { if w.find(id) is .Some(i) { w.list[i].like.off } else { v3(0.0, 0.0, 0.0) } }
+pub fn Words.set_off(mut w: Words, id: u64, v: V3) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.off.sub(v).size() == 0.0 { return }
+        w.list[i].like.off = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.turn(w: Words, id: u64) -> Turn { if w.find(id) is .Some(i) { w.list[i].like.turn } else { NO_TURN } }
+pub fn Words.set_turn(mut w: Words, id: u64, v: Turn) {
+    if w.find(id) is .Some(i) {
+        w.list[i].like.turn = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.stance(w: Words, id: u64) -> Stance { if w.find(id) is .Some(i) { w.list[i].like.stance } else { Stance.Screen } }
+pub fn Words.set_stance(mut w: Words, id: u64, v: Stance) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.stance == v { return }
+        w.list[i].like.stance = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.through(w: Words, id: u64) -> bool { if w.find(id) is .Some(i) { w.list[i].like.through } else { false } }
+pub fn Words.set_through(mut w: Words, id: u64, v: bool) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.through == v { return }
+        w.list[i].like.through = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.reach(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.reach } else { 0.0 } }
+pub fn Words.set_reach(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.reach == v { return }
+        w.list[i].like.reach = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.size(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.size } else { 0.0 } }
+pub fn Words.set_size(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.size == v { return }
+        w.list[i].like.size = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.font(w: Words, id: u64) -> u32 { if w.find(id) is .Some(i) { w.list[i].like.font } else { 0 } }
+pub fn Words.set_font(mut w: Words, id: u64, v: u32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.font == v { return }
+        w.list[i].like.font = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.bold(w: Words, id: u64) -> bool { if w.find(id) is .Some(i) { w.list[i].like.bold } else { false } }
+pub fn Words.set_bold(mut w: Words, id: u64, v: bool) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.bold == v { return }
+        w.list[i].like.bold = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.slant(w: Words, id: u64) -> bool { if w.find(id) is .Some(i) { w.list[i].like.slant } else { false } }
+pub fn Words.set_slant(mut w: Words, id: u64, v: bool) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.slant == v { return }
+        w.list[i].like.slant = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.side(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.side } else { 0.0 } }
+pub fn Words.set_side(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.side == v { return }
+        w.list[i].like.side = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.drop(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.drop } else { 0.0 } }
+pub fn Words.set_drop(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.drop == v { return }
+        w.list[i].like.drop = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.wide(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.wide } else { 0.0 } }
+pub fn Words.set_wide(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.wide == v { return }
+        w.list[i].like.wide = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.line(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.line } else { 0.0 } }
+pub fn Words.set_line(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.line == v { return }
+        w.list[i].like.line = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.colour(w: Words, id: u64) -> V3 { if w.find(id) is .Some(i) { w.list[i].like.colour } else { v3(0.0, 0.0, 0.0) } }
+pub fn Words.set_colour(mut w: Words, id: u64, v: V3) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.colour.sub(v).size() == 0.0 { return }
+        w.list[i].like.colour = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.cover(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.cover } else { 0.0 } }
+pub fn Words.set_cover(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.cover == v { return }
+        w.list[i].like.cover = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.edge_colour(w: Words, id: u64) -> V3 { if w.find(id) is .Some(i) { w.list[i].like.edge_colour } else { v3(0.0, 0.0, 0.0) } }
+pub fn Words.set_edge_colour(mut w: Words, id: u64, v: V3) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.edge_colour.sub(v).size() == 0.0 { return }
+        w.list[i].like.edge_colour = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.soft(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.soft } else { 0.0 } }
+pub fn Words.set_soft(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.soft == v { return }
+        w.list[i].like.soft = v
+        w.touch(i, 1)
+    }
+}
+pub fn Words.layer(w: Words, id: u64) -> i32 { if w.find(id) is .Some(i) { w.list[i].like.layer } else { 0 } }
+pub fn Words.set_layer(mut w: Words, id: u64, v: i32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.layer == v { return }
+        w.list[i].like.layer = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.shown(w: Words, id: u64) -> bool { if w.find(id) is .Some(i) { w.list[i].like.shown } else { false } }
+pub fn Words.set_shown(mut w: Words, id: u64, v: bool) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].like.shown == v { return }
+        w.list[i].like.shown = v
+        w.touch(i, 2)
+    }
+}
+pub fn Words.live(w: Words, id: u64) -> bool { if w.find(id) is .Some(i) { w.list[i].like.live } else { false } }
+pub fn Words.set_live(mut w: Words, id: u64, v: bool) { if w.find(id) is .Some(i) { w.list[i].like.live = v } }
+pub fn Words.edge(w: Words, id: u64) -> f32 { if w.find(id) is .Some(i) { w.list[i].like.edge } else { 0.0 } }
+pub fn Words.set_edge(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        // from none to some there are more letters to draw
+        let how: u32 = if (v > 0.0) == (w.list[i].like.edge > 0.0) { 1 } else { 2 }
+        w.list[i].like.edge = v
+        w.touch(i, how)
+    }
+}
+/// dx and dy.
+pub fn Words.shift(w: Words, id: u64) -> (f32, f32) { if w.find(id) is .Some(i) { (w.list[i].like.dx, w.list[i].like.dy) } else { (0.0, 0.0) } }
+pub fn Words.set_shift(mut w: Words, id: u64, dx: f32, dy: f32) {
+    if w.find(id) is .Some(i) {
+        w.list[i].like.dx = dx
+        w.list[i].like.dy = dy
+        w.touch(i, 1)
+    }
+}
+
+
+/// Lets a label go along with a copy of a kind, such as a figure of a troupe: at its place, or at one of its bones as it moves. `off` says how far from there, in
+/// the world. While the copy is taken away it is not shown.
+pub fn Words.follow(mut w: Words, id: u64, kind: u64, copy: u64, bone: Option<u64>) { if bone is .Some(b) { w.tie_to(id, .Bone, kind, copy, b) } else { w.tie_to(id, .Copy, kind, copy, 0) } }
+/// The same for a copy in a crowd: its place in the crowd's list.
+pub fn Words.follow_crowd(mut w: Words, id: u64, crowd: u64, copy: u64) { w.tie_to(id, .Crowd, crowd, copy, 0) }
+/// It stays where it is just now.
+pub fn Words.let_go(mut w: Words, id: u64) {
+    if w.find(id) is .Some(i) { if w.list[i].leash != .None { w.list[i].like.at = w.list[i].place.sub(w.list[i].like.off) } }
+    w.tie_to(id, .None, 0, 0, 0)
+}
+priv fn Words.tie_to(mut w: Words, id: u64, leash: Leash, kind: u64, copy: u64, bone: u64) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].leash != .None { w.leashed -= 1 }
+        if leash != .None { w.leashed += 1 }
+        w.list[i].leash = leash
+        w.list[i].kind = kind
+        w.list[i].copy = copy
+        w.list[i].bone = bone
+        if !w.list[i].there {
+            w.list[i].there = true
+            w.touch(i, 2)
+        }
+        w.touch(i, 1)
+    }
+}
+/// What a player typed, so that no tag in it does anything.
+pub fn untagged(text: str) -> str { std.text.replace(text, "<", "<<") }
+
+/// Colours that have a name in tags.
+priv fn tint_named(name: str) -> Option<u32> {
+    let all: Vec<(str, u32)> = [("white", 0xffffff), ("black", 0x000000), ("gray", 0x9a9a9a), ("red", 0xff4a3d), ("orange", 0xff9a2e), ("yellow", 0xffdd33), ("gold", 0xffcc00), ("green", 0x4fd65a), ("cyan", 0x46e0f0), ("blue", 0x4d9bff), ("purple", 0xb07cff), ("pink", 0xff7ac8)]
+    for q in all { if q.0 == name { return .Some(q.1) } }
+    .None
+}
+priv fn shade_of(v: u32, light: bool) -> f32 {
+    let c = (v & 255).to_f32() / 255.0
+    if !light { c } else if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+}
+/// `#ffcc00`, `#fc0` or a name. light: as light in the world, not as the screen shows it.
+priv fn tint_of(text: str, light: bool) -> Option<V3> {
+    let v: u32 = 0
+    let b = std.bytes.of_str(text)
+    if b.len() > 0 && b[0] == 35 {
+        if b.len() != 4 && b.len() != 7 { return .None }
+        for i in 1..b.len() {
+            let c = b[i].to_u32()
+            let d = if c >= 48 && c < 58 { c - 48 } else if (c | 32) >= 97 && (c | 32) < 103 { (c | 32) - 87 } else { return .None }
+            v = (v << 4) | d
+            if b.len() == 4 { v = (v << 4) | d }
+        }
+    } else { if tint_named(text) is .Some(q) { v = q } else { return .None } }
+    .Some(v3(shade_of(v >> 16, light), shade_of(v >> 8, light), shade_of(v, light)))
+}
+/// A plain number such as 1.5, or none.
+priv fn number_of(text: str) -> Option<f32> {
+    let v: f32 = 0.0
+    let part: f32 = 0.0
+    let any = false
+    for c in std.bytes.of_str(text) {
+        if c == 46 && part == 0.0 { part = 1.0 } else if c >= 48 && c < 58 {
+            any = true
+            v = v * 10.0 + (c - 48).to_f32()
+            part *= 10.0
+        } else { return .None }
+    }
+    if any { .Some(if part > 0.0 { v / part } else { v }) } else { .None }
+}
+/// The style after a tag, given without its brackets, or None if it is no tag.
+priv fn Words.after(w: Words, q: Style, tag: str, light: bool) -> Option<Style> {
+    let cut = tag.len()
+    for i in 0..tag.len() { if tag.byte(i) == 61 && cut == tag.len() { cut = i } }
+    let name = tag[0..cut]
+    let what = if cut < tag.len() { tag[cut + 1..tag.len()] } else { "" }
+    let o = q
+    let bit = match name { "b" => 1u32, "i" => 2, "u" => 4, "s" => 8, "wave" => 16, "shake" => 32, _ => 0 }
+    if bit > 0 && cut == tag.len() {
+        o.bits = q.bits | bit
+        o.tag = bit
+        return .Some(o)
+    }
+    if name == "color" || name == "colour" {
+        if tint_of(what, light) is .Some(c) { o.colour = c } else { return .None }
+        o.own = q.own | 1
+        o.tag = 64
+    } else if name == "size" {
+        if number_of(what) is .Some(v) { o.size = std.f32.clamp(v, 0.05, 20.0) } else { return .None }
+        o.tag = 65
+    } else if name == "cover" {
+        if number_of(what) is .Some(v) { o.cover = v } else { return .None }
+        o.own = q.own | 2
+        o.tag = 66
+    } else if name == "font" {
+        if number_of(what) is .Some(v) { o.font = v.to_u32() } else { return .None }
+        if (o.font.to_u64() + 1) * 4 > w.fonts.faces.len() { return .None }
+        o.tag = 67
+    } else if name == "edge" {
+        let comma = what.len()
+        for i in 0..what.len() { if what.byte(i) == 44 { comma = i } }
+        if tint_of(what[0..comma], light) is .Some(c) { o.edge_colour = c } else { return .None }
+        if comma < what.len() { if number_of(what[comma + 1..what.len()]) is .Some(v) { o.edge = v } else { return .None } } else if o.edge <= 0.0 { o.edge = 0.08 }
+        o.own = q.own | 4
+        o.tag = 68
+    } else { return .None }
+    .Some(o)
+}
+/// What a closing tag closes: 0 whichever came last.
+priv fn closes(name: str) -> Option<u32> {
+    match name { "" => .Some(0), "b" => .Some(1), "i" => .Some(2), "u" => .Some(4), "s" => .Some(8), "wave" => .Some(16), "shake" => .Some(32), "color" => .Some(64), "colour" => .Some(64), "size" => .Some(65), "cover" => .Some(66), "font" => .Some(67), "edge" => .Some(68), _ => .None }
+}
+
+/// Which face a style is written in; a face that was not made is the plain one.
+priv fn Words.face(w: Words, q: Style) -> u64 {
+    let i = q.font.to_u64() * 4
+    let k = i + (q.bits & 3).to_u64()
+    if k < w.fonts.faces.len() && w.fonts.faces[k].count > 0 { k } else if i < w.fonts.faces.len() { i } else { 0 }
+}
+
+/// Sets letters side by side into `pens`, a style of its own for each run in `styles`, and says how wide and tall it all is, in heights of the font. y of a letter
+/// is where it stands, from the top.
+priv fn Words.lay(mut w: Words, t: Text, text: str) -> (f32, f32) {
+    w.pens.clear()
+    w.styles.clear()
+    w.open.clear()
+    w.rows.clear()
+    let wide = t.wide / t.size
+    w.styles.push(Style { colour: t.colour, cover: t.cover, edge_colour: t.edge_colour, edge: t.edge, size: 1.0, font: t.font, bits: (if t.bold { 1u32 } else { 0 }) | (if t.slant { 2u32 } else { 0 }), tag: 0, own: 0 })
+    w.open.push(0)
+    let now: u64 = 0
+    let face = w.face(w.styles[0])
+    let x: f32 = 0.0
+    let begun: u64 = 0
+    // the last place where the line may break: the letter after the gap, where that stands, and where the line ends if it breaks there
+    let gap: u64 = 0
+    let gap_x: f32 = 0.0
+    let gap_end: f32 = 0.0
+    let last: u32 = 0
+    let b = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i].to_u32()
+        let pick = NONE
+        if c == 60 {
+            if i + 1 < b.len() && b[i + 1] == 60 { i += 1 } else {
+                let end = i + 1
+                while end < b.len() && end < i + 40 && b[end] != 62 { end += 1 }
+                if end < b.len() && b[end] == 62 {
+                    let next = now
+                    let known = false
+                    if b[i + 1] == 47 {
+                        if closes(text[i + 2..end]) is .Some(tag) {
+                            known = true
+                            // the latest of its kind is taken away, those opened after it stay
+                            let k = w.open.len() - 1
+                            while k > 0 && tag != 0 && w.styles[w.open[k].to_u64()].tag != tag { k -= 1 }
+                            if k > 0 { next = w.close(k) }
+                        }
+                    } else if end > i + 6 && text[i + 1..i + 6] == "icon=" {
+                        if w.icon(text[i + 6..end]) is .Some(k) {
+                            pick = w.fonts.signs + k
+                            i = end
+                        }
+                    } else if w.after(w.styles[now], text[i + 1..end], !t.through) is .Some(q) {
+                        known = true
+                        next = w.styles.len()
+                        w.styles.push(q)
+                        w.open.push(next.to_u32())
+                    }
+                    if known {
+                        if w.face(w.styles[next]) != face || w.styles[next].size != w.styles[now].size { last = 0 }
+                        now = next
+                        face = w.face(w.styles[now])
+                        i = end + 1
+                        continue
+                    }
+                }
+            }
+        }
+        let long: u64 = if c < 0x80 { 1 } else if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 }
+        if long > 1 {
+            c = c & (0x7fu32 >> long.to_u32())
+            for k in 1..long { c = (c << 6) | (b[i + k].to_u32() & 63) }
+        }
+        i += long
+        if c == 10 {
+            w.rows.push(Row { to: w.pens.len(), wide: x })
+            x = 0.0
+            last = 0
+            begun = w.pens.len()
+            gap = begun
+            continue
+        }
+        let n = if pick != NONE { pick } else { w.fonts.letter(face, c) }
+        if n == NONE { n = w.fonts.letter(face, 63) }
+        if n == NONE { continue }
+        let big = w.styles[now].size
+        let step = w.fonts.letters[n.to_u64()].wide * big
+        if last < 128 && c < 128 { x += w.fonts.faces[face].close[last.to_u64() * PAIRS + c.to_u64()] * big }
+        last = if pick == NONE { c } else { 0 }
+        if c == 32 {
+            gap_end = x
+            x += step
+            if w.pens.len() > begun { w.pens[w.pens.len() - 1].wide += step }
+            gap = w.pens.len()
+            gap_x = x
+            continue
+        }
+        w.pens.push(Pen { x, y: 0.0, wide: step, letter: n, style: now.to_u32() })
+        x += step
+        if wide > 0.0 && x > wide && gap > begun {
+            // everything since the gap goes to the next line
+            w.rows.push(Row { to: gap, wide: gap_end })
+            for k in gap..w.pens.len() { w.pens[k].x -= gap_x }
+            x -= gap_x
+            begun = gap
+        }
+    }
+    w.rows.push(Row { to: w.pens.len(), wide: x })
+    // a line stands as far under the one before as its largest letters ask for
+    let (most, y, from) = (0.0f32, 0.0f32, 0u64)
+    let down: f32 = 0.0
+    let plain = w.face(w.styles[0])
+    for r in 0..w.rows.len() {
+        let row = w.rows[r]
+        let big: f32 = if row.to > from { 0.0 } else { 1.0 }
+        for k in from..row.to { big = std.f32.max(big, w.styles[w.pens[k].style.to_u64()].size) }
+        y += if r == 0 { w.fonts.faces[plain].up * big } else { t.line * big }
+        for k in from..row.to {
+            w.pens[k].y = y
+            w.pens[k].x -= t.side * row.wide
+        }
+        down = w.fonts.faces[plain].down * big
+        most = std.f32.max(most, row.wide)
+        from = row.to
+    }
+    (most, y + down)
+}
+/// Takes the k-th open tag away and builds what those after it said anew on top of the one below. Returns the style that goes on.
+priv fn Words.close(mut w: Words, k: u64) -> u64 {
+    let gone = w.styles[w.open[k].to_u64()]
+    let below = w.styles[w.open[k - 1].to_u64()]
+    for j in k..w.open.len() - 1 { w.open[j] = w.open[j + 1] }
+    let _ = w.open.pop() ?? 0
+    for j in k..w.open.len() {
+        let q = w.styles[w.open[j].to_u64()]
+        // did one opened later change the same thing again? then that stays
+        let again = false
+        for h in k..j + 1 { if w.styles[w.open[h].to_u64()].tag == gone.tag { again = true } }
+        if !again {
+            if gone.tag < 64 { if below.bits & gone.tag == 0 { q.bits = q.bits & (0xffff_ffffu32 - gone.tag) } }
+            if gone.tag == 64 {
+                q.colour = below.colour
+                q.own = (q.own & 6) | (below.own & 1)
+            }
+            if gone.tag == 65 { q.size = below.size }
+            if gone.tag == 66 {
+                q.cover = below.cover
+                q.own = (q.own & 5) | (below.own & 2)
+            }
+            if gone.tag == 67 { q.font = below.font }
+            if gone.tag == 68 {
+                q.edge = below.edge
+                q.edge_colour = below.edge_colour
+                q.own = (q.own & 3) | (below.own & 4)
+            }
+        }
+        w.styles.push(q)
+        w.open[j] = (w.styles.len() - 1).to_u32()
+    }
+    w.open[w.open.len() - 1].to_u64()
+}
+/// How wide and tall a label is, in points or metres.
+pub fn Words.extent(mut w: Words, id: u64) -> (f32, f32) {
+    if w.find(id) is .Some(i) {
+        if w.list[i].stale > 1 { w.shape(i) }
+        return (w.list[i].long, w.list[i].tall)
+    }
+    (0.0, 0.0)
+}
+
+priv fn no_label() -> Label { Label { like: on_screen(0.0, 0.0, 1.0), text: "", pane: NO_PANEL, marks: [], tones: [], first: NONE, place: v3(0.0, 0.0, 0.0), stale: 0, on: false, turn: 0, leash: .None, kind: 0, copy: 0, bone: 0, there: true, long: 0.0, tall: 0.0, lead: NONE, crew: [] } }
+/// Lays one label out anew.
+priv fn Words.shape(mut w: Words, i: u64) {
+    w.list[i].stale = 1
+    if !w.on() { return }
+    let q = std.mem.replace(mut w.list[i], no_label())
+    q.marks.clear()
+    q.tones.clear()
+    let t = q.like.clone()
+    if q.pane.wide > 0.0 {
+        q.tones.push(Tone { style: Style { colour: t.colour, cover: t.cover, edge_colour: t.edge_colour, edge: t.edge, size: 1.0, font: 0, bits: 0, tag: 0, own: 0 }, edge: 1.0, size: 1.0, more: v3(q.pane.wide, q.pane.tall, std.f32.min(q.pane.round, std.f32.min(q.pane.wide, q.pane.tall) * 0.5)) })
+        q.marks.push([0.0 - q.pane.wide * t.side, 0.0 - q.pane.tall * t.drop, std.f32.from_bits(PANE), std.f32.from_bits(0)])
+        q.long = q.pane.wide
+        q.tall = q.pane.tall
+        w.list[i] = move q
+        return
+    }
+    let (long, tall) = w.lay(t, q.text)
+    q.long = long * t.size
+    q.tall = tall * t.size
+    let top = 0.0 - tall * t.drop
+    let which: Vec<u32> = Vec.filled(w.styles.len(), NONE)
+    // all outlines first, or one would lie over the letter before
+    for round in 0u32..2 {
+        for p in w.pens.view_of() {
+            let k = p.style.to_u64()
+            let y = w.styles[k]
+            if round == 0 && (y.edge <= 0.0 || p.letter >= w.fonts.signs) { continue }
+            if which[k] == NONE {
+                which[k] = q.tones.len().to_u32()
+                q.tones.push(Tone { style: y, edge: 1.0, size: t.size * y.size, more: v3(if y.bits & 16 != 0 { 1.0 } else { 0.0 }, if y.bits & 32 != 0 { 1.0 } else { 0.0 }, 0.0) })
+            }
+            q.marks.push([p.x * t.size, (p.y + top) * t.size, std.f32.from_bits(p.letter | (if round == 0 { HOLLOW } else { 0 })), std.f32.from_bits(which[k])])
+        }
+    }
+    for bit in [4u32, 8] {
+        let k: u64 = 0
+        while k < w.pens.len() {
+            let a = w.pens[k]
+            let y = w.styles[a.style.to_u64()]
+            let end = k + 1
+            // on through every change of style that leaves the line as it is
+            while end < w.pens.len() && w.pens[end].y == a.y {
+                let z = w.styles[w.pens[end].style.to_u64()]
+                if z.bits & bit != y.bits & bit || z.size != y.size || z.colour.sub(y.colour).size() > 0.0 { break }
+                end += 1
+            }
+            if y.bits & bit != 0 {
+                let z = w.pens[end - 1]
+                let wide = (z.x + w.fonts.letters[z.letter.to_u64()].wide * w.styles[z.style.to_u64()].size - a.x) * t.size
+                let big = y.size * t.size
+                q.marks.push([a.x * t.size, (a.y + top + (if bit == 4 { 0.09 } else { 0.0 - 0.28 }) * y.size) * t.size, std.f32.from_bits(STROKE), std.f32.from_bits(q.tones.len().to_u32())])
+                q.tones.push(Tone { style: y, edge: big, size: 1.0, more: v3(wide, 0.065 * big, 0.0) })
+            }
+            k = end
+        }
+    }
+    w.list[i] = move q
+}
+/// Puts the numbers of a label's tones where they belong in `blocks`.
+priv fn Words.put_tones(mut w: Words, i: u64) {
+    let a = w.stand(i)
+    let p = a.place
+    let how: f32 = match a.stance { .Screen => 0.0, .Over => 1.0, .Facing => 2.0, .Upright => 3.0, .Sign => 4.0 }
+    let k = w.list[i].first.to_u64() * BLOCK
+    let turn = a.turn
+    let colour = w.list[i].like.colour
+    let rim = w.list[i].like.edge_colour
+    let (cover, edge, soft, reach) = (a.cover, w.list[i].like.edge, w.list[i].like.soft, a.reach)
+    let (dx, dy) = (a.dx, a.dy)
+    for j in 0..w.list[i].tones.len() {
+        let own = w.list[i].tones[j].style.own
+        let c = if own & 1 != 0 { w.list[i].tones[j].style.colour } else { colour }
+        let e = if own & 4 != 0 { w.list[i].tones[j].style.edge_colour } else { rim }
+        let wide = (if own & 4 != 0 { w.list[i].tones[j].style.edge } else { edge }) * w.list[i].tones[j].edge
+        let more = w.list[i].tones[j].more
+        w.row(k, p, how)
+        w.blocks[k + 4] = turn.x
+        w.blocks[k + 5] = turn.y
+        w.blocks[k + 6] = turn.z
+        w.blocks[k + 7] = turn.w
+        w.row(k + 8, c, if own & 2 != 0 { w.list[i].tones[j].style.cover * cover } else { cover })
+        w.row(k + 12, e, wide)
+        w.row(k + 16, v3(w.list[i].tones[j].size, dx, dy), soft)
+        w.row(k + 20, more, reach)
+        k += BLOCK
+    }
+    let q = w.list[i].pane
+    if q.wide > 0.0 {
+        let sign = q.icon ?? NONE
+        let there = sign.to_u64() < w.fonts.icons.len()
+        w.row(k, v3(if there { sign.to_f32() + 1.0 } else { 0.0 }, match q.way { .Right => 0.0, .Up => 1.0, .Round => 2.0 }, q.fill), if q.thick > 0.0 { q.thick } else { q.slice })
+        w.row(k + 4, q.empty, q.empty_cover * a.cover)
+        w.row(k + 8, if there { v3(q.slice / w.fonts.dots[sign.to_u64()][0], q.slice / w.fonts.dots[sign.to_u64()][1], 0.0) } else { v3(0.0, 0.0, 0.0) }, 0.0)
+    }
+    w.list[i].stale = 0
+}
+@inline
+priv fn Words.row(mut w: Words, k: u64, v: V3, d: f32) {
+    w.blocks[k] = v.x
+    w.blocks[k + 1] = v.y
+    w.blocks[k + 2] = v.z
+    w.blocks[k + 3] = d
+}
+
+// ---- the pointer and the keys ----
+
+/// What happens to a label. In, Out: the pointer came over it, and left. Move: it moved over it, or anywhere while a button that went down on it is held, for dragging.
+/// Down, Up: a button went down on it; and up again, wherever that is. Click: it went up where it went down. Wheel: `much` turns. Focus, Blur: from now on keys are
+/// for it, and no more. KeyDown, KeyUp: `key` is the browser's number of the key. Typed: `key` is the character.
+@derive(Copy, Eq)
+pub enum What { In, Out, Move, Down, Up, Click, Wheel, Focus, Blur, KeyDown, KeyUp, Typed }
+/// x, y: where on the label, 0 to 1 from its left and from its top; beyond that while dragged. button: 1 main, 2 other.
+@derive(Copy)
+pub struct Event { pub what: What, pub label: u64, pub x: f32 = 0.0, pub y: f32 = 0.0, pub button: u32 = 0, pub key: u32 = 0, pub much: f32 = 0.0 }
+/// The character that was typed, to put behind a text.
+pub fn Event.letter(e: Event) -> str {
+    let c = e.key
+    let b: Vec<u8> = []
+    if c < 0x80 { b.push(c.to_u8()) } else if c < 0x800 {
+        b.push((0xc0 | (c >> 6)).to_u8())
+        b.push((0x80 | (c & 63)).to_u8())
+    } else {
+        if c < 0x10000 { b.push((0xe0 | (c >> 12)).to_u8()) } else {
+            b.push((0xf0 | ((c >> 18) & 7)).to_u8())
+            b.push((0x80 | ((c >> 12) & 63)).to_u8())
+        }
+        b.push((0x80 | ((c >> 6) & 63)).to_u8())
+        b.push((0x80 | (c & 63)).to_u8())
+    }
+    std.text.from_utf8(b) ?? ""
+}
+@derive(Copy)
+priv struct Hand { over: u64, down: u64, button: u32, focus: u64, x: f32, y: f32, held: u32, here: bool }
+priv const NOBODY: u64 = 0xffff_ffff_ffff
+priv fn Hand.new() -> Hand { Hand { over: NOBODY, down: NOBODY, button: 0, focus: NOBODY, x: 9.0, y: 9.0, held: 0, here: false } }
+
+/// Which live label lies uppermost under a place of the picture, x and y -1 to 1, right and up; and where on it. Labels in the world are not hidden from it by things.
+pub fn Scene.label_at(s: Scene, x: f32, y: f32) -> Option<(u64, f32, f32)> {
+    for through in [true, false] {
+        for o in 0..s.words.order.len() {
+            let i = s.words.order[s.words.order.len() - 1 - o]
+            if !s.words.list[i].on || !s.words.list[i].like.live { continue }
+            if s.words.stand(i).through != through { continue }
+            if s.on_label(i, x, y) is .Some(q) { if q.0 >= 0.0 && q.0 <= 1.0 && q.1 >= 0.0 && q.1 <= 1.0 { return .Some((i + s.words.list[i].turn.to_u64() * LIVES, q.0, q.1)) } }
+        }
+    }
+    .None
+}
+/// Where on a label the pointer is, 0 to 1 from its left and top, if it can be said.
+priv fn Scene.on_label(s: Scene, i: u64, x: f32, y: f32) -> Option<(f32, f32)> {
+    let a = s.words.stand(i)
+    let wide = s.words.seen[0]
+    let q = v3(0.0, 0.0, 0.0)
+    if a.stance == .Screen { q = v3((x * 0.5 + 0.5 - a.place.x) * 1080.0 * wide, (0.5 - y * 0.5 - a.place.y) * 1080.0, 0.0) } else {
+        if a.reach > 0.0 && a.place.sub(s.camera.eye).size() > a.reach { return .None }
+        if a.stance == .Over {
+            if s.camera.shown(a.place, wide) is .Some(c) { q = v3((x - c.x) * 540.0 * wide, (c.y - y) * 540.0, 0.0) } else { return .None }
+        } else {
+            let f = s.camera.ahead.unit()
+            let right = v3(0.0, 1.0, 0.0).cross(f).unit()
+            let up = f.cross(right)
+            if a.stance == .Upright { up = v3(0.0, 1.0, 0.0) }
+            if a.stance == .Sign {
+                right = a.turn.rot(v3(1.0, 0.0, 0.0))
+                up = a.turn.rot(v3(0.0, 1.0, 0.0))
+            }
+            let n = right.cross(up)
+            let w = s.camera.through(x, y, wide)
+            let face = n.dot(w)
+            if std.f32.abs(face) < 1.0e-5 { return .None }
+            let t = n.dot(a.place.sub(s.camera.eye)) / face
+            if t <= 0.0 { return .None }
+            let p = s.camera.eye.add(w.mul(t)).sub(a.place)
+            q = v3(p.dot(right), 0.0 - p.dot(up), 0.0)
+        }
+    }
+    let (long, tall) = (std.f32.max(s.words.list[i].long, 0.00001), std.f32.max(s.words.list[i].tall, 0.00001))
+    .Some(((q.x - a.dx) / long + s.words.list[i].like.side, (q.y - a.dy) / tall + s.words.list[i].like.drop))
+}
+/// Tells the labels where the pointer is and which buttons are held: whenever either changes, as often as that is, so that nothing between two frames is lost.
+/// What comes of it is in `words.events`, oldest first, until the next frame has been made: read it in the game's step. x, y: -1 to 1, right and up; beyond that the
+/// pointer is gone, as a finger that was lifted. held: 1 the main button, 2 the other one. wheel: turns since the last time. Returns whether the pointer is on a
+/// live label or holds one, so that the game can leave it alone. Labels that move under a pointer at rest are looked after by themselves.
+pub fn Scene.point(mut s: Scene, x: f32, y: f32, held: u32, wheel: f32) -> bool {
+    let moved = x != s.words.hand.x || y != s.words.hand.y
+    s.words.hand.x = x
+    s.words.hand.y = y
+    s.words.hand.here = std.f32.abs(x) <= 1.0 && std.f32.abs(y) <= 1.0
+    let (u, v) = s.hover()
+    let h = s.words.hand
+    if moved {
+        if h.down != NOBODY {
+            if s.words.find(h.down) is .Some(i) { if s.on_label(i, x, y) is .Some(q) { s.words.move_to(Event { what: .Move, label: h.down, x: q.0, y: q.1, button: h.button }) } }
+        } else if h.over != NOBODY { s.words.move_to(Event { what: .Move, label: h.over, x: u, y: v }) }
+    }
+    for b in [1u32, 2] {
+        if held & b != 0 && h.held & b == 0 {
+            if h.down == NOBODY && h.over != NOBODY {
+                h.down = h.over
+                h.button = b
+                s.words.events.push(Event { what: .Down, label: h.over, x: u, y: v, button: b })
+            }
+            if b == 1 {
+                s.words.set_focus(h.over)
+                h.focus = s.words.hand.focus
+            }
+        }
+        if held & b == 0 && h.held & b != 0 && h.down != NOBODY && h.button == b {
+            s.words.events.push(Event { what: .Up, label: h.down, x: u, y: v, button: b })
+            if h.over == h.down { s.words.events.push(Event { what: .Click, label: h.over, x: u, y: v, button: b }) }
+            h.down = NOBODY
+        }
+    }
+    if wheel != 0.0 && h.over != NOBODY { s.words.events.push(Event { what: .Wheel, label: h.over, x: u, y: v, much: wheel }) }
+    h.held = held
+    s.words.hand = h
+    h.over != NOBODY || h.down != NOBODY
+}
+/// One move after another on the same label is one move.
+priv fn Words.move_to(mut w: Words, e: Event) {
+    let n = w.events.len()
+    if n > 0 && w.events[n - 1].what == .Move && w.events[n - 1].label == e.label { w.events[n - 1] = e } else { w.events.push(e) }
+}
+/// Finds what is under the pointer now, tells those it left and came to, and returns where on it that is.
+priv fn Scene.hover(mut s: Scene) -> (f32, f32) {
+    let h = s.words.hand
+    if !s.words.has(h.over) { h.over = NOBODY }
+    if !s.words.has(h.down) { h.down = NOBODY }
+    let (over, u, v) = if !h.here { (NOBODY, 0.0f32, 0.0f32) } else if s.label_at(h.x, h.y) is .Some(q) { q } else { (NOBODY, 0.0f32, 0.0f32) }
+    if over != h.over {
+        if h.over != NOBODY { s.words.events.push(Event { what: .Out, label: h.over }) }
+        if over != NOBODY { s.words.events.push(Event { what: .In, label: over, x: u, y: v }) }
+        h.over = over
+    }
+    s.words.hand = h
+    (u, v)
+}
+/// Which label keys are for, if any.
+pub fn Words.focus(w: Words) -> Option<u64> { if w.has(w.hand.focus) { Option<u64>.Some(w.hand.focus) } else { Option<u64>.None } }
+/// Gives the keys to a label; any number that is none takes them away.
+pub fn Words.set_focus(mut w: Words, id: u64) {
+    let next = if w.has(id) { id } else { NOBODY }
+    if next == w.hand.focus { return }
+    if w.has(w.hand.focus) { w.events.push(Event { what: .Blur, label: w.hand.focus }) }
+    w.hand.focus = next
+    if next != NOBODY { w.events.push(Event { what: .Focus, label: next }) }
+}
+/// Hands a key to the label that has them: what is KeyDown, KeyUp or Typed. Whether one had.
+pub fn Words.key(mut w: Words, what: What, key: u32) -> bool {
+    if !w.has(w.hand.focus) || key == 0 { return false }
+    w.events.push(Event { what, label: w.hand.focus, key })
+    true
+}
+
+/// Moves what follows something, lays out what is new, and sends what changed.
+pub fn Scene.word_step(mut s: Scene, wide: f32, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let base = s.word_base()
+    if !s.words.sent {
+        let from = at.d
+        for q in s.words.fonts.letters.view_of() { for v in [q.left, q.top, q.w, q.h, q.u, q.v, q.uw, q.vh] { put(mut data, mut at, v) } }
+        op(mut cmd, mut at, [1, base.buffer + 1, 0, from.to_u32(), (at.d - from).to_u32()])
+        s.words.sent = true
+    }
+    if s.words.leashed > 0 { s.lead() }
+    let eye = [s.camera.eye, s.camera.ahead]
+    // the order alone changed: letters are sent again, labels are not
+    let turned = false
+    if s.words.sorted && (eye[0].sub(s.words.eye[0]).size() > 0.0 || eye[1].sub(s.words.eye[1]).size() > 0.0 || s.words.changed == 1) && s.words.changed < 2 && s.words.moved_past(eye[0], eye[1]) {
+        s.words.line_up(eye[0], eye[1])
+        s.words.gather_marks()
+        turned = true
+    }
+    if s.words.changed > 1 { s.words.gather_all(eye[0], eye[1]) }
+    s.words.eye = eye
+    s.triangles += (s.words.scene.len() + s.words.screen.len()) * 2
+    if s.words.seen[0] != wide || s.words.seen[1] != s.tall {
+        s.words.seen = [wide, s.tall]
+        let from = at.d
+        put4(mut data, mut at, v3(wide, s.tall, 0.0), s.words.fonts.spread)
+        op(mut cmd, mut at, [1, base.buffer, 0, from.to_u32(), 4])
+    }
+    s.words.events.clear()
+    if s.words.hand.here { s.hover() }
+    if s.words.changed == 0 && !turned { return }
+    // one stretch from the first tone that changed to the last
+    let (low, high) = (s.words.blocks.len(), 0u64)
+    for i in s.words.order.view_of() {
+        let k = i
+        if s.words.list[k].stale == 0 || s.words.list[k].first == NONE { continue }
+        s.words.put_tones(k)
+        let from = s.words.list[k].first.to_u64() * BLOCK
+        low = std.num.min(low, from)
+        high = std.num.max(high, from + s.words.list[k].room() * BLOCK)
+    }
+    if high > low {
+        let from = at.d
+        let begin = ((4 + low) * 4).to_u32()
+        let all = s.words.blocks.view_of()
+        // twenty-four at a time, so four at a time comes out even
+        while low < high {
+            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(all, low), mut data, at.d)
+            at.d += 4
+            low += 4
+        }
+        op(mut cmd, mut at, [1, base.buffer, begin, from.to_u32(), (at.d - from).to_u32()])
+    }
+    if s.words.changed > 1 || turned {
+        let from = at.d
+        for q in s.words.scene.view_of() { for v in q { put(mut data, mut at, v) } }
+        for q in s.words.screen.view_of() { for v in q { put(mut data, mut at, v) } }
+        if at.d > from { op(mut cmd, mut at, [1, base.buffer, ((4 + s.words.tones * BLOCK) * 4).to_u32(), from.to_u32(), (at.d - from).to_u32()]) }
+    }
+    s.words.changed = 0
+}
+/// Every label that follows something goes where that is now.
+priv fn Scene.lead(mut s: Scene) {
+    for i in 0..s.words.list.len() {
+        if !s.words.list[i].on || s.words.list[i].leash == .None { continue }
+        let (kind, copy) = (s.words.list[i].kind, s.words.list[i].copy)
+        let crowd = s.words.list[i].leash == .Crowd
+        let there = if crowd { copy < s.crowds[kind].list.len() && s.crowds[kind].list[copy].scale > 0.0 } else { copy < s.kinds[kind].copies.len() && s.kinds[kind].copies[copy].scale > 0.0 }
+        if there != s.words.list[i].there {
+            s.words.list[i].there = there
+            s.words.changed = 2
+        }
+        if !there { continue }
+        let p = if s.words.list[i].leash == .Bone { s.point_on(kind, copy, s.words.list[i].bone, v3(0.0, 0.0, 0.0)) } else {
+            let q = if crowd { s.crowds[kind].list[copy] } else { s.kinds[kind].copies[copy] }
+            v3(q.x, q.y, q.z)
+        }
+        let to = p.add(s.words.list[i].like.off)
+        if to.sub(s.words.list[i].place).size() > 0.0 {
+            s.words.list[i].place = to
+            s.words.touch(i, 1)
+        }
+    }
+}
+priv fn Label.room(q: Label) -> u64 { q.tones.len() + (if q.pane.wide > 0.0 { 1 } else { 0 }) }
+/// Puts the labels that lead, or stand alone, in order: by their layer, then the nearer over the farther, or the later over the earlier.
+priv fn Words.leads(w: Words, eye: V3, ahead: V3, mut out: Vec<u64>) {
+    out.clear()
+    for i in 0..w.list.len() {
+        if !w.list[i].on || w.list[i].lead != NONE || !w.list[i].like.shown || !w.list[i].there { continue }
+        let near = if w.sorted && w.list[i].like.stance != .Screen { 0xffff_ffff - std.f32.clamp(w.stand(i).place.sub(eye).dot(ahead) * 1000.0, 0.0, 1.0e9).to_u64() } else { i }
+        out.push((over_layer(w.list[i].like.layer) << 52) | (near << 20) | i)
+    }
+    out.sort_unstable()
+}
+priv fn over_layer(layer: i32) -> u64 { (std.num.clamp(layer, -2047, 2047) + 2048).to_u64() }
+/// Is the order of those another one than it was?
+priv fn Words.moved_past(mut w: Words, eye: V3, ahead: V3) -> bool {
+    let next = std.mem.take(mut w.next)
+    w.leads(eye, ahead, mut next)
+    let other = next.len() != w.first.len()
+    if !other { for i in 0..next.len() { if next[i] & 0xf_ffff != w.first[i] & 0xf_ffff { other = true } } }
+    w.next = move next
+    other
+}
+/// All that belong to a label, and to those in turn.
+priv fn Words.crew_of(w: Words, i: u64, mut out: Vec<u64>) {
+    for k in w.list[i].crew.view_of() {
+        let q = k.to_u64()
+        if !w.list[q].like.shown { continue }
+        out.push((over_layer(w.list[q].like.layer) << 20) | q)
+        w.crew_of(q, mut out)
+    }
+}
+/// The order of all: each lead with its own round it, so that a group never comes between the parts of another.
+priv fn Words.line_up(mut w: Words, eye: V3, ahead: V3) {
+    let (first, order, group) = (std.mem.take(mut w.first), std.mem.take(mut w.order), std.mem.take(mut w.next))
+    w.leads(eye, ahead, mut first)
+    order.clear()
+    for q in first.view_of() {
+        let i = q & 0xf_ffff
+        if w.list[i].crew.len() == 0 {
+            order.push(i)
+            continue
+        }
+        group.clear()
+        group.push((2048u64 << 20) | i)
+        w.crew_of(i, mut group)
+        group.sort_unstable()
+        for k in group.view_of() { order.push(k & 0xf_ffff) }
+    }
+    w.first = move first
+    w.order = move order
+    w.next = move group
+}
+/// The letters again in the order of the labels, whose own numbers stay where they are.
+priv fn Words.gather_marks(mut w: Words) {
+    w.scene.clear()
+    w.screen.clear()
+    for o in 0..w.order.len() {
+        let i = w.order[o]
+        let first = w.list[i].first
+        if first == NONE { continue }
+        let through = w.stand(i).through
+        for k in 0..w.list[i].marks.len() {
+            let q = w.list[i].marks[k]
+            q[3] = std.f32.from_bits(q[3].to_bits() + first)
+            if through { w.screen.push(q) } else { w.scene.push(q) }
+        }
+    }
+}
+/// Puts all letters in the order they are drawn in, layer by layer; only labels that changed are laid out.
+priv fn Words.gather_all(mut w: Words, eye: V3, ahead: V3) {
+    w.line_up(eye, ahead)
+    w.blocks.clear()
+    w.lost = 0
+    let marks: u64 = 0
+    for i in 0..w.list.len() { w.list[i].first = NONE }
+    for o in 0..w.order.len() {
+        let i = w.order[o]
+        if w.list[i].stale > 1 { w.shape(i) }
+        let first = (w.blocks.len() / BLOCK).to_u32()
+        if marks + w.list[i].marks.len() > w.letters || first.to_u64() + w.list[i].room() > w.tones {
+            w.lost += w.list[i].marks.len()
+            continue
+        }
+        w.list[i].first = first
+        w.list[i].stale = 1
+        marks += w.list[i].marks.len()
+        for _ in 0..w.list[i].room() * BLOCK { w.blocks.push(0.0) }
+    }
+    w.gather_marks()
+}
+/// late: what lies over the picture, within the last pass; else what is in the world, after everything there. One draw each.
+pub fn Scene.word_draw(s: Scene, late: u32, mut cmd: [u32], mut at: Cursor) {
+    let base = s.word_base()
+    let first = s.words.scene.len().to_u32()
+    let n = if late == 1 { s.words.screen.len().to_u32() } else { first }
+    if n > 0 { op(mut cmd, mut at, [3, base.pipe + late, 4, 0, base.group + late, 18, 6, n, if late == 1 { first } else { 0 }]) }
+}
+/// Programs, groups and buffers of text come after those of grains.
+pub fn Scene.word_base(s: Scene) -> Start {
+    let b = s.spray_base()
+    let n = s.sprays.kinds.len().to_u32()
+    Start { pipe: b.pipe + n, group: b.group + n, buffer: b.buffer + (if n > 0 { 2u32 } else { 0 }), ..b }
+}
+priv fn word_buffers(w: Words) -> str { ",[${(4 + w.tones * BLOCK + w.letters * 4) * 4},\"storage\"],[${w.fonts.letters.len() * 32},\"storage\"]" }
+priv fn word_groups(s: Scene, mut o: std.bytes.Bytes) {
+    let b = s.word_base()
+    let file: u64 = 0
+    for m in s.materials.view_of() { file += m.pictures.len() }
+    for k in s.sprays.kinds.view_of() { if k.picture is .Some(_) { file += 1 } }
+    for late in 0u32..2 { o.push_str(",[${b.pipe + late},0,[[\"buffer\",0],[\"buffer\",${b.buffer}],[\"buffer\",${b.buffer + 1}],[\"mips\",0],[\"file\",$file],[\"file\",${file + 1}]]]") }
+}
+priv fn word_shader(w: Words, late: bool, soft: bool) -> str {
+    "$COMMON\nconst LETTERS = ${(4 + w.tones * BLOCK) / 4}u; const ICONS = ${w.fonts.signs}u; const LIGHT = ${!late};$WRITTEN${if late { WRITTEN_LATE } else if soft { WRITTEN_TWO } else { WRITTEN_ONE }}"
+}
+
+priv const WRITTEN: str = r#"
+@group(0) @binding(1) var<storage, read> W: array<vec4f>;
+@group(0) @binding(2) var<storage, read> shapes: array<vec4f>;
+@group(0) @binding(3) var smooth_: sampler;
+@group(0) @binding(4) var letters: texture_2d_array<f32>;
+@group(0) @binding(5) var icons: texture_2d_array<f32>;
+struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) em: vec2f, @location(2) @interpolate(flat) own: vec3u, @location(3) @interpolate(flat) fade: f32 }
+const NOWHERE = Out(vec4f(0.0, 0.0, 2.0, 1.0), vec2f(0.0), vec2f(0.0), vec3u(0u), 0.0);
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Out {
+    let q = W[LETTERS + n]; var own = vec3u(bitcast<u32>(q.z), 1u + bitcast<u32>(q.w) * 6u, 0u); let b = own.y; let at = W[b]; let size = W[b + 4u]; let pane = W[b + 5u];
+    let c = vec2f(f32((50u >> i) & 1u), f32((44u >> i) & 1u)); var p = q.xy + size.yz; var em = vec2f(0.0); var uv = vec2f(0.0); let which = own.x & 0x7fffffffu;
+    if (which >= 0x7ffffffeu) { let more = W[b + 3u].w; let half_ = pane.xy * 0.5; em = (c * 2.0 - 1.0) * (half_ + more + min(pane.x, pane.y) * 0.03); p += half_ + em; }
+    else {
+        let box = shapes[which * 2u]; let place = shapes[which * 2u + 1u]; em = box.xy + c * box.zw; p += em * size.x; own.z = u32(place.x); uv = vec2f(fract(place.x), place.y) + c * place.zw;
+        let t = F.eye.w; let k = q.x / size.x; if (pane.x > 0.0) { p.y += sin(t * 6.0 - k * 1.6) * 0.09 * size.x; } if (pane.y > 0.0) { let j = floor(t * 24.0) + k * 7.3; p += (fract(sin(vec2f(j * 12.9898, j * 78.233)) * 43758.5453) - 0.5) * 0.09 * size.x; }
+    }
+    var clip: vec4f; let off = vec2f(p.x / W[0].x, -p.y) / 540.0; if (at.w < 0.5) { clip = vec4f(at.x * 2.0 - 1.0 + off.x, 1.0 - at.y * 2.0 + off.y, 0.0, 1.0); return Out(clip, uv, em, own, 1.0); }
+    var fade = 1.0; if (pane.w > 0.0) { fade = saturate((pane.w - distance(at.xyz, F.eye.xyz)) / (pane.w * 0.2)); if (fade <= 0.0) { return NOWHERE; } }
+    if (at.w < 1.5) { clip = F.view * vec4f(at.xyz, 1.0); if (clip.w <= 0.0) { return NOWHERE; } clip = vec4f(clip.xy + off * clip.w, clip.zw); }
+    else {
+        var x = normalize(F.side.xyz); var y = normalize(F.up.xyz); if (at.w > 3.5) { x = spin(W[b + 1u], vec3f(1.0, 0.0, 0.0)); y = spin(W[b + 1u], vec3f(0.0, 1.0, 0.0)); } else if (at.w > 2.5) { x = normalize(vec3f(x.x, 0.0, x.z)); y = vec3f(0.0, 1.0, 0.0); }
+        clip = F.view * vec4f(at.xyz + x * p.x - y * p.y, 1.0);
+    }
+    return Out(clip, uv, em, own, fade);
+}
+fn icon_at(uv: vec2f, sheet: u32, a: vec2f, b: vec2f) -> vec4f { let c = textureSampleGrad(icons, smooth_, uv, sheet, a, b); if (LIGHT) { return vec4f(pow(c.rgb / max(c.a, 0.001), vec3f(2.2)) * c.a, c.a); } return c; }
+// where along a side of a picture whose rim keeps its size: at: along the pane, long: the pane, s: share of the picture that is rim, thick: how long that is. And how fast it goes there
+fn sliced(at: f32, long: f32, s: f32, thick: f32) -> vec2f { let t = min(thick, long * 0.5); if (at < t) { return vec2f(at / t * s, s / t); } if (at > long - t) { return vec2f(1.0 - (long - at) / t * s, s / t); } let m = max(long - 2.0 * t, 0.0001); return vec2f(mix(s, 1.0 - s, (at - t) / m), (1.0 - 2.0 * s) / m); }
+// colour times cover, and cover
+fn seen(i: Out) -> vec4f { return written(i) * i.fade; }
+fn written(i: Out) -> vec4f {
+    let b = i.own.y; let which = i.own.x & 0x7fffffffu; let ax = dpdx(i.em); let ay = dpdy(i.em); let ux = dpdx(i.uv); let uy = dpdy(i.uv); let dot_ = max(length(abs(ax) + abs(ay)) * 0.7071, 1e-6); let fill = W[b + 2u]; let rim = W[b + 3u]; let soft = W[b + 4u].w; let pane = W[b + 5u];
+    if (which >= 0x7ffffffeu) {
+        let e = i.em; let q = abs(e) - pane.xy * 0.5 + pane.z; let d = pane.z - length(max(q, vec2f(0.0))) - min(max(q.x, q.y), 0.0); let inner = saturate(d / dot_ + 0.5); var c = vec4f(fill.rgb, 1.0) * fill.w;
+        if (which == 0x7fffffffu) {
+            let more = W[b + 6u]; let left = W[b + 7u]; let u = clamp(e / pane.xy + 0.5, vec2f(0.0), vec2f(1.0)); var part = 1.0;
+            if (more.z < 1.0) {
+                if (more.y < 0.5) { part = saturate((more.z - u.x) * pane.x / dot_ + 0.5); } else if (more.y < 1.5) { part = saturate((more.z - 1.0 + u.y) * pane.y / dot_ + 0.5); }
+                else { let a = fract(atan2(e.x, -e.y) / 6.2831853 + 1.0); part = saturate((more.z - a) * 6.2831853 * length(e) / dot_ + 0.5); }
+                if (more.z <= 0.0) { part = 0.0; } c = mix(vec4f(left.rgb, 1.0) * left.w, c, part);
+            }
+            if (more.x > 0.5) {
+                let place = shapes[(ICONS + u32(more.x) - 1u) * 2u + 1u]; let s = W[b + 8u].xy; var x = vec2f(u.x, 1.0 / pane.x); var y = vec2f(u.y, 1.0 / pane.y); if (s.x > 0.0) { x = sliced(u.x * pane.x, pane.x, s.x, more.w); y = sliced(u.y * pane.y, pane.y, s.y, more.w); }
+                let g = vec2f(x.y, y.y) * place.zw; c *= icon_at(vec2f(fract(place.x), place.y) + vec2f(x.x, y.x) * place.zw, u32(place.x), ax * g, ay * g);
+            }
+        }
+        if (rim.w <= 0.0) { return c * inner; }
+        let o = vec4f(rim.rgb, 1.0) * smoothstep(0.0, 1.0, saturate((d + rim.w) / max(rim.w * soft, dot_) + 0.5 * (1.0 - soft))) * fill.w; return mix(o, c + o * (1.0 - c.a) * soft, inner);
+    }
+    if (which >= ICONS) { return icon_at(i.uv, i.own.z, ux, uy) * fill.w; }
+    let d = (textureSampleGrad(letters, smooth_, i.uv, i.own.z, ux, uy).r - 0.5) * 2.0 * W[0].w; if (i.own.x < 0x80000000u) { return vec4f(fill.rgb, 1.0) * saturate(d / dot_ + 0.5) * fill.w; }
+    return vec4f(rim.rgb, 1.0) * smoothstep(0.0, 1.0, saturate((d + rim.w) / max(rim.w * soft, dot_) + 0.5 * (1.0 - soft))) * fill.w;
+}
+"#
+priv const WRITTEN_LATE: str = r#"
+@fragment fn fs(i: Out) -> @location(0) vec4f { return seen(i); }
+"#
+priv const WRITTEN_ONE: str = r#"
+@fragment fn fs(i: Out) -> @location(0) vec4f { let c = seen(i); if (c.a < 0.004) { discard; } return c; }
+"#
+priv const WRITTEN_TWO: str = r#"
+struct Two { @location(0) all: vec4f, @location(1) soft: vec4f }
+@fragment fn fs(i: Out) -> Two { let c = seen(i); if (c.a < 0.004) { discard; } return Two(c, vec4f(0.0, 0.0, 0.0, c.a)); }
+"#

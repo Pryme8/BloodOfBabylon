@@ -1,0 +1,239 @@
+namespace bob
+
+/// Fonts of plain letters: every one half as wide as the font is tall, bold ones 0.6; V nearer to A by a tenth.
+priv fn lettered() -> Scene {
+    let o: Vec<u8> = []
+    let codes = [32u32, 60, 63, 65, 66, 86, 0x3b1]
+    for v in [0x4642_4f42u32, 1024, 4, 1, 4, 80 + 4 * 16 + 3 * 7 * 40 + 3 * 8, (0.15f32).to_bits(), 0, 0, 0, 0, 0, 0, 0, 0, 0] { four(mut o, v) }
+    for b in std.bytes.of_str("font/0          ") { o.push(b) }
+    for face in 0u32..4 {
+        // the last face was not made
+        let made = face < 3
+        for v in [(0.8f32).to_bits(), (0.2f32).to_bits(), if made { 7 } else { 0 }, if made { 1 } else { 0 }] { four(mut o, v) }
+        if !made { continue }
+        for c in codes {
+            four(mut o, c)
+            for v in [if face == 1 { 0.6f32 } else { 0.5 }, 0.0, -0.7, 0.5, 0.7, 0.0, 0.0, 0.1, 0.1] { four(mut o, v.to_bits()) }
+        }
+        four(mut o, (65 << 16) | 86)
+        four(mut o, (0.0f32 - 0.1).to_bits())
+    }
+    let s = Scene.new()
+    s.fonts(try { Fonts.read(o)? } catch { NoFont { .. } => no_fonts() })
+    s
+}
+priv fn near(a: (f32, f32), x: f32, y: f32) -> bool { std.f32.abs(a.0 - x) < 0.001 && std.f32.abs(a.1 - y) < 0.001 }
+/// A frame's draws of text, copies and first, in the last commands; and how many numbers were sent.
+priv fn shown(mut s: Scene) -> (Vec<[u32; 2]>, u32) {
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(200000, 0.0)
+    let at = Cursor { c: 0, d: 0 }
+    s.word_step(1.6, mut cmd, mut data, mut at)
+    let sent = at.d.to_u32()
+    s.word_draw(0, mut cmd, mut at)
+    s.word_draw(1, mut cmd, mut at)
+    let o: Vec<[u32; 2]> = []
+    for i in 0..std.num.max(at.c, 3) - 3 { if cmd[i] == 18 && cmd[i + 1] == 6 { o.push([cmd[i + 2], cmd[i + 3]]) } }
+    (o, sent)
+}
+
+test "letters stand side by side, pairs nearer, lines break at gaps, and tags take no room" {
+    let s = lettered()
+    let t = s.words.add(on_screen(0.0, 0.0, 10.0), "AB")
+    assert near(s.words.extent(t), 10.0, 10.0)
+    s.words.set_text(t, "AV")
+    assert near(s.words.extent(t), 9.0, 10.0)
+    s.words.set_text(t, "A<b>B</b><color=#fff>B</>")
+    assert near(s.words.extent(t), 16.0, 10.0)
+    s.words.set_text(t, "AB AB\nA")
+    s.words.set_wide(t, 14.0)
+    assert near(s.words.extent(t), 10.0, 34.0)
+    s.words.set_text(t, "A<size=2>B</size>")
+    assert near(s.words.extent(t), 15.0, 20.0)
+    // no tag, a doubled bracket, a letter there is none of
+    s.words.set_text(t, "<A")
+    assert near(s.words.extent(t), 10.0, 10.0)
+    s.words.set_text(t, untagged("<b>"))
+    assert near(s.words.extent(t), 15.0, 10.0)
+}
+
+test "a tag that closes takes back only what it said" {
+    let s = lettered()
+    let t = s.words.add(on_screen(0.0, 0.0, 10.0), "<color=#ff0000>A<b>B</color>A</b>B")
+    let _ = s.words.extent(t)
+    let bits: Vec<u32> = []
+    let own: Vec<u32> = []
+    for p in s.words.pens {
+        bits.push(s.words.styles[p.style.to_u64()].bits)
+        own.push(s.words.styles[p.style.to_u64()].own)
+    }
+    assert bits == [0, 1, 1, 0] && own == [1, 1, 0, 0]
+}
+
+test "every property is read as it was set, and a label that is gone does nothing" {
+    let s = lettered()
+    let t = s.words.add(Text { bold: true, ..over(v3(1.0, 2.0, 3.0), 20.0) }, "A")
+    assert s.words.bold(t) && s.words.stance(t) == .Over && s.words.through(t) && s.words.at(t).y == 2.0
+    s.words.set_colour(t, v3(0.1, 0.2, 0.3))
+    s.words.set_stance(t, .Upright)
+    s.words.set_edge(t, 0.1)
+    s.words.set_layer(t, -3)
+    s.words.set_shift(t, 4.0, 5.0)
+    assert s.words.colour(t).z == 0.3 && s.words.stance(t) == .Upright && s.words.edge(t) == 0.1 && s.words.layer(t) == -3 && s.words.shift(t).1 == 5.0 && s.words.text(t) == "A"
+    s.words.remove(t)
+    let u = s.words.add(on_screen(0.0, 0.0, 10.0), "B")
+    s.words.set_text(t, "AAA")
+    assert !s.words.has(t) && s.words.has(u) && u != t && s.words.text(u) == "B" && s.words.text(t) == ""
+}
+
+test "however many fonts and styles, one draw over the picture and one in the world, and what rests sends nothing" {
+    let s = lettered()
+    let a = s.words.add(on_screen(0.0, 0.0, 10.0), "A<b>B</b><i>A</i><edge=red>B</edge>")
+    let _ = s.words.add_panel(on_screen(0.5, 0.5, 1.0), Panel { wide: 10.0, tall: 5.0, round: 1.0 })
+    let b = s.words.add(facing(v3(0.0, 0.0, 0.0), 1.0), "<b>AB</b>A")
+    let (all, _) = shown(mut s)
+    assert all == [[3, 0], [6, 3]]
+    assert shown(mut s).1 == 0
+    // a colour is that label's tones and no more
+    s.words.set_colour(b, v3(1.0, 0.0, 0.0))
+    assert shown(mut s).1 == 48
+    s.words.set_text(a, s.words.text(a))
+    assert shown(mut s).1 == 0
+    s.words.set_shown(a, false)
+    assert shown(mut s).0 == [[3, 0], [1, 3]]
+}
+
+test "a label follows a copy, hides while that is away, and stays where it is let go" {
+    let s = lettered()
+    let c = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), s.material(plain()), 2, .Moving, false)
+    let q = Inst { x: 1.0, y: 0.0, z: 0.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.0 }
+    s.crowds[c].list.push(q)
+    let t = s.words.add(Text { off: v3(0.0, 2.0, 0.0), ..over(v3(0.0, 0.0, 0.0), 10.0) }, "A")
+    s.words.follow_crowd(t, c, 0)
+    let _ = shown(mut s)
+    assert s.words.blocks[0] == 1.0 && s.words.blocks[1] == 2.0
+    s.crowds[c].list[0].x = 5.0
+    let _ = shown(mut s)
+    assert s.words.blocks[0] == 5.0
+    s.crowds[c].list.clear()
+    assert shown(mut s).0.len() == 0
+    s.words.let_go(t)
+    assert shown(mut s).0.len() == 1 && s.words.at(t).x == 5.0 && s.words.blocks[1] == 2.0
+}
+
+test "bytes that are no fonts say so" {
+    let no = try { let _ = Fonts.read([1, 2, 3])?; false } catch { NoFont { .. } => true }
+    assert no
+}
+
+test "a label goes along with a bone, and is gone while the figure is" {
+    let up = v3(0.0, 1.0, 0.0)
+    let b = Body.new([Bone { parent: 0, turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }, Bone { parent: 0, turn: NO_TURN, at: up }])
+    let _ = b.clip(1.0, true, [Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }, Pose { turn: NO_TURN, at: v3(3.0, 1.0, 0.0) }])
+    let s = lettered()
+    let m = s.mesh(block(0.4, 2.0, 0.4))
+    s.tie(m, [tie([1, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]) for _ in s.meshes[m].verts])
+    let k = s.figure([Level { mesh: m, material: s.material(plain()), error: 0.0 }], s.body(move b), 4, true)
+    let i = s.place(k, Inst { x: 10.0, y: 0.0, z: 5.0, scale: 2.0, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
+    let t = s.words.add(Text { off: v3(0.0, 0.5, 0.0), ..over(v3(0.0, 0.0, 0.0), 10.0) }, "A")
+    s.words.follow(t, k, i, .Some(1))
+    assert shown(mut s).0.len() == 1
+    let p = s.point_on(k, i, 1, v3(0.0, 0.0, 0.0))
+    assert p.x > 10.5 && s.words.blocks[0] == p.x && std.f32.abs(s.words.blocks[1] - p.y - 0.5) < 0.001
+    s.words.follow(t, k, i, .None)
+    let _ = shown(mut s)
+    assert s.words.blocks[0] == 10.0
+    s.remove(k, i)
+    assert shown(mut s).0.len() == 0
+}
+
+/// What happened since last asked, and the last of it.
+priv fn heard(mut s: Scene) -> (Vec<What>, Event) {
+    let all = std.mem.take(mut s.words.events)
+    let last = Event { what: .Out, label: 0 }
+    let o: Vec<What> = []
+    for e in all {
+        o.push(e.what)
+        last = e
+    }
+    (o, last)
+}
+
+test "a hundred bars, each with a name and a backing, are one draw, and a group goes by its lead" {
+    let s = lettered()
+    let backs: Vec<u64> = []
+    for i in 0u64..100 {
+        let back = s.words.add_panel(over(v3(i.to_f32(), 0.0, 10.0), 1.0), Panel { wide: 100.0, tall: 30.0 })
+        let bar = s.words.add_panel(Text { dy: -4.0, layer: 1, ..over(v3(0.0, 0.0, 0.0), 1.0) }, Panel { wide: 90.0, tall: 8.0, fill: 0.5 })
+        let name = s.words.add(Text { layer: 1, ..over(v3(0.0, 0.0, 0.0), 10.0) }, "AB")
+        s.words.join(bar, back)
+        s.words.join(name, back)
+        backs.push(back)
+    }
+    assert shown(mut s).0 == [[400, 0]]
+    // backing, bar and name of one after another, not all backings first
+    assert s.words.screen[0][2].to_bits() == PANE && s.words.screen[1][2].to_bits() == PANE && s.words.screen[2][2].to_bits() < 100
+    let words = s.words.list.len()
+    s.words.set_shown(backs[0], false)
+    assert shown(mut s).0 == [[396, 0]]
+    s.words.remove(backs[1])
+    assert shown(mut s).0 == [[392, 0]] && s.words.list.len() == words
+    // nobody leads the one he follows
+    let a = s.words.add(over(v3(0.0, 0.0, 0.0), 10.0), "A")
+    let b = s.words.add(over(v3(5.0, 0.0, 0.0), 10.0), "B")
+    s.words.join(a, b)
+    s.words.join(b, a)
+    let _ = shown(mut s)
+    let i = s.words.list[(a % LIVES)].first.to_u64()
+    assert s.words.blocks[i * BLOCK] == 5.0
+}
+
+test "what is nearer lies over what is farther, whichever way one looks" {
+    let s = lettered()
+    s.camera = Camera { eye: v3(0.0, 0.0, 0.0), ahead: v3(0.0, 0.0, 1.0), fov: 1.0, near: 0.1, far: 100.0 }
+    let _ = s.words.add(over(v3(0.0, 0.0, 5.0), 10.0), "A")
+    let _ = s.words.add(over(v3(0.0, 0.0, 9.0), 10.0), "B")
+    let _ = shown(mut s)
+    assert s.words.order[1] == 0
+    s.camera.eye = v3(0.0, 0.0, 20.0)
+    s.camera.ahead = v3(0.0, 0.0, -1.0)
+    let _ = shown(mut s)
+    assert s.words.order[1] == 1
+    assert shown(mut s).1 == 0
+}
+
+test "the pointer comes, presses, drags away and clicks, on the screen and on a sign in the world" {
+    let s = lettered()
+    s.camera = Camera { eye: v3(0.0, 0.0, 0.0), ahead: v3(0.0, 0.0, 1.0), fov: 1.0, near: 0.1, far: 100.0 }
+    let a = s.words.add_panel(Text { live: true, ..on_screen(0.0, 0.0, 1.0) }, Panel { wide: 540.0, tall: 540.0 })
+    let b = s.words.add_panel(Text { live: true, ..sign(v3(0.0, 0.0, 10.0), NO_TURN, 1.0) }, Panel { wide: 2.0, tall: 2.0 })
+    let _ = shown(mut s)
+    // the panel is half as tall as the picture and stands in its upper left corner
+    assert s.point(-0.9, 0.5, 0, 0.0)
+    let q = heard(mut s)
+    assert q.0 == [What.In, What.Move] && q.1.label == a && std.f32.abs(q.1.y - 0.5) < 0.001
+    // pressed, let go and pressed again before a frame is made: nothing is lost
+    assert s.point(-0.9, 0.5, 1, 0.0) && s.point(-0.9, 0.5, 0, 0.0) && s.point(-0.9, 0.5, 1, 0.0)
+    assert heard(mut s).0 == [What.Down, What.Focus, What.Up, What.Click, What.Down]
+    assert s.words.key(.Typed, 0x20ac)
+    let typed = heard(mut s)
+    assert typed.0 == [What.Typed] && typed.1.letter() == "\u{20ac}"
+    // held, it stays with the panel wherever it goes
+    assert s.point(0.7, -0.7, 1, 0.0) && s.point(0.8, -0.8, 1, 0.0)
+    let far = heard(mut s)
+    assert far.0 == [What.Out, What.Move] && far.1.label == a && far.1.y > 1.0
+    assert !s.point(0.8, -0.8, 0, 0.0) && heard(mut s).0 == [What.Up]
+    assert s.point(0.0, 0.0, 1, 0.0)
+    let deep = heard(mut s)
+    assert deep.0 == [What.In, What.Move, What.Down, What.Blur, What.Focus] && deep.1.label == b
+    assert s.point(0.0, 0.0, 0, 2.0)
+    let turn = heard(mut s)
+    assert turn.0 == [What.Up, What.Click, What.Wheel] && std.f32.abs(turn.1.x - 0.5) < 0.001 && turn.1.much == 2.0
+    // it goes away under a pointer at rest
+    s.words.set_at(b, v3(5.0, 0.0, 10.0))
+    let _ = shown(mut s)
+    assert heard(mut s).0 == [What.Out]
+    s.words.remove(b)
+    let _ = shown(mut s)
+    assert !s.point(0.0, 0.0, 0, 0.0) && !s.words.key(.KeyDown, 13)
+}

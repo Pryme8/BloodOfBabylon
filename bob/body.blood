@@ -115,6 +115,77 @@ pub fn Body.clip_of(mut b: Body, seconds: f32, loops: bool, skins: [Pose], sizes
     b.clips.push(Clip { first, frames: count.to_u32(), seconds, loops })
     b.clips.len().to_u32() - 1
 }
+/// What a bone does in frame f of all there are, as it was given to clip_of().
+pub fn Body.skin_at(b: Body, f: u64, bone: u64) -> Pose {
+    let k = (f * b.wide() + bone) * 8
+    let r = Turn { x: b.rows[k], y: b.rows[k + 1], z: b.rows[k + 2], w: b.rows[k + 3] }
+    let t = Turn { x: b.rows[k + 4], y: b.rows[k + 5], z: b.rows[k + 6], w: b.rows[k + 7] }.after(r.back())
+    Pose { turn: r, at: v3(t.x, t.y, t.z).mul(2.0) }
+}
+/// The same between two frames.
+priv fn Body.skin_between(b: Body, f: f32, bone: u64) -> Pose {
+    let low = std.f32.floor(f)
+    let a = b.skin_at(low.to_u64(), bone)
+    if f - low < 0.0001 { return a }
+    a.mixed(b.skin_at(low.to_u64() + 1, bone), f - low)
+}
+pub fn Pose.back(a: Pose) -> Pose {
+    let r = a.turn.back()
+    Pose { turn: r, at: r.rot(a.at).mul(-1.0) }
+}
+/// Part of the way from a to b, the shorter way round.
+pub fn Pose.mixed(a: Pose, b: Pose, k: f32) -> Pose {
+    let s: f32 = if a.turn.x * b.turn.x + a.turn.y * b.turn.y + a.turn.z * b.turn.z + a.turn.w * b.turn.w < 0.0 { 0.0 - k } else { k }
+    let q = Turn { x: a.turn.x * (1.0 - k) + b.turn.x * s, y: a.turn.y * (1.0 - k) + b.turn.y * s, z: a.turn.z * (1.0 - k) + b.turn.z * s, w: a.turn.w * (1.0 - k) + b.turn.w * s }
+    let l = 1.0 / (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt()
+    Pose { turn: Turn { x: q.x * l, y: q.y * l, z: q.z * l, w: q.w * l }, at: a.at.mul(1.0 - k).add(b.at.mul(k)) }
+}
+/// Makes a move out of two: `base`, and on top of it how far each bone in `extra` has gone from where that begins, `much` of it: a limp on a walk, a breath on a
+/// stance, a leaning on a run. from: only this bone and what hangs on it, or all. It is worked out once, here, so it costs no more to play than any other move. It
+/// takes as long as `base`; `extra` is stretched to fit in a whole number of times if it loops, and else plays once. Sizes and faces are those of `base`.
+pub fn Body.added(mut b: Body, base: u32, extra: u32, much: f32, from: Option<u64>) -> u32 {
+    let n = b.bones.len()
+    let p = b.clips[base.to_u64()]
+    let e = b.clips[extra.to_u64()]
+    let mine: Vec<bool> = Vec.filled(n, from == .None)
+    if from is .Some(r) { for i in 0..n { mine[i] = i == r || (b.bones[i].parent < i && mine[b.bones[i].parent]) } }
+    // frames as close as those of either
+    let rate = std.f32.max((p.frames - 1).to_f32() / p.seconds, (e.frames - 1).to_f32() / e.seconds)
+    let count = std.num.max(std.f32.ceil(rate * p.seconds).to_u64() + 1, 2)
+    let times = if e.loops { std.f32.max(1.0, std.f32.floor(p.seconds / e.seconds + 0.5)) } else { p.seconds / e.seconds }
+    let skins: Vec<Pose> = Vec.with_capacity<Pose>(count * n)
+    let sizes: Vec<f32> = []
+    let pulls: Vec<f32> = []
+    let none = Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }
+    let first = e.first.to_u64()
+    for f in 0..count {
+        let u = f.to_f32() / (count - 1).to_f32()
+        let at = p.first.to_f32() + u * (p.frames - 1).to_f32()
+        let v = u * times
+        let there = e.first.to_f32() + (if v >= times && e.loops { 1.0 } else if e.loops { v - std.f32.floor(v) } else { std.f32.min(v, 1.0) }) * (e.frames - 1).to_f32()
+        for i in 0..n {
+            let up = b.bones[i].parent
+            // how the bone has moved against the one it hangs on
+            let own = b.skin_between(at, i)
+            let q = if up < i { b.skin_between(at, up).back().after(own) } else { own }
+            if mine[i] {
+                let began = if up < i { b.skin_at(first, up).back().after(b.skin_at(first, i)) } else { b.skin_at(first, i) }
+                let gone = if up < i { b.skin_between(there, up).back().after(b.skin_between(there, i)) } else { b.skin_between(there, i) }
+                let on = began.back().after(gone)
+                // a share of a turn goes round the joint, not round the middle of the shape
+                let joint = b.rest[i].at
+                let went = Pose { turn: on.turn, at: on.at.add(on.turn.rot(joint)).sub(joint) }
+                let part = none.mixed(went, much)
+                q = q.after(Pose { turn: part.turn, at: part.at.add(joint).sub(part.turn.rot(joint)) })
+            }
+            skins.push(if up < i { skins[f * n + up].after(q) } else { q })
+        }
+        let near = (at + 0.5).to_u64() * b.wide() * 8
+        if b.sized { for i in 0..n { sizes.push(b.rows[near + n * 8 + i]) } }
+        for i in 0..b.faces { pulls.push(b.rows[near + b.face_slot() + i]) }
+    }
+    b.clip_of(p.seconds, p.loops, skins, sizes, pulls)
+}
 priv fn eights(n: u64) -> u64 { (n + 7) / 8 }
 /// Makes room in every frame there is for the sizes of bones, all one until now.
 pub fn Body.grow(mut b: Body) {

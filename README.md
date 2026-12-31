@@ -9,8 +9,8 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, glass and cut-outs, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, characters from files with faces that move, sparks and smoke by the million, and your own materials in WGSL. What it lacks:
-sprites and text in the scene, compressed models, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
+What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, glass and cut-outs, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, characters from files with faces that move, sparks and smoke by the million, text in any font, and your own materials in WGSL. What it lacks:
+sprites, some glTF materials, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
@@ -178,9 +178,29 @@ let first = houses.stand(mut scene, bob.Inst { .. })          // `shift` moves o
 material becomes a shader of its own with its numbers written into it, and parts that share shape and material are one draw, however many copies stand. Places in pictures travel in a stream of their own that only shapes with pictures have.
 A hundred copies of a small house of 141,802 triangles, 12.6 million triangles in view, with four shadow squares: 4.1 ms on the graphics card, 2.3 of them for shadows, and 0.2 ms in Blood. Try `demo/index.html?model=your.glb`.
 
-**Limits:** no Draco or KTX2. Figures on a skin stand as they rest; `Actor` moves them. `left_out` says how many shapes were not read.
+**Limits:** Figures on a skin stand as they rest; `Actor` moves them. `left_out` says how many shapes were not read.
 
-For a wood or a heap of props, `m.thin()` before `scene.model` works out coarser levels, each with a third of the triangles. A `.gltf` with its `.bin` is put into one piece by `web/bob.js` on the way in.
+For a wood or a heap of props, `m.thin()` before `scene.model` works out coarser levels, each with a third of the triangles. A `.gltf` with its `.bin` is put into one piece on the way in.
+
+**Squeezed files** load as they are: shapes by Draco or meshopt, and KTX2 pictures (ETC1S and UASTC), which stay squeezed on the graphics card. `web/unpack.js` makes them plain once, before Blood sees them, and a page that has none fetches no decoder. A character of 0.8 MB took 17 ms, once its decoder was there. The decoder for KTX2 is large, 1.5 MB. KTX2 pictures without smaller copies of their own, or with sides that are no multiple of four, take as much room on the card as a PNG.
+
+### Lacquer, velvet, brushed metal
+glTF's clearcoat, sheen, anisotropy, iridescence, specular colour and the older specular-glossiness are read. Each is code in the shader only of a material that has it, and a material of your own gets one by declaring its variable, see `bob/layers.blood`. Before `scene.model`:
+
+```blood
+m.wear("night")                                              // one of the looks in m.variants
+m.deepen(0, bob.Picture.image("bricks_height.png", 0, 0, false), 0.05)   // paint 0 goes 5 cm down where the picture is black
+m.bake(1, bob.Picture.image("light.png", 0, 0, true), true, 1.0, 1.0)    // light worked out beforehand, instead of that from all round
+m.screen(2, bob.Picture.video("film.webm"), 1.0)             // a screen; Picture.live is one the page paints: game.paint("map", canvas)
+```
+
+### The scene in a picture
+```blood
+let (monitor, picture) = scene.view("cellar", 512, 512, camera, 2)       // before start(); drawn every second frame
+m.screen(0, picture, 1.0)
+scene.views[monitor].camera = other
+```
+A view is a whole frame of its own, so it costs one: leave `on` false while nobody sees it. It has no weather in the air, no fire and no text on the glass.
 
 ## Characters
 
@@ -193,6 +213,8 @@ let hero = cast.stand(mut scene, bob.Inst { .. })
 cast.act(mut scene, hero, RUN, 1.0, 0.2)               // run, over 0.2 seconds
 cast.over(mut scene, hero, 0, WAVE, 1.0, 0.2)          // and wave: only the part of the body named before start()
 ```
+
+`actor.added("limping walk", "walk", "limp", 1.0, .None)`, before the actor goes into the scene, lays one move over another and makes a third of them, which costs no more to play than any other. Of models with eight bones for a corner the four that pull hardest are used.
 
 `Actor` (`bob/actor.blood`) takes the whole character: every shape, bones, moves, and the faces it can pull (morph targets). Faces are moves too: a corner costs something only if a face moves it. `Scene.first_body` finds which figure a line hits, and at which bone.
 
@@ -214,9 +236,50 @@ Ready-made: `sparks flames smoke dust glimmer snow drops`. Where a grain is foll
 
 **Limits:** grains do not hit things, but for one level floor. `sprays.grains` bounds how many are drawn; the farthest sources go without.
 
+## Text
+Ask for fonts among the files of the page, `{ font: 'system-ui' }` or `{ font: ['Georgia', { name: 'Orbitron', url: 'orbitron.woff2' }] }`, and hand them over with `scene.fonts(bob.Fonts.read(bytes)?)`. Then:
+
+```blood
+let score = scene.words.add(bob.Text { bold: true, edge: 0.1, ..bob.on_screen(0.02, 0.02, 48.0) }, "0")
+scene.words.set_text(score, "Got <b>3</b> <color=#ffcc00>gold</color>")
+scene.words.set_colour(score, bob.v3(1.0, 0.3, 0.2))
+
+let name = scene.words.add(bob.over(at, 28.0), bob.untagged(player))
+scene.words.follow(name, kind, copy, .Some(HEAD))      // goes along with a bone; `off` says how far above
+```
+
+A label is made once with what it is like and stays; `scene.words` keeps them all, with a getter and a setter for each property. **Where:** `on_screen`, `over` a place at the same size on the screen, `facing` the camera, `upright`, which only turns round, or a `sign`; `through` says whether things hide it. **Tags** go over what the label says itself, for a few words: `<b> <i> <u> <s> <color=> <size=> <font=> <cover=> <edge=> <icon=> <wave> <shake>`.
+
+Letters are drawn from distances to their edge, so they are sharp at any size. All fonts, bold and slanted ones too, share one picture: all text is one draw for what lies over the picture and one for what is in the world.
+
+**Cost:** what rests costs nothing. 1,000 labels of three styles that all move, every frame: 0.3 ms in Blood, 0.3 ms to send, 0.07 ms on the graphics card; 10,000: 2.4, 1.4 and 0.07. Making a font takes about 0.4 s while the page loads; `styles: 1` makes only the plain one.
+
+**Limits:** no right-to-left or joined scripts, no emoji, and only letters asked for: western Europe, and what `also` names. `words.letters` and `words.tones` bound how much there is; `words.lost` says what found no room. See `?lights=words&n=1000`.
+
+### Bars of health, icons, buttons
+Icons come with the fonts, `{ font: 'system-ui', icons: ['skull.png', { name: 'heart', url: 'heart.svg' }] }`, and all share one picture. A **panel** is a label without letters: a backing, a button, an icon, a bar.
+
+```blood
+let back = scene.words.add_panel(bob.Text { cover: 0.7, live: true, ..bob.over(at, 1.0) }, bob.Panel { wide: 150.0, tall: 42.0, round: 8.0 })
+let skull = scene.words.add_panel(bob.Text { dx: -56.0, dy: -7.0, layer: 1, ..bob.over(at, 1.0) }, bob.Panel { wide: 28.0, tall: 28.0, icon: scene.words.icon("skull") })
+let bar = scene.words.add_panel(bob.Text { dx: -36.0, dy: -7.0, side: 0.0, layer: 1, ..bob.over(at, 1.0) }, bob.Panel { wide: 104.0, tall: 10.0, round: 5.0, empty_cover: 1.0 })
+scene.words.join(skull, back)                            // they stand where the backing does, are hidden with it and go with it
+scene.words.join(bar, back)
+scene.words.follow(back, kind, copy, .Some(HEAD))        // so the whole group follows a head
+scene.words.set_fill(bar, health)
+```
+
+`way: .Round` empties like a clock, for cooldowns; `slice` keeps the rim of a frame its size while the rest stretches. Nearer groups lie over farther ones, unless `words.sorted` is off, and a group never gets between the parts of another.
+
+**Pointer and keys:** hand them over with `scene.point(x, y, held, wheel)` and `scene.words.key(what, key)` whenever they change; `web/game.js` does if the game exports `<app>_point` and `<app>_key`. Then `words.events` says what became of labels that are `live`, on the screen or in the world: `In Out Move Down Up Click Wheel Focus Blur KeyDown KeyUp Typed`, and where on the label. A label that was pressed keeps the pointer until it is let go, for sliders and dragging.
+
+**Cost:** panels, icons and letters are one draw together. 100 figures that move, each with a backing, a skull, a name and a bar: 0.1 ms in Blood, 0.1 to send; 1,000: 1.5 and 0.4; 0.07 on the graphics card. See `?lights=gui&n=100`.
+
+**Limits:** nothing is clipped, so no lists that scroll; the pointer finds labels in the world even behind things; what is typed has a caret only if you write one.
+
 ## The finished picture, and cameras
 
-`scene.film = bob.Film { contrast: 1.1, colour: 1.1, dim: 0.3 }` grades the picture; what is left alone costs nothing. `Camera.flat` sees without depth, for maps and isometric games. `Camera.ground` says where on the ground a click lands, `Camera.shown` where in the picture a place is, for a name over a head.
+`scene.film = bob.Film { contrast: 1.1, colour: 1.1, dim: 0.3 }` grades the picture; what is left alone costs nothing. `Camera.flat` sees without depth, for maps and isometric games. `Camera.ground` says where on the ground a click lands, `Camera.shown` where in the picture a place is.
 
 ## Light from a picture
 
@@ -245,6 +308,11 @@ graphics card, 0.8 ms in Blood (`demo/index.html?glass=yard&n=10000`).
 
 **Limits:** glass throws no shadow, gives no bounced light and does not bend what is behind it. Copies are sorted by their middles, not triangle by triangle. When crowds lie so mixed that they
 would take more than 600 draws, the nearest keep their exact order and the rest are sorted in slices. Under a sky one flies in, glass takes the haze of what is behind it.
+
+## Wet streets and polished floors
+`scene.echo.smooth = 0.35` before `start()`: surfaces smoother than that mirror what stands on them, as the picture of the frame before showed it. About 0.1 ms on the graphics card at 1280×720 with a floor that fills half the picture; nothing when it is off. See `?model=your.glb&more=2048`.
+
+**Limits:** what the picture does not show cannot be mirrored: the undersides and backs of things, and what is outside its edge. There the sky is shown instead. What moves is a frame behind.
 
 ## Lamps and spotlights
 
@@ -365,7 +433,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones, `?battle=walls` for walls that break, `?lights=night` for lamps, `?lights=grains` for sparks and smoke), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones, `?battle=walls` for walls that break, `?lights=night` for lamps, `?lights=grains` for sparks and smoke, `?lights=words` for text), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

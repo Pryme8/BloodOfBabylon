@@ -1,0 +1,138 @@
+/// What a surface may carry over or instead of the plain one: a clear coat, the fuzz of cloth, a brushed grain, a film that shimmers, a colour of its own for what it
+/// reflects. A material asks for one by declaring its variable and setting it in `surface`; only then does its shader hold the code for it.
+///   var<private> coat: vec2f; var<private> coat_n: vec3f;   how much, how rough; its normal in the mesh's own space
+///   var<private> fuzz: vec4f;                                colour, how rough
+///   var<private> grain: vec4f;                               which way it is brushed, in the mesh's own space, and how strongly
+///   var<private> shimmer: vec3f;                             how much, how strongly it bends light, how thick in millionths of a millimetre
+///   var<private> tone: vec3f;                                what a non-metal reflects head on, instead of Skin.spec
+///   var<private> baked: vec4f;                               light worked out beforehand; how much of the light from all round it stands in for
+namespace bob
+
+/// For materials that read heights from a picture: 1 is the surface itself, 0 as deep as `deep` says, in the mesh's own metres. Put it before your `surface`.
+///   sunk(s, uv, picture, deep)       where in the pictures the eye really looks, as if the surface went down there: use it instead of uv
+///   bump_from(s, uv, picture, deep)  the normal of such a surface, without a picture of normals
+pub const HEIGHTS: str = r#"
+fn sunk(s: Spot, uv: vec2f, t: texture_2d_array<f32>, deep: f32) -> vec2f {
+    let a = dpdx(s.lp); let b = dpdy(s.lp); let p = dpdx(s.p); let q = dpdy(s.p); let c = dpdx(uv); let d = dpdy(uv); let x = cross(q, s.n); let y = cross(s.n, p); let det = dot(p, x);
+    let e = normalize(F.eye.xyz - s.p); let up = max(dot(e, s.n), 0.12); let size = length(p) / max(length(a), 1e-9); let way = (s.n * dot(e, s.n) - e) * (deep * size / up); let all = (c * dot(way, x) + d * dot(way, y)) / select(det, 1e-12, abs(det) < 1e-12);
+    // from so far that nothing moves by a pixel, there is nothing to look for
+    if (dot(all, all) < max(dot(c, c), dot(d, d))) { return uv; }
+    let n = i32(mix(28.0, 8.0, up)); var above = 0.0; var last = 1.0 - textureSampleGrad(t, smooth_, uv, 0, c, d).r;
+    for (var k = 1; k <= n; k++) { let g = f32(k) / f32(n); let h = 1.0 - textureSampleGrad(t, smooth_, uv + all * g, 0, c, d).r; if (h <= g) { let before = last - above; return uv + all * (above + (g - above) * before / max(before + g - h, 1e-5)); } above = g; last = h; }
+    return uv + all;
+}
+fn bump_from(s: Spot, uv: vec2f, t: texture_2d_array<f32>, deep: f32) -> vec3f {
+    let a = dpdx(s.lp); let b = dpdy(s.lp); let c = dpdx(uv); let d = dpdy(uv); let x = cross(b, s.ln); let y = cross(s.ln, a); let det = dot(a, x); let h = textureSampleGrad(t, smooth_, uv, 0, c, d).r;
+    let g = ((textureSampleGrad(t, smooth_, uv + c, 0, c, d).r - h) * x + (textureSampleGrad(t, smooth_, uv + d, 0, c, d).r - h) * y) * (deep * sign(det)); let o = abs(det) * s.ln - g; return o * inverseSqrt(max(dot(o, o), 1e-30));
+}
+"#
+
+/// Lets the pictures of a material go down into it as a picture of heights says; deep: how far at most, in the file's own metres. Its normals come from there too,
+/// if it has none of its own.
+pub fn Model.deepen(mut m: Model, paint: u64, heights: Picture, deep: f32) {
+    let n = m.paints[paint].material.pictures.len()
+    let o = m.paints[paint].material.wgsl.clone()
+    if o.contains("sunk(") { return }
+    m.paints[paint].material.pictures.push(heights.clone())
+    // everything asks for its place by way of s, so it is enough to change that
+    o = std.text.replace(o, "fn surface(s: Spot) -> Skin {\n", "fn surface(s_: Spot) -> Skin {\n    var s = s_; s.uv = sunk(s_, s_.uv, picture$n, $deep);\n")
+    if !o.contains("n = normal_from(") { o = std.text.replace(o, "var n = s.ln;", "var n = bump_from(s_, s.uv, picture$n, $deep);") }
+    m.paints[paint].material.wgsl = "@group(1) @binding($n) var picture$n: texture_2d_array<f32>;\n$HEIGHTS$o"
+}
+/// Makes a material a screen: it glows with a picture, a video or one the page draws, and is black beneath. bright: 1 for white as a white wall in the sun is.
+pub fn Model.screen(mut m: Model, paint: u64, picture: Picture, bright: f32) {
+    let n = m.paints[paint].material.pictures.len()
+    m.paints[paint].material.pictures.push(picture.clone())
+    let o = std.text.replace(m.paints[paint].material.wgsl, "    return Skin(base.rgb,", "    glow += textureSample(picture$n, smooth_, s.uv, 0).rgb * $bright;\n    return Skin(vec3f(0.01),")
+    m.paints[paint].material.wgsl = "@group(1) @binding($n) var picture$n: texture_2d_array<f32>;\n$o"
+}
+/// Gives a material light that was worked out beforehand, in a picture laid out by the shape's second set of places, or by the first. strong: times what the picture
+/// says. instead: how much of the light from all round it stands in for, 0 to 1; what the sun and lamps give comes on top.
+pub fn Model.bake(mut m: Model, paint: u64, light: Picture, second: bool, strong: f32, instead: f32) {
+    let n = m.paints[paint].material.pictures.len()
+    if m.paints[paint].material.wgsl.contains("var<private> baked:") { return }
+    let uv = if second { "s.uv2" } else { "s.uv" }
+    m.paints[paint].material.pictures.push(light.clone())
+    let o = std.text.replace(m.paints[paint].material.wgsl, "    return Skin(", "    baked = vec4f(textureSample(picture$n, smooth_, $uv, 0).rgb * $strong, $instead);\n    return Skin(")
+    m.paints[paint].material.wgsl = "@group(1) @binding($n) var picture$n: texture_2d_array<f32>;\nvar<private> baked: vec4f;\n$o"
+}
+
+priv const GLOSS: str = r#"
+fn gloss(nl: f32, nv: f32, nh: f32, r: f32) -> f32 { let a = r * r * r * r; let q = nh * nh * (a - 1.0) + 1.0; let g = (r + 1.0) * (r + 1.0) / 8.0; return min(a / (3.14159 * q * q) * 0.25 / ((nl * (1.0 - g) + g) * (nv * (1.0 - g) + g)), 40.0); }
+"#
+/// The sun on cloth, by Estevez and Kulla with Neubelt's shadowing; and how much cloth throws back of light from all round.
+priv const CLOTH: str = r#"
+fn cloth(nh: f32, nl: f32, nv: f32, r: f32) -> f32 { let k = 1.0 / (r * r); return (2.0 + k) * pow(max(1.0 - nh * nh, 0.0078125), k * 0.5) / 6.2831853 / (4.0 * max(nl + nv - nl * nv, 0.001)); }
+fn cloth_much(nv: f32, r: f32) -> f32 {
+    let q = r * r; let a = select(-8.48 * q + 14.3 * r - 9.95, -339.2 * q + 161.4 * r - 25.9, r < 0.25); let b = select(1.97 * q - 3.27 * r + 0.72, 44.0 * q - 23.7 * r + 3.26, r < 0.25);
+    return saturate(exp(a * nv + b) + select(0.1 * (r - 0.25), 0.0, r < 0.25));
+}
+"#
+/// Light thrown back by both sides of a thin film meets itself again, so that some colours grow and others go out. After Belcour and Barla, as glTF has it.
+priv const SHIMMER: str = r#"
+fn shimmer_wave(far: f32, turn: vec3f) -> vec3f {
+    let p = 6.2831853 * far * 1e-9; let q = p * p; var c = vec3f(5.4856e-13, 4.4201e-13, 5.2481e-13) * sqrt(6.2831853 * vec3f(4.3278e9, 9.3046e9, 6.6121e9)) * cos(vec3f(1.6810e6, 1.7953e6, 2.2084e6) * p + turn) * exp(-q * vec3f(4.3278e9, 9.3046e9, 6.6121e9));
+    c.x += 9.7470e-14 * sqrt(6.2831853 * 4.5282e9) * cos(2.2399e6 * p + turn.x) * exp(-4.5282e9 * q); return mat3x3f(3.2404542, -0.9692660, 0.0556434, -1.5371385, 1.8760108, -0.2040259, -0.4985314, 0.0415560, 1.0572252) * (c / 1.0685e-7);
+}
+fn shimmered(f0: vec3f, nv: f32) -> vec3f {
+    if (shimmer.x <= 0.0 || shimmer.z <= 0.0) { return f0; }
+    let n = mix(1.0, shimmer.y, smoothstep(0.0, 30.0, shimmer.z)); let deep = 1.0 - (1.0 - nv * nv) / (n * n); let edge = pow(1.0 - nv, 5.0); if (deep < 0.0) { return mix(f0, vec3f(1.0), shimmer.x); }
+    let w = sqrt(deep); let r0 = pow((n - 1.0) / (n + 1.0), 2.0); let a = r0 + (1.0 - r0) * edge; let t = 1.0 - a;
+    let root = sqrt(clamp(f0, vec3f(0.0), vec3f(0.9999))); let m = (1.0 + root) / (1.0 - root); let r1 = pow((m - n) / (m + n), vec3f(2.0)); let b = r1 + (1.0 - r1) * pow(1.0 - w, 5.0);
+    let turn = 3.14159265 + select(vec3f(0.0), vec3f(3.14159265), m < vec3f(n)); let both = clamp(a * b, vec3f(1e-5), vec3f(0.9999)); let step_ = sqrt(both); let s = t * t * b / (1.0 - both);
+    let far = 2.0 * n * shimmer.z * w; var c = s - t; var sum = a + s; for (var k = 1; k <= 2; k++) { c *= step_; sum += c * 2.0 * shimmer_wave(f32(k) * far, f32(k) * turn); }
+    let e = min(edge, 0.9999); return mix(f0, clamp((max(sum, vec3f(0.0)) - e) / (1.0 - e), vec3f(0.0), vec3f(1.0)), shimmer.x);
+}
+"#
+/// Which way the numbers of a picture grow over the surface, for a grain that lies along them.
+priv const ALONG_FROM: str = r#"
+fn along_from(s: Spot, uv: vec2f, m: vec2f) -> vec3f {
+    let a = dpdx(s.lp); let b = dpdy(s.lp); let c = dpdx(uv); let d = dpdy(uv); let x = cross(b, s.ln); let y = cross(s.ln, a);
+    let t = x * c.x + y * d.x; let w = x * c.y + y * d.y; let o = (t * m.x - w * m.y) * sign(dot(a, x)); return select(vec3f(1.0, 0.0, 0.0), o * inverseSqrt(max(dot(o, o), 1e-30)), dot(o, o) > 1e-30);
+}
+"#
+
+/// The lighting of one material: LIT as it is, or with the layers it asks for in it.
+priv fn layered(move lit: str, wgsl: str) -> str {
+    let coat = wgsl.contains("var<private> coat:")
+    let fuzz = wgsl.contains("var<private> fuzz:")
+    let grain = wgsl.contains("var<private> grain:")
+    let shimmer = wgsl.contains("var<private> shimmer:")
+    let tone = wgsl.contains("var<private> tone:")
+    if tone { lit = std.text.replace(lit, "mix(vec3f(k.spec), k.colour, k.metal)", "mix(tone, k.colour, k.metal)") }
+    if shimmer { lit = "$SHIMMER${std.text.replace(std.text.replace(lit, "let f0 = mix(", "let f0 = shimmered(mix("), "k.metal); let f = f0", "k.metal), nv); let f = f0")}" }
+    let baked = wgsl.contains("var<private> baked:")
+    if !coat && !fuzz && !grain { return if baked { std.text.replace(lit, ROUND_LIGHT, BAKED_LIGHT) } else { lit } }
+    let from = lit.find("    var c = vec3f(0.0); if (nl") ?? 0
+    let to = lit.find("    let clear = open_air") ?? 0
+    let glow = if lit.contains("k.glow * some") { "k.glow * some" } else { "k.glow" }
+    let o = "${if coat { GLOSS } else { "" }}${if fuzz { CLOTH } else { "" }}${lit[0..from]}"
+    o.push("    var sun = vec3f(0.0); if (dot(s.n, l) > 0.0) { sun = F.light.rgb * 3.14159 * sunlit(i.p, s.n) * cloud_shade(i.p); } var back = 2.0 * dot(n, e) * n - e;\n")
+    if grain { o.push(BRUSHED) } else { o.push("    let shape = min(d * v, 40.0);\n") }
+    // cloth takes from what lies under it what it throws back itself
+    if fuzz { o.push("    let fine = max(fuzz.w, 0.07); let much = cloth_much(nv, fine); let worn = 1.0 - max(fuzz.r, max(fuzz.g, fuzz.b)) * much; let bulk = body * worn + fuzz.rgb * much;\n") } else { o.push("    let worn = 1.0; let bulk = body;\n") }
+    o.push("    var c = ((body / 3.14159 + f * shape) * worn${if fuzz { " + fuzz.rgb * cloth(nh, nl, nv, fine)" } else { "" }}) * sun * nl;\n")
+    o.push("    let about = round_at(i.p, s.n); var soft = bulk * ${if baked { BAKED_LIGHT } else { ROUND_LIGHT }}; var fr = f0 + (1.0 - f0) * pow(1.0 - saturate(nv), 5.0) * (1.0 - 0.8 * r);\n")
+    o.push("    soft += fr * worn * open_shine(back, r) * k.open_ * round_tint(about, back); c += soft + $glow + lamps_on(i.p, n, e, bulk, f0 * worn, r) + lights_on(i.p, n, e, bulk, f0 * worn, r);\n")
+    if coat { o.push(COATED) }
+    o.push(lit[to..lit.len()])
+    o
+}
+priv const ROUND_LIGHT: str = "(round_from(about, n) + open_flash(n)) * k.open_"
+priv const BAKED_LIGHT: str = "((round_from(about, n) * (1.0 - baked.w) + open_flash(n)) * k.open_ + baked.rgb)"
+priv const BRUSHED: str = r#"
+    var shape = min(d * v, 40.0); let way_ = wend(turn, grain.xyz); let flat_ = way_ - n * dot(way_, n);
+    if (grain.w > 0.0 && dot(flat_, flat_) > 1e-8) {
+        let x = normalize(flat_); let y = cross(n, x); let ab = r * r; let at = mix(ab, 1.0, grain.w * grain.w); let p = vec3f(ab * dot(x, h), at * dot(y, h), at * ab * nh); let w = at * ab / max(dot(p, p), 1e-9);
+        shape = min(at * ab * w * w / 3.14159 * 0.5 / max(nl * length(vec3f(at * dot(x, e), ab * dot(y, e), nv)) + nv * length(vec3f(at * dot(x, l), ab * dot(y, l), nl)), 1e-4), 40.0);
+        let k4 = 1.0 - grain.w * (1.0 - r); let bent = normalize(mix(normalize(cross(cross(y, e), y)), n, k4 * k4 * k4 * k4)); back = 2.0 * dot(bent, e) * bent - e;
+    }
+"#
+priv const COATED: str = r#"
+    if (coat.x > 0.0) {
+        let cr = clamp(coat.y, 0.05, 1.0); let cn = normalize(wend(turn, coat_n)); let cv = max(dot(cn, e), 0.03); let cl = saturate(dot(cn, l)); let cf = coat.x * (0.04 + 0.96 * pow(1.0 - saturate(cv), 5.0));
+        let cb = 2.0 * dot(cn, e) * cn - e; let sky = cf * open_shine(cb, cr) * k.open_ * round_tint(about, cb); let deep = vec3f(0.04);
+        c = c * (1.0 - cf) + coat.x * (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * gloss(cl, cv, saturate(dot(cn, h)), cr) * sun * cl + sky + coat.x * (lamps_on(i.p, cn, e, vec3f(0.0), deep, cr) + lights_on(i.p, cn, e, vec3f(0.0), deep, cr));
+        soft = soft * (1.0 - cf) + sky; fr = fr * (1.0 - cf) + cf;
+    }
+"#

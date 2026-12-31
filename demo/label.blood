@@ -1,0 +1,52 @@
+/// Labels of every sort: on the screen, over things, turned to the camera, upright, like signs; styled by tags; one that follows a box and one whose text changes.
+namespace demo
+
+@derive(Copy)
+pub struct Tale { pub on: bool, pub clock: u64, pub first: u64, pub many: u64, pub box: u64 }
+
+/// count: so many labels more, over a field behind, each with its own words and always moving.
+pub fn tell(mut s: bob.Scene, file: [u8], count: u64) -> Night {
+    s.fonts(try { bob.Fonts.read(file)? } catch { bob.NoFont { .. } => return Night.none() })
+    s.words.letters = 8192 + count * 20
+    s.words.tones = 512 + count * 3
+    s.sun.colour = bob.v3(1.0, 0.9, 0.8)
+    s.air = bob.Air { sky: bob.v3(0.10, 0.13, 0.20), ground: bob.v3(0.03, 0.03, 0.03), low: bob.v3(0.10, 0.12, 0.17), high: bob.v3(0.03, 0.05, 0.10), thick: 0.004, exposure: 1.0 }
+    s.sun.reach = 20.0
+    let grey = bob.v3(0.25, 0.25, 0.28)
+    let plain = s.material(bob.plain())
+    let floor = s.crowd(s.mesh(bob.block(400.0, 0.2, 400.0)), plain, 1, .Still, false)
+    s.crowds[floor].list.push(bob.Inst { x: 0.0, y: -0.1, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.10, b: 0.11, c: 0.13, d: 0.8 })
+    let box = s.crowd(s.mesh(bob.block(1.0, 1.0, 1.0)), plain, 8, .Moving, true)
+    for i in 0u64..5 { s.crowds[box].list.push(bob.Inst { x: i.to_f32() * 2.4 - 4.8, y: 0.5, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: grey.x, b: grey.y, c: grey.z, d: 0.5 }) }
+    let gold = bob.v3(1.0, 0.8, 0.0)
+    let dark = bob.v3(0.02, 0.03, 0.06)
+    // on the screen
+    let _ = s.words.add_panel(bob.Text { dx: -24.0, dy: 24.0, colour: dark, cover: 0.75, edge: 2.0, edge_colour: bob.v3(0.4, 0.5, 0.7), layer: -1, ..bob.on_screen(1.0, 0.0, 1.0) }, bob.Panel { wide: 470.0, tall: 236.0, round: 18.0 })
+    let _ = s.words.add(bob.Text { dx: -44.0, dy: 36.0, wide: 430.0, ..bob.on_screen(1.0, 0.0, 30.0) }, "Got <b>3</b> <color=#ffcc00>gold</color>, <i>slanted</i>, <b><i>both</i></b>, <u>under</u> and <s>struck</s>. <color=cyan>Colours <b>stay</color> bold</b> across tags. <font=1>Another font</font>, <size=1.5>large</size>, <edge=red,0.12>edge</edge>, 1 << 2 αβγ")
+    let _ = s.words.add(bob.Text { dy: 30.0, edge: 0.12, soft: 1.0, edge_colour: bob.v3(0.2, 0.5, 1.0), bold: true, ..bob.on_screen(0.5, 0.0, 84.0) }, "<wave>Blood of Babylon</wave>")
+    let clock = s.words.add(bob.Text { dx: 24.0, dy: -24.0, ..bob.on_screen(0.0, 1.0, 40.0) }, "0")
+    let _ = s.words.add_panel(bob.Text { dy: -40.0, colour: dark, edge: 3.0, edge_colour: bob.v3(0.9, 0.9, 0.9), ..bob.on_screen(0.5, 1.0, 1.0) }, bob.Panel { wide: 400.0, tall: 22.0, round: 11.0 })
+    let _ = s.words.add_panel(bob.Text { dx: -60.0, dy: -40.0, colour: bob.v3(0.9, 0.25, 0.2), ..bob.on_screen(0.5, 1.0, 1.0) }, bob.Panel { wide: 280.0, tall: 22.0, round: 11.0 })
+    // one box each
+    let name = s.words.add(bob.Text { off: bob.v3(0.0, 0.8, 0.0), edge: 0.1, ..bob.over(bob.v3(0.0, 0.0, 0.0), 30.0) }, "<b>Over</b> follows")
+    s.words.follow_crowd(name, box, 0)
+    let _ = s.words.add(bob.Text { through: false, ..bob.over(bob.v3(-2.4, 1.2, 1.5), 30.0) }, "Over, may be hidden behind")
+    let _ = s.words.add(bob.Text { colour: bob.v3(3.0, 2.0, 0.6), ..bob.facing(bob.v3(0.0, 1.5, 0.0), 0.4) }, "Facing")
+    let _ = s.words.add(bob.Text { colour: gold, edge: 0.08, ..bob.upright(bob.v3(2.4, 1.5, 0.0), 0.4) }, "Upright")
+    let _ = s.words.add(bob.Text { colour: bob.v3(0.9, 0.9, 0.9), wide: 0.9, ..bob.sign(bob.v3(4.8, 0.5, -0.505), bob.NO_TURN, 0.22) }, "A <b>sign</b> on a box, <color=red>stop</color>")
+    let first = s.words.add(bob.Text { colour: bob.v3(0.6, 0.7, 0.9), ..bob.sign(bob.v3(0.0, 0.01, -2.0), bob.Turn { x: 0.70710677, y: 0.0, z: 0.0, w: 0.70710677 }, 0.7) }, "Painted on the ground")
+    for i in 0..count { let _ = s.words.add(bob.Text { through: i % 2 == 0, reach: 90.0, ..bob.over(bob.v3((i % 60).to_f32() * 1.5 - 45.0, 0.5, 6.0 + (i / 60).to_f32() * 1.2), 16.0) }, "No <color=gold>$i</color> <b>hp ${i % 100}</b>") }
+    let o = bob.Orbit.new(bob.v3(0.0, 1.0, 0.0), 11.0)
+    o.tilt = 0.22
+    Night { on: true, orbit: o, last: 0.0, swings: false, tale: Tale { on: true, clock, first, many: count, box } }
+}
+
+pub fn Tale.step(mut a: Tale, mut s: bob.Scene, t: f32) {
+    if !a.on { return }
+    s.words.set_text(a.clock, "<b>${(t * 10.0).to_u32()}</b> tenths")
+    let (x, z) = std.f32.sin_cos(t)
+    s.crowds[a.box].list[0].z = z * 1.5
+    s.crowds[a.box].list[0].x = -4.8 + x
+    // numbers of labels that were never taken away count on by one
+    for i in 0..a.many { s.words.set_off(a.first + 1 + i, bob.v3(0.0, 0.3 * std.f32.sin(t * 2.0 + i.to_f32()), 0.0)) }
+}

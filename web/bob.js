@@ -1,14 +1,14 @@
 // The browser half of Blood of Babylon: makes what Blood describes, then plays back the commands Blood writes each frame. It decides nothing.
-// begin: the function that starts the program, if not `<app>_new`. files: names of files whose bytes it wants before its other arguments, each as one `[u8]`. A list of names among them comes
+// begin: the function that starts the program, if not `<app>_new`. files: names of files whose bytes it wants before its other arguments, each as one `[u8]`; { font: 'bold system-ui' } for a font, see font.js. A list of names among them comes
 // as one too: how many, where each begins and how long it is, then the files; see `bob.parcel`. `<app>_size(h, width, height)` is called on every change of
 // size if the program has it.
 export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', files: wanted = [], begin = app + '_new' } = {}) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw Error('This browser has no WebGPU.');
-  const want = ['timestamp-query', 'texture-compression-bc', 'rg11b10ufloat-renderable'].filter(f => adapter.features.has(f));
+  const want = ['timestamp-query', 'texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', 'rg11b10ufloat-renderable'].filter(f => adapter.features.has(f));
   const dev = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
   dev.addEventListener('uncapturederror', e => { console.error('GPU: ' + e.error.message); (window.gpuErrors ??= []).push(e.error.message); });
-  const load = u => patient(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(b => new Uint8Array(b, 0, 1)[0] === 123 && /\.gltf($|\?)/.test(u) ? loadFile[base + u] = onePiece(b, base + u) : b), join = all => { const long = all.map(b => b.byteLength + 3 & ~3), o = new Uint8Array(4 + 8 * all.length + long.reduce((a, n) => a + n, 0)), v = new DataView(o.buffer); let at = 4 + 8 * all.length; v.setUint32(0, all.length, true); all.forEach((b, i) => { v.setUint32(4 + 8 * i, at, true); v.setUint32(8 + 8 * i, b.byteLength, true); o.set(new Uint8Array(b), at); at += long[i]; }); return o.buffer; };
+  const load = u => u.font || u.icons ? import('./font.js').then(m => m.font(u, base)).then(f => loadFile[base + f.file] = f.bytes) : patient(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(b => opened(b, base + u)), join = all => { const long = all.map(b => b.byteLength + 3 & ~3), o = new Uint8Array(4 + 8 * all.length + long.reduce((a, n) => a + n, 0)), v = new DataView(o.buffer); let at = 4 + 8 * all.length; v.setUint32(0, all.length, true); all.forEach((b, i) => { v.setUint32(4 + 8 * i, at, true); v.setUint32(8 + 8 * i, b.byteLength, true); o.set(new Uint8Array(b), at); at += long[i]; }); return o.buffer; };
   const loads = wanted.map(u => Array.isArray(u) ? Promise.all(u.map(load)).then(join) : load(u));
   const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {}), x = instance.exports, room = n => { const p = x.blood_alloc(n, 16) >>> 0; if (!p) throw Error('out of memory'); return p; };
   x.__wasm_call_ctors?.();
@@ -37,6 +37,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
     holes: (m, i) => { const k = S.holes[i - S.roles.indexOf('holes')]; return { vertex: { module: m, buffers: streams(S.levelled[k] === 2 ? [...verts, null, ...bones] : verts, k) }, ...(S.sheer[k] & 4 ? { fragment: { module: m, targets: [] } } : {}), primitive: sided(k), depthStencil: depth() }; },
     corner: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rg16float' }] } }), air: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rgba16float' }, { format: 'rgba16float' }] } }), blend: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rgba16float' }] } }), lamps: m => ({ vertex: { module: m }, fragment: { module: m, targets: [plus('rgba16float'), plus('rgba16float')] }, ...strip }), glow: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: glow }] } }), rise: m => ({ vertex: { module: m }, fragment: { module: m, targets: [plus(glow)] } }),
     grains: m => ({ vertex: { module: m }, fragment: { module: m, targets: light.map(t => ({ ...t, blend: { color: over, alpha: over } })) }, depthStencil: depth({ depthWriteEnabled: false }), ...four_ }),
+    print: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format, blend: { color: over, alpha: over } }] } }),
     add: m => ({ vertex: { module: m }, fragment: { module: m, targets: [plus(glow), ...(S.corners ? [{ format: glow, writeMask: 0 }] : [])] }, ...strip, depthStencil: depth({ depthWriteEnabled: false }), ...four_ }), puff: m => ({ vertex: { module: m }, fragment: { module: m, targets: [plus('rgba16float'), { format: 'r8unorm', blend: { color: fade, alpha: fade } }, plus(glow)] }, ...strip }), cells: (m, i) => ({ vertex: { module: m, buffers: streams(verts, i - S.roles.indexOf('cells')) }, fragment: { module: m, targets: [{ format: 'r8unorm', writeMask: 0 }] } }) };
   const pipes = await Promise.all(shaders.map((module, i) => S.roles[i] === 'compute' ? dev.createComputePipelineAsync({ layout: 'auto', compute: { module } }) : dev.createRenderPipelineAsync({ layout: 'auto', ...make[S.roles[i]](module, i) })));
   const T3 = GPUTextureUsage, volumes = S.volumes.map(([w, h, d, format = 'rgba16float']) => dev.createTexture({ size: [w, h, d || 1], dimension: d ? '3d' : '2d', format, usage: T3.TEXTURE_BINDING | T3.STORAGE_BINDING | T3.COPY_DST | T3.COPY_SRC }));
@@ -45,23 +46,25 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const resize = () => {
     const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; x[app + '_size']?.(h, W, H); screens.forEach((t, i) => S.screens[i][1] > 0 || t.destroy());
     // what does not follow the size of the picture stays, and what was drawn into it
-    screens = S.screens.map(([f, size, count, layers = 1, mips = 1], i) => size > 0 && screens[i] || dev.createTexture({ size: size > 0 ? [size, size, layers] : size < 0 ? [Math.ceil(w / 2 ** -size), Math.ceil(hh / 2 ** -size)] : [w, hh], format: f, mipLevelCount: mips, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !((S.corners || S.air || S.effects) && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
+    screens = S.screens.map(([f, size, count, layers = 1, mips = 1], i) => size > 0 && screens[i] || dev.createTexture({ size: size > 0 ? [size, size, layers] : size < 0 ? [Math.ceil(w / 2 ** -size), Math.ceil(hh / 2 ** -size)] : [w, hh], format: f, mipLevelCount: mips, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !((S.corners || S.air || S.effects || S.echo) && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
     groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_, layer, level], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'shadow' ? screens[i].createView({ dimension: '2d-array' }) : kind === 'level' ? screens[i].createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1 }) : kind === 'around' ? around : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
   };
   const timing = want.includes('timestamp-query') && { set: dev.createQuerySet({ type: 'timestamp', count: 24 }), buf: dev.createBuffer({ size: 192, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), free: [] };
   const stats = { move: 0, blood: 0, play: 0, gpu: 0, shade: 0, main: 0, film: 0, drawn: 0, commands: 0 };
-  const frame = t => {
-    resize(); const z = performance.now(); x[app + '_move'](h, t); const a = performance.now(), count = x[app + '_frame'](h, t, W / H, cmdAt, words, dataAt, data), b = performance.now(), mem = x.memory.buffer, C = new Uint32Array(mem, cmdAt, count + 1), enc = dev.createCommandEncoder();
+  /// Plays one list of commands into a picture. Returns the buffer the times will be in, for the main one.
+  const playback = (count, target, main) => {
+    const mem = x.memory.buffer, C = new Uint32Array(mem, cmdAt, count + 1), enc = dev.createCommandEncoder();
     let pass = null, ordered = false;
     for (let i = 0; i < count;) switch (C[i++]) {
+      case 19: i++; break;
       case 1: dev.queue.writeBuffer(buffers[C[i]], C[i + 1], mem, dataAt + C[i + 2] * 4, C[i + 3] * 4); i += 4; break;
       case 2: { const p = C[i++], T = timing && { timestampWrites: { querySet: timing.set, ...(p < 9 ? { beginningOfPassWriteIndex: p === 8 ? 14 : p * 2 } : {}), ...(p !== 8 ? { endOfPassWriteIndex: p > 8 ? 15 : p * 2 + 1 } : {}) } };
-        pass = enc.beginRenderPass(p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }, ...(S.corners ? [{ view: screens[4].createView(), resolveTarget: screens[5].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }] : [])], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: S.corners || S.air || S.effects ? 'store' : 'discard' }, ...T }
+        pass = enc.beginRenderPass(p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }, ...(S.corners ? [{ view: screens[4].createView(), resolveTarget: screens[5].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }] : [])], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: S.corners || S.air || S.effects || S.echo ? 'store' : 'discard' }, ...T }
           : p === 8 ? { colorAttachments: [0, 1].map(k => ({ view: screens[S.air + k].createView(), loadOp: 'clear', storeOp: 'store' })), ...T }
           : p > 8 ? { colorAttachments: [{ view: screens[S.air + p - 7].createView(), loadOp: 'clear', storeOp: 'store' }], ...T }
           : p === 4 ? { colorAttachments: [{ view: screens[S.wall].createView(), loadOp: 'clear', storeOp: 'discard' }], ...T }
           : p === 3 ? { colorAttachments: [{ view: screens[6].createView(), loadOp: 'clear', storeOp: 'store' }], ...T }
-          : { colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }], ...T }); break; }
+          : { colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store' }], ...T }); break; }
       case 3: pass.setPipeline(pipes[C[i++]]); break;
       case 4: pass.setBindGroup(C[i], groups[C[i + 1]]); i += 2; break;
       case 5: pass.setVertexBuffer(C[i], buffers[C[i + 1]], C[i + 2]); i += 3; break;
@@ -83,22 +86,30 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
       default: throw Error('bad command at ' + (i - 1));
     }
     let read = null;
-    if (timing && (read = timing.free.pop() ?? (timing.made = (timing.made ?? 0) + 1, timing.made < 6 ? dev.createBuffer({ size: 192, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null))) { enc.resolveQuerySet(timing.set, 0, S.effects ? 24 : S.air ? 16 : S.volumes.length ? 14 : S.corners ? 8 : 6, timing.buf, 0); enc.copyBufferToBuffer(timing.buf, 0, read, 0, 192); }
+    if (main && timing && (read = timing.free.pop() ?? (timing.made = (timing.made ?? 0) + 1, timing.made < 6 ? dev.createBuffer({ size: 192, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null))) { enc.resolveQuerySet(timing.set, 0, S.effects ? 24 : S.air ? 16 : S.volumes.length ? 14 : S.corners ? 8 : 6, timing.buf, 0); enc.copyBufferToBuffer(timing.buf, 0, read, 0, 192); }
     dev.queue.submit([enc.finish()]);
-    if (read) read.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(read.getMappedRange()); const ms = (a, b) => { const v = Number(q[b] - q[a]) / 1e6; return v >= 0 && v < 1e4 ? v : 0; }; stats.gpu = ms(0, 5); stats.shade = ms(0, 1); stats.main = ms(2, 3); stats.film = ms(4, 5); if (S.corners) stats.corner = ms(6, 7); if (S.volumes.length) { stats.cells = ms(8, 9); stats.bounce = ms(10, 11); stats.sky = ms(12, 13); } if (S.air) stats.air = ms(14, 15); if (S.effects) { stats.effects = ms(16, 17); stats.smoke = ms(18, 19); stats.glare = ms(20, 21); } read.unmap(); timing.free.push(read); });
-    stats.move = a - z; stats.blood = b - a; stats.play = performance.now() - b; stats.drawn = C[count]; stats.commands = count; return stats;
+    return read;
   };
-  resize(); return { frame, stats, dev, x, h, memory: () => x.memory.buffer.byteLength };
+  let side = null;
+  const frame = t => {
+    if (dev.films) films(dev);
+    resize(); const z = performance.now(); x[app + '_move'](h, t); const a = performance.now(); let count; const ask = () => (count = x[app + '_frame'](h, t, W / H, cmdAt, words, dataAt, data)) && new Uint32Array(x.memory.buffer, cmdAt, 2);
+    // pictures from other cameras come first, each a whole list of its own
+    for (let c; (c = ask())[0] === 19;) { const to = dev.live?.[base + S.views[c[1]]]; if (to) { side ??= new Map(); let q = side.get(to); if (!q || q.t.width !== W || q.t.height !== H) { q?.t.destroy(); const t = dev.createTexture({ size: [W, H], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }); side.set(to, q = { t, view: t.createView() }); } playback(count, q.view, false); fit(dev, q.view, to); } }
+    const b = performance.now(), read = playback(count, ctx.getCurrentTexture().createView(), true);
+    if (read) read.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(read.getMappedRange()); const ms = (a, b) => { const v = Number(q[b] - q[a]) / 1e6; return v >= 0 && v < 1e4 ? v : 0; }; stats.gpu = ms(0, 5); stats.shade = ms(0, 1); stats.main = ms(2, 3); stats.film = ms(4, 5); if (S.corners) stats.corner = ms(6, 7); if (S.volumes.length) { stats.cells = ms(8, 9); stats.bounce = ms(10, 11); stats.sky = ms(12, 13); } if (S.air) stats.air = ms(14, 15); if (S.effects) { stats.effects = ms(16, 17); stats.smoke = ms(18, 19); stats.glare = ms(20, 21); } read.unmap(); timing.free.push(read); });
+    stats.move = a - z; stats.blood = b - a; stats.play = performance.now() - b; stats.drawn = new Uint32Array(x.memory.buffer, cmdAt, count + 1)[count]; stats.commands = count; return stats;
+  };
+  resize();
+  // `Picture.live`: the page draws it, from a canvas, an image or a film
+  const paint = (name, source) => { const t = dev.live?.[base + name]; if (!t) throw Error('no picture called ' + name); dev.queue.copyExternalImageToTexture({ source }, { texture: t }, [Math.min(t.width, source.displayWidth ?? source.videoWidth ?? source.width), Math.min(t.height, source.displayHeight ?? source.videoHeight ?? source.height)]); };
+  return { frame, stats, paint, dev, x, h, memory: () => x.memory.buffer.byteLength };
 }
-/// A model that comes as text (.gltf) with its numbers beside it or written into it, made into one piece (.glb), the only kind Blood reads. Pictures that are files of their own stay that.
-export async function onePiece(text, url) {
-  const d = JSON.parse(new TextDecoder().decode(text)), get = u => patient(u.startsWith('data:') ? u : new URL(u, new URL(url, location.href))).then(r => { if (!r.ok) throw Error(u.slice(0, 60) + ' ' + r.status); return r.arrayBuffer(); }), parts = [], starts = []; let at = 0;
-  const add = b => { parts.push([at, new Uint8Array(b)]); const from = at; at += b.byteLength + 3 & ~3; return from; };
-  for (const b of await Promise.all((d.buffers ?? []).map(b => get(b.uri)))) starts.push(add(b));
-  for (const v of d.bufferViews ?? []) { v.byteOffset = (v.byteOffset ?? 0) + starts[v.buffer]; v.buffer = 0; }
-  for (const p of d.images ?? []) if (p.uri?.startsWith('data:')) { const b = await get(p.uri); (d.bufferViews ??= []).push({ buffer: 0, byteOffset: add(b), byteLength: b.byteLength }); delete p.uri; p.bufferView = d.bufferViews.length - 1; }
-  d.buffers = [{ byteLength: at }]; let j = new TextEncoder().encode(JSON.stringify(d)); const long = j.length + 3 & ~3, o = new Uint8Array(28 + long + at), v = new DataView(o.buffer);
-  [0x46546c67, 2, o.length, long, 0x4e4f534a].forEach((n, i) => v.setUint32(i * 4, n, true)); o.fill(32, 20, 20 + long); o.set(j, 20); v.setUint32(20 + long, at, true); v.setUint32(24 + long, 0x4e4942, true); for (const [k, b] of parts) o.set(b, 28 + long + k); return o.buffer;
+/// What a model file is to Blood: itself, or made plain first by unpack.js.
+async function opened(b, url) {
+  const head = b.byteLength > 28 ? new DataView(b).getUint32(0, true) : 0; if (head !== 0x46546c67 && !(new Uint8Array(b, 0, 1)[0] === 123 && /\.gltf($|[?#])/.test(url))) return b;
+  if (head === 0x46546c67 && !/_compression"|"data:/.test(new TextDecoder().decode(new Uint8Array(b, 20, new DataView(b).getUint32(12, true))))) return b;
+  const { whole } = await import('./unpack.js'); return loadFile[url] = await whole(b, url);   // its pictures are cut from what came of it
 }
 /// fetch, but a small server that is asked for a hundred files at once turns some away: ask again.
 export async function patient(url) { for (let k = 0; ; k++) try { return await fetch(url); } catch (e) { if (k > 5) throw e; await new Promise(r => setTimeout(r, 150 * 2 ** k)); } }
@@ -110,17 +121,48 @@ export function sceneText(x, room, h, start, space = 4194304) {
   try { return JSON.parse(text); } catch (e) { throw Error(`the scene's text, ${n} bytes from ${start}, is broken: ${e.message}`); }
 }
 async function loadFile(dev, url, format, size, layers, mips, at) {
+  if (format === 'video') return loadVideo(dev, url);
+  if (format === 'live') { const t = blank(dev, size, layers); (dev.live ??= {})[url] = t; return t.createView({ dimension: '2d-array' }); }
   const all = new Uint8Array(await (loadFile[url] ??= patient(url).then(r => { if (!r.ok) throw Error(url + ' ' + r.status); return r.arrayBuffer(); })));
   if (format.startsWith('image')) return loadImage(dev, size ? all.subarray(at, at + size) : all, format === 'image-srgb' ? 'rgba8unorm-srgb' : 'rgba8unorm');
   const t = dev.createTexture({ size: [size, size, layers], mipLevelCount: mips, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const bare = { r8unorm: 1, rgba8unorm: 4 }[format]; if (bare) { for (let m = 0; m < mips; m++) { const w = size >> m; dev.queue.writeTexture({ texture: t, mipLevel: m }, all, { offset: at, bytesPerRow: w * bare, rowsPerImage: w }, [w, w, layers]); at += w * w * bare * layers; } return t.createView({ dimension: '2d-array' }); }
   for (let m = 0; m < mips; m++) { const w = size >> m, row = w * 4; dev.queue.writeTexture({ texture: t, mipLevel: m }, all, { offset: at, bytesPerRow: row, rowsPerImage: w / 4 }, [w, w, layers]); at += row * (w / 4) * layers; }
   return t.createView({ dimension: '2d-array' });
 }
+const blank = (dev, w, h) => dev.createTexture({ size: [w, h, 1], format: 'rgba8unorm-srgb', viewFormats: ['rgba8unorm'], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+/// A film, silent and over and over. Each of its pictures goes to the graphics card once, see `films`.
+async function loadVideo(dev, url) {
+  const v = Object.assign(document.createElement('video'), { muted: true, loop: true, playsInline: true, crossOrigin: 'anonymous', preload: 'auto', src: url });
+  await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(Error('cannot play ' + url)); }); const start = () => v.play().catch(() => addEventListener('pointerdown', start, { once: true })); start();
+  const t = blank(dev, v.videoWidth, v.videoHeight), film = { v, t, fresh: true }, next = () => { film.fresh = true; v.requestVideoFrameCallback?.(next); }; next(); (dev.films ??= []).push(film); return t.createView({ dimension: '2d-array' });
+}
+/// A picture of any size drawn into another, whose colours are for the eye in both.
+function fit(dev, from, to) {
+  const format = 'rgba8unorm', pipe = dev.fitted ??= (() => { const module = dev.createShaderModule({ code: `@group(0) @binding(0) var a: texture_2d<f32>; @group(0) @binding(1) var s: sampler;
+    struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
+    @vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0; return Out(vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, 0.0, 1.0), q); }
+    @fragment fn fs(i: Out) -> @location(0) vec4f { let p = vec2f(dpdx(i.uv.x), dpdy(i.uv.y)) * 0.25; return (textureSampleLevel(a, s, i.uv - p, 0.0) + textureSampleLevel(a, s, i.uv + p, 0.0) + textureSampleLevel(a, s, i.uv + vec2f(p.x, -p.y), 0.0) + textureSampleLevel(a, s, i.uv + vec2f(-p.x, p.y), 0.0)) * 0.25; }` });
+    return dev.createRenderPipeline({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] } }); })(), sampler = dev.fitSampler ??= dev.createSampler({ magFilter: 'linear', minFilter: 'linear' }), enc = dev.createCommandEncoder();
+  const pass = enc.beginRenderPass({ colorAttachments: [{ view: to.createView({ format }), loadOp: 'clear', storeOp: 'store' }] }); pass.setPipeline(pipe); pass.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: from }, { binding: 1, resource: sampler }] })); pass.draw(3); pass.end(); dev.queue.submit([enc.finish()]);
+}
+function films(dev) { for (const f of dev.films) if (f.fresh || !f.v.requestVideoFrameCallback) { f.fresh = false; dev.queue.copyExternalImageToTexture({ source: f.v }, { texture: f.t }, [f.t.width, f.t.height]); } }
 /// A picture the browser can read (PNG, JPEG, WebP, AVIF), with its smaller copies, each drawn from the one before.
 async function loadImage(dev, bytes, format) {
+  if (bytes[0] === 0xab && bytes[1] === 0x4b && bytes[5] === 0x32) return loadKtx2(dev, bytes, format.slice(10));
   const picture = await createImageBitmap(new Blob([bytes]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), { width: w, height: h } = picture, mips = 1 + Math.floor(Math.log2(Math.max(w, h)));
   const t = dev.createTexture({ size: [w, h, 1], mipLevelCount: mips, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-  dev.queue.copyExternalImageToTexture({ source: picture }, { texture: t }, [w, h]); picture.close();
+  dev.queue.copyExternalImageToTexture({ source: picture }, { texture: t }, [w, h]); picture.close(); return shrunk(dev, t, format, mips);
+}
+/// A picture that stays squeezed on the graphics card. srgb: '-srgb' or nothing.
+async function loadKtx2(dev, bytes, srgb) {
+  const { format: kind, levels, width: w, height: h } = await (await import('./unpack.js')).ktx2(bytes, f => dev.features.has(f)), format = kind + srgb, bare = kind === 'rgba8unorm', mips = bare ? 1 + Math.floor(Math.log2(Math.max(w, h))) : levels.length;
+  const t = dev.createTexture({ size: [w, h, 1], mipLevelCount: mips, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (bare ? GPUTextureUsage.RENDER_ATTACHMENT : 0) });
+  (bare ? levels.slice(0, 1) : levels).forEach((l, mipLevel) => dev.queue.writeTexture({ texture: t, mipLevel }, l.bytes, { bytesPerRow: l.row }, [l.width, l.height]));
+  return bare ? shrunk(dev, t, format, mips) : t.createView({ dimension: '2d-array' });
+}
+/// Makes a picture's smaller copies, each drawn from the one before.
+async function shrunk(dev, t, format, mips) {
   const module = dev.shrink ??= dev.createShaderModule({ code: `@group(0) @binding(0) var larger: texture_2d<f32>; @group(0) @binding(1) var smooth_: sampler;
     struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
     @vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0; return Out(vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, 0.0, 1.0), q); }

@@ -14,9 +14,11 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **Clearcoat, sheen and the other glTF materials.**
-2. **Compressed files:** Draco, KTX2.
-3. **Sprites and text** in the scene; until then words go on the page above the picture, as `web/game.js` does.
+1. **Navigation meshes.**
+2. **Glass that bends what is behind it:** volume, dispersion.
+3. **Small gaps** in textures, materials and maths, listed below.
+
+Waiting: Gaussian splatting. Not wanted: VR and AR, the `.babylon` format.
 
 Not coming for now: culling on the graphics card. All of Blood's work on 100,000 boxes that all move, culling included, takes 1.0 ms, and their places have to be sent over anyway, so there is less than that to win.
 
@@ -47,20 +49,20 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | PBR Metallic-Roughness | ✅ | ✅ | the same GGX shading; what a surface is made of comes from its own WGSL |
-| PBR Specular-Glossiness | ✅ | — |  |
+| PBR Specular-Glossiness | ✅ | ✅ |  |
 | Standard Material (Blinn-Phong) | ✅ | — |  |
 | Mesh Vertex Colors | ✅ | ✅ | `Wrap.tint`, as `s.tint` in a material |
 | Background Material | ✅ | — |  |
 | Normal Mapping | ✅ | ✅ | needs no tangents |
 | Emissive Textures | ✅ | ✅ |  |
 | Occlusion (AO) Maps | ✅ | ✅ | also from a second set of places |
-| Metallic Reflectance Map | ✅ | — |  |
+| Metallic Reflectance Map | ✅ | ✅ | `tone` |
 | Specular Anti-Aliasing | ✅ | — |  |
 | Alpha Blend / Alpha Test | ✅ | ✅ | `Cover.Glass`, sorted copy by copy; `Cover.Cut`, smooth at the edges |
 | Double-Sided Rendering | ✅ | ✅ | `both` in `sheer_material` |
 | Opacity Textures | ✅ | ✅ | the alpha of a glTF colour picture, or `cover` |
-| Bump / Height Mapping | ✅ | — |  |
-| Lightmap Textures | ✅ | — |  |
+| Bump / Height Mapping | ✅ | ✅ | `Model.deepen`: heights with depth to them |
+| Lightmap Textures | ✅ | ✅ | `Model.bake` |
 | Ambient Textures | ✅ | — |  |
 | Reflection Textures | ✅ | ⚡ | the surroundings only |
 | UV Scaling / Offset | ✅ | — |  |
@@ -69,11 +71,11 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Shader Material | ✅ | ✅ | every material is one |
 | Material Plugins | ✅ | — |  |
 | Material Stencil | ✅ | — |  |
-| PBR Clear Coat | ✅ | — |  |
-| PBR Sheen | ✅ | — |  |
-| PBR Anisotropy | ✅ | — |  |
+| PBR Clear Coat | ✅ | ✅ | with a roughness and a normal of its own |
+| PBR Sheen | ✅ | ✅ |  |
+| PBR Anisotropy | ✅ | ✅ |  |
 | PBR Subsurface / Translucency | ✅ | — |  |
-| Material Variants (KHR_materials_variants) | ✅ | — |  |
+| Material Variants (KHR_materials_variants) | ✅ | ⚡ | chosen before the model is placed |
 | PBR Iridescence | ✅ | — |  |
 | Grid Material | ✅ | ⚡ | a few lines of WGSL; none ready-made |
 
@@ -101,7 +103,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Orthographic Projection | ✅ | ⚡ | `Camera.flat`: a very long lens, within a degree of flat |
 | Follow Camera | — | ⚡ | in `starter/`, a few lines |
 | Universal Camera | — | — |  |
-| VR / XR Camera | — | — |  |
+| VR / XR Camera | — | 🚫 |  |
 | Device Orientation Camera | — | — |  |
 
 ## Mesh & Geometry
@@ -131,14 +133,14 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | --- | :-: | :-: | --- |
 | Skeletal Animation | ✅ | ✅ | dual quaternions, 40,000 figures |
 | 4-Bone Skinning | ✅ | ✅ |  |
-| 8-Bone Skinning | ✅ | — |  |
+| 8-Bone Skinning | ✅ | ⚡ | the four that pull hardest |
 | Morph Targets | ✅ | ✅ | only corners that move are sent; normals too, no tangents |
 | Animation Groups | ✅ | ⚡ | `Scene.act`, `Troupe.act`: start, speed, loop |
 | Linear Interpolation | ✅ | ✅ | moves are worked out once, 16 bytes a copy a frame |
 | Step Interpolation | ✅ | ✅ |  |
 | Cubic Spline | ✅ | ✅ |  |
 | Deterministic Seek | ✅ | ✅ | everything follows from the time given |
-| Animation Blending | ✅ | ⚡ | one move into the next; no adding |
+| Animation Blending | ✅ | ✅ | one move into the next; `Body.added` lays one over another |
 | Animation Masking | ✅ | ⚡ | `Scene.over`: one part of the body at a time, from a bone outwards |
 | Animation Events | — | — |  |
 | Animation Weights | ✅ | — |  |
@@ -181,8 +183,8 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
-| glTF 2.0 / GLB | ✅ | ⚡ | `Model`: things that stand; `Actor`: characters with bones, moves and faces; .gltf with .bin too. No Draco |
-| .babylon Format | ✅ | — |  |
+| glTF 2.0 / GLB | ✅ | ⚡ | `Model`: things that stand; `Actor`: characters with bones, moves and faces; .gltf with .bin too; Draco and meshopt |
+| .babylon Format | ✅ | 🚫 |  |
 | Environment .env | ✅ | ✅ |  |
 | HDR Panorama .hdr | ✅ | ✅ |  |
 | Skybox Cube Textures | ✅ | — |  |
@@ -191,37 +193,37 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | STL | — | — |  |
 | FBX | — | — |  |
 | KTX1 Compressed Textures | ✅ | ⚡ | packed BC files of its own |
-| KTX2 Textures | ✅ | — |  |
+| KTX2 Textures | ✅ | ⚡ | the Basis kinds, ETC1S and UASTC |
 | Basis Universal (.basis) | ✅ | — |  |
 
 ## glTF 2.0 Extensions (Khronos + vendor)
 
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
-| KHR_materials_pbrSpecularGlossiness | ✅ | — |  |
-| KHR_materials_variants | ✅ | — |  |
+| KHR_materials_pbrSpecularGlossiness | ✅ | ✅ |  |
+| KHR_materials_variants | ✅ | ⚡ | chosen before the model is placed, `Model.wear` |
 | KHR_materials_unlit | ✅ | ✅ |  |
-| KHR_materials_clearcoat | ✅ | — |  |
-| KHR_materials_sheen | ✅ | — |  |
-| KHR_materials_anisotropy | ✅ | — |  |
+| KHR_materials_clearcoat | ✅ | ✅ |  |
+| KHR_materials_sheen | ✅ | ✅ | lamps light it as they do plain cloth |
+| KHR_materials_anisotropy | ✅ | ✅ | the sun and the surroundings; lamps shine round |
 | KHR_materials_volume | ✅ | — |  |
 | KHR_materials_transmission | ✅ | ⚡ | as plain glass |
 | KHR_materials_ior | ✅ | ⚡ | as shine; nothing bends |
-| KHR_materials_specular | ✅ | ⚡ | the factor, no pictures |
-| KHR_materials_iridescence | ✅ | — |  |
+| KHR_materials_specular | ✅ | ✅ |  |
+| KHR_materials_iridescence | ✅ | ✅ |  |
 | KHR_materials_emissive_strength | ✅ | ✅ |  |
 | KHR_materials_dispersion | ✅ | — |  |
 | KHR_lights_punctual | ✅ | ✅ | lamps and spotlights; the first directional light is handed over as `sun` |
 | KHR_texture_transform | ✅ | ✅ |  |
-| KHR_texture_basisu | ✅ | — |  |
-| KHR_draco_mesh_compression | ✅ | — |  |
+| KHR_texture_basisu | ✅ | ✅ |  |
+| KHR_draco_mesh_compression | ✅ | ✅ | made plain once, on loading |
 | KHR_mesh_quantization | ✅ | ✅ |  |
 | KHR_animation_pointer | ✅ | — |  |
 | KHR_node_visibility | ✅ | ⚡ | read once |
 | KHR_audio / KHR_audio_emitter | — | — |  |
 | KHR_xmp_json_ld | ✅ | — |  |
 | EXT_mesh_gpu_instancing | ✅ | ✅ | each copy is an ordinary one |
-| EXT_meshopt_compression | ✅ | — |  |
+| EXT_meshopt_compression | ✅ | ✅ | made plain once, on loading |
 | EXT_texture_webp | ✅ | ✅ |  |
 | EXT_texture_avif | — | — |  |
 | EXT_lights_image_based | ⚡ | — |  |
@@ -242,9 +244,9 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Sampler Configuration | ✅ | — | one sampler for all |
 | InvertY Control | ✅ | — |  |
 | Procedural Textures | — | — |  |
-| Video Textures | ⚡ | — |  |
-| Dynamic Textures | ✅ | — |  |
-| Render Target Textures | ✅ | — |  |
+| Video Textures | ⚡ | ✅ | `Picture.video` |
+| Dynamic Textures | ✅ | ✅ | `Picture.live` and `game.paint` |
+| Render Target Textures | ✅ | ⚡ | `Scene.view`: the scene from another camera |
 | Multi-Render Targets | — | — |  |
 
 ## Math Utilities
@@ -283,15 +285,15 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Physics Engine | ⚡ | ⚡ | loose blocks and breaking walls; no joints |
 | Particle System | ⚡ | ✅ | `Spray`: worked out on the graphics card, a million at once |
 | Post-Processing Pipeline | ✅ | ⚡ | film, corners, glare |
-| GUI (2D / 3D UI) | — | — |  |
-| Sprites / SpriteManager | ⚡ | — |  |
+| GUI (2D / 3D UI) | — | ⚡ | panels, icons, bars, buttons, groups, pointer and keys; no clipping |
+| Sprites / SpriteManager | ⚡ | ⚡ | icons in panels, on the screen and in the world; no strips that play |
 | Gaussian Splatting | ✅ | — |  |
 | Octree / Frustum Culling | ⚡ | ✅ | all copies, every frame, in Blood; also for each shadow square |
 | Level of Detail (LOD) | ⚡ | ✅ | any count of levels, without a pop; `thin()` makes them by itself |
 | Ray Casting / Picking | ✅ | ✅ | `Scene.first`, and `Scene.first_body`, which names the bone |
-| WebXR / VR / AR | ⚡ | — |  |
+| WebXR / VR / AR | ⚡ | 🚫 |  |
 | Glow / Highlight Layer | ⚡ | ⚡ | glare, with `effects.on` |
-| Screen-Space Reflections | ⚡ | — |  |
+| Screen-Space Reflections | ⚡ | ✅ | `scene.echo` |
 | SSAO | ✅ | ✅ | `scene.corners` |
 | Lens Flare | — | — |  |
 | Volumetric Light Scattering | — | — |  |
@@ -302,7 +304,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Navigation Mesh | ⚡ | — |  |
 | Device Lost Recovery | ✅ | — |  |
 | OffscreenCanvas / Worker Rendering | ✅ | — |  |
-| Text Rendering | ✅ | — |  |
+| Text Rendering | ✅ | ✅ | `scene.words`: distance fields, any fonts, tags in the text, one draw |
 | Gizmos | ✅ | — |  |
 | Geometry Buffer Renderer | ✅ | — |  |
 | Large World Rendering (Floating Origin) | ✅ | — |  |

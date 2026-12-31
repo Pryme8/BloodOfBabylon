@@ -1,0 +1,11 @@
+namespace bob
+
+test "what does not ask for reflections of the picture has none of it in its shaders" {
+    for smooth in [0.0f32, 0.4] {
+        let s = Scene.new()
+        s.echo.smooth = smooth
+        let k = s.thing_of_test()
+        let text = s.start().to_str() ?? ""
+        assert text.contains("fn echoed(") == (smooth > 0.0) && text.contains("\"echo\":true") == (smooth > 0.0) && k == 0
+    }
+}

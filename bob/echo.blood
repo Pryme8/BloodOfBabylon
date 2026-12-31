@@ -1,0 +1,66 @@
+/// Floors that mirror what stands on them. A smooth surface follows the light it throws back through the picture of the frame before, and shows what it meets there;
+/// what that picture did not show, behind the camera or behind things, it cannot find, and shows the open sky instead. `scene.echo` turns it on before start().
+namespace bob
+
+/// smooth: surfaces rougher than this keep to the sky; 0 for none at all, 0.35 for wet streets and polished floors. reach: how far to look, metres.
+pub struct Echo { pub smooth: f32, pub reach: f32, priv view: Mat4, priv seen: bool }
+pub fn Echo.new() -> Echo { Echo { smooth: 0.0, reach: 40.0, view: perspective(1.0, 1.0, 1.0, 2.0), seen: false } }
+
+/// Its picture, buffer, program and group come after all others.
+pub fn Scene.echo_base(s: Scene) -> Start {
+    let b = s.word_base()
+    let two: u32 = if s.words.on() { 2 } else { 0 }
+    Start { volume: 0, screen: s.dark_base().screen + (if s.lights.room > 0 && s.lights.shadows > 0 { 1 } else { 0 }), pipe: b.pipe + two, group: b.group + two, buffer: b.buffer + two }
+}
+/// How the frame before was looked at, which its picture has to be read by.
+pub fn Scene.echo_step(mut s: Scene, view: Mat4, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    op(mut cmd, mut at, [1, s.echo_base().buffer, 0, at.d.to_u32(), 20])
+    for v in s.echo.view.m { put(mut data, mut at, v) }
+    put4(mut data, mut at, v3(if s.echo.seen { 1.0 } else { 0.0 }, 0.0, 0.0), 0.0)
+    s.echo.view = view
+    s.echo.seen = true
+}
+/// Keeps this frame's picture for the next one, with how far off everything is, half as wide and tall.
+pub fn Scene.echo_keep(s: Scene, mut cmd: [u32], mut at: Cursor) {
+    let b = s.echo_base()
+    op(mut cmd, mut at, [16, 0, 0, 1, b.screen, 0, 0, 0, 3, b.pipe, 4, 0, b.group, 9, 3, 7])
+}
+/// The lighting of a material with it.
+pub fn Echo.heard(e: Echo, lit: str) -> str {
+    let o = std.text.replace(lit, "open_shine(back, r) * k.open_ * round_tint(about, back)", "echoed(i.p, s.n, back, r, i.clip.xy, open_shine(back, r) * k.open_ * round_tint(about, back))")
+    o = std.text.replace(o, "cf * open_shine(cb, cr) * k.open_ * round_tint(about, cb)", "cf * echoed(i.p, s.n, cb, cr, i.clip.xy, open_shine(cb, cr) * k.open_ * round_tint(about, cb))")
+    "const SMOOTH = ${e.smooth}; const REACH = ${e.reach};\n$ECHOED$o"
+}
+priv const ECHOED: str = r#"
+struct Before { view: mat4x4f, seen: vec4f }
+@group(0) @binding(30) var before_: texture_2d<f32>;
+@group(0) @binding(31) var<uniform> B: Before;
+fn echoed(p: vec3f, n: vec3f, d: vec3f, r: f32, at: vec2f, sky: vec3f) -> vec3f {
+    if (r >= SMOOTH || B.seen.x == 0.0) { return sky; }
+    let away = distance(p, F.eye.xyz); let begin = p + n * (0.004 * away + 0.01); let a = B.view * vec4f(begin, 1.0); if (a.w < 0.05) { return sky; }
+    // light that comes back towards the camera is followed only as far as the camera
+    let to = B.view * vec4f(d, 0.0); var far = REACH; if (to.w < 0.0) { far = min(far, (a.w - 0.05) * 0.95 / -to.w); } let b = a + to * far;
+    let flip = vec2f(0.5, -0.5); let u0 = a.xy / a.w * flip + 0.5; let u1 = b.xy / b.w * flip + 0.5; let way = u1 - u0; let size = vec2f(textureDimensions(before_));
+    // no farther than the picture's edge
+    let edge = (select(vec2f(0.0), vec2f(1.0), way > vec2f(0.0)) - u0) / select(way, vec2f(1e-6), abs(way) < vec2f(1e-6)); let end = saturate(min(edge.x, edge.y)); let long = length(way * size) * end; if (long < 1.0) { return sky; }
+    let count = clamp(long * 0.5, 8.0, 40.0); let jump = fract(52.9829189 * fract(dot(floor(at), vec2f(0.06711056, 0.00583715)))); var low = 0.0; var hit = -1.0; var was = a.w;
+    for (var k = 0.0; k < count; k += 1.0) {
+        // closer together at the start, where things stand on the floor
+        let g = (k + 0.3 + 0.7 * jump) / count; let s = g * g * 0.6 * end + g * 0.4 * end; let w = 1.0 / mix(1.0 / a.w, 1.0 / b.w, s); let z = textureLoad(before_, vec2i((u0 + way * s) * size), 0).a;
+        if (w > z && z > 0.0) { if (min(w, was) - z < 0.03 * z + 0.05 + abs(w - was)) { hit = s; break; } } low = s; was = w;
+    }
+    if (hit < 0.0) { return sky; }
+    for (var k = 0; k < 5; k++) { let s = (low + hit) * 0.5; if (1.0 / mix(1.0 / a.w, 1.0 / b.w, s) > textureLoad(before_, vec2i((u0 + way * s) * size), 0).a) { hit = s; } else { low = s; } }
+    let uv = u0 + way * hit; let w = 1.0 / mix(1.0 / a.w, 1.0 / b.w, hit); let q = textureLoad(before_, vec2i(uv * size), 0); if (abs(w - q.a) > 0.04 * w + 0.1) { return sky; }
+    // rough surfaces smear, the more the farther off what they show is
+    let gone = far * hit / max(mix(b.w, a.w, hit), 1e-4) * a.w; let wide = max(0.75, r * r * gone / max(w, 0.1) * size.y * 0.8); var sum = vec3f(0.0); let turn = jump * 6.2831853;
+    for (var k = 0; k < 5; k++) { let g = turn + f32(k) * 2.4; let o = vec2f(cos(g), sin(g)) * wide * sqrt(f32(k) / 4.0); sum += min(textureLoad(before_, clamp(vec2i(uv * size + o), vec2i(0), vec2i(size) - 1), 0).rgb, vec3f(12.0)); }
+    let rim = smoothstep(vec2f(0.0), vec2f(0.08), uv) * smoothstep(vec2f(0.0), vec2f(0.08), 1.0 - uv); let much = rim.x * rim.y * (1.0 - smoothstep(SMOOTH * 0.6, SMOOTH, r)) * (1.0 - smoothstep(0.75, 1.0, gone / REACH));
+    return mix(sky, sum * 0.2 / F.light.w, much);
+}
+"#
+priv const KEEP: str = r#"
+@group(0) @binding(2) var seen: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f { let p = vec2i(at.xy) * 2; return vec4f(textureLoad(seen, clamp(p, vec2i(0), vec2i(textureDimensions(seen)) - 1), 0).rgb, ahead_at(p)); }
+"#
