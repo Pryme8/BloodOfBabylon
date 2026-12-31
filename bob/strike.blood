@@ -82,7 +82,7 @@ pub fn Targets.stand(mut t: Targets, p: Post) {
 
 /// How far along the line goes into the post, or less than 0. A line that begins inside passes, so nobody hits what he stands in.
 @inline
-fn Post.enter(p: Post, from: V3, way: V3) -> f32 {
+pub fn Post.enter(p: Post, from: V3, way: V3) -> f32 {
     let x = from.x - p.x
     let z = from.z - p.z
     let a = way.x * way.x + way.z * way.z

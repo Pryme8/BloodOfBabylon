@@ -134,6 +134,17 @@ A shot is one record of 48 bytes, written once; `shoot` returns how long it take
 
 See `?battle=plain` and `?battle=storm`.
 
+### Bubbles of force
+
+```
+s.battle.shields = true                                   // before start()
+s.battle.domes.push(Dome.new(at, 20.0, 40.0, v3(0.25, 0.55, 1.0)))
+let far = s.battle.domes[0].enter(from, way)              // how far a shot flies before it meets the skin, or less than 0
+s.battle.domes[0].hit(place, s.time, 6.0)                 // a flare there, and waves that run out over it
+```
+
+Hardly there until something strikes it. `colour`, `rim` and `flash` can change every frame, at most 16 show, and each remembers its last eight hits. A shot that starts inside goes out freely. All of them are one draw. No demo of their own yet.
+
 ## Crowds on bones
 ![Seven moves of a jointed figure, and 40,000 of them fighting, seen close up, from above and over a shoulder](pictures/people.jpg)
 

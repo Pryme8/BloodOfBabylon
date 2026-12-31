@@ -73,3 +73,24 @@ test "corners add one pass and its pictures, and leave a scene without them alon
     assert passes[2] == passes[0] + 10
     assert passes[3] > passes[1]
 }
+
+test "what does not fit in one frame goes up in the next, each thing once" {
+    let s = Scene.new()
+    for _ in 0u64..20 { let _ = s.mesh(cube()) }
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(1000, 0.0)
+    let sums: u64 = 0
+    let frames: u64 = 0
+    let base: u64 = 100
+    while frames == 0 || s.waiting > 0 {
+        let before = s.waiting
+        sums += s.frame(0.0, 1.6, mut cmd, mut data).d - base
+        assert frames == 0 || s.waiting < before
+        frames += 1
+    }
+    // each has eight corners of eight numbers and 36 for their order
+    // and an empty scene's first frame sends four numbers more than its others
+    let none = Scene.new()
+    assert sums == 20 * 100 + none.frame(0.0, 1.6, mut cmd, mut data).d - base && frames == 5
+    assert s.frame(0.0, 1.6, mut cmd, mut data).d == base
+}

@@ -16,10 +16,35 @@ pub struct Weapon { colour: V3, strength: f32, long: f32, thick: f32, flash: f32
 /// light map; the wide one is eight times that. room: how many small shots are remembered, a multiple of 64; big ones have a sixteenth of that for
 /// themselves, so a burst of rifles never pushes out a shell. glare: how strongly bright things bleed. wind: metres a second, used when there is no weather.
 /// fired: shots so far.
-pub struct Battle { on: bool, weapons: Vec<Weapon>, reach: f32, room: u32, glare: f32, wind: V3, fired: u64, fresh: [Vec<f32>; 2], head: [u64; 2], quiet: f32, still: bool, sent: u64 }
+pub struct Battle { on: bool, weapons: Vec<Weapon>, reach: f32, room: u32, glare: f32, wind: V3, fired: u64, fresh: [Vec<f32>; 2], head: [u64; 2], quiet: f32, still: bool, sent: u64, shields: bool, domes: Vec<Dome> }
 
 pub fn Battle.new() -> Battle {
-    Battle { on: false, weapons: [], reach: 128.0, room: 32768, glare: 0.085, wind: v3(0.9, 0.0, 0.5), fired: 0, fresh: [[], []], head: [0, 0], quiet: 0.0, still: false, sent: 0 }
+    Battle { on: false, weapons: [], reach: 128.0, room: 32768, glare: 0.085, wind: v3(0.9, 0.0, 0.5), fired: 0, fresh: [[], []], head: [0, 0], quiet: 0.0, still: false, sent: 0, shields: false, domes: [] }
+}
+
+/// A bubble of force. at: where it stands. wide: how far it reaches to each side; tall: how far up. colour: its own. rim: how much of it shows when nothing
+/// strikes it. flash: how brightly all of it lights up just now. hits: where from the middle it was struck last (one long), and when.
+/// Set `battle.shields` before start(), then change `battle.domes` as you like; at most 16 show.
+@derive(Copy)
+pub struct Dome { at: V3, wide: f32, tall: f32, colour: V3, rim: f32, flash: f32, hits: [(V3, f32, f32); 8], next: u32 }
+pub const DOMES: u64 = 16
+pub fn Dome.new(at: V3, wide: f32, tall: f32, colour: V3) -> Dome { Dome { at, wide, tall, colour, rim: 0.12, flash: 0.0, hits: [(v3(0.0, 1.0, 0.0), -100.0, 0.0); 8], next: 0 } }
+/// Something strikes it at a place in the world. big: 1 a rifle, 10 a great gun.
+pub fn Dome.hit(mut d: Dome, at: V3, time: f32, big: f32) {
+    let q = at.sub(d.at)
+    let n = v3(q.x / d.wide, q.y / d.tall, q.z / d.wide)
+    d.hits[(d.next % 8).to_u64()] = (n.mul(1.0 / std.f32.max(0.01, n.size())), time, big)
+    d.next += 1
+}
+/// How far along a line enters it, or less than 0; a line that starts inside goes out freely.
+pub fn Dome.enter(d: Dome, from: V3, way: V3) -> f32 {
+    let o = v3((from.x - d.at.x) / d.wide, (from.y - d.at.y) / d.tall, (from.z - d.at.z) / d.wide)
+    let w = v3(way.x / d.wide, way.y / d.tall, way.z / d.wide)
+    let a = w.dot(w)
+    let b = o.dot(w)
+    let c = o.dot(o) - 1.0
+    let q = b * b - a * c
+    if c < 0.0 || q < 0.0 || b > 0.0 { -1.0 } else { (0.0 - b - q.sqrt()) / a }
 }
 
 /// Six to start from.
@@ -133,6 +158,17 @@ pub fn Scene.battle_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: 
         s.battle.sent = s.battle.weapons.len()
     }
     op(mut cmd, mut at, [1, o.buffer, 0, start.to_u32(), (at.d - start).to_u32()])
+    if s.battle.shields && s.battle.domes.len() > 0 {
+        let from = at.d
+        for i in 0..std.num.min(DOMES, s.battle.domes.len()) {
+            let d = s.battle.domes[i]
+            put4(mut data, mut at, d.at, d.wide)
+            put4(mut data, mut at, d.colour, d.tall)
+            put4(mut data, mut at, v3(d.rim, d.flash, 0.0), 0.0)
+            for h in d.hits { put4(mut data, mut at, h.0.mul(h.2), h.1) }
+        }
+        op(mut cmd, mut at, [1, s.dome_place()[2], 0, from.to_u32(), (at.d - from).to_u32()])
+    }
     if s.shots == 1 { op(mut cmd, mut at, [10, 7, 3, o.pipe, 4, 0, o.group, 11, 16, 16, 16, 7]) }
     // when the last smoke is gone, one more round clears the lists and pictures, and then nothing is done until the next shot
     let quiet = s.time > s.battle.quiet
@@ -153,8 +189,19 @@ pub fn Scene.battle_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: 
     }
 }
 
+/// Where the bubbles' program, group and buffer are: after all the others of this file.
+priv fn Scene.dome_place(s: Scene) -> [u32; 3] {
+    let o = s.battle_start()
+    let close: u32 = if s.weather.on && s.weather.close { 1 } else { 0 }
+    [o.pipe + 13 + close, o.group + 30 + 2 * close, o.buffer + 7]
+}
 /// In the picture, after everything solid: what adds its light to it.
 pub fn Scene.battle_add(s: Scene, mut cmd: [u32], mut at: Cursor) {
+    let many = std.num.min(DOMES, s.battle.domes.len()).to_u32()
+    if s.battle.shields && many > 0 {
+        let p = s.dome_place()
+        op(mut cmd, mut at, [3, p[0], 4, 0, p[1], 9, many * 32 * 132])
+    }
     if s.battle.still { return }
     let o = s.battle_start()
     op(mut cmd, mut at, [3, o.pipe + 6, 4, 0, o.group + 15, 15, o.buffer + 2, 16, 3, o.pipe + 5, 4, 0, o.group + 14, 15, o.buffer + 2, 0])
@@ -175,21 +222,22 @@ pub fn Scene.battle_end(s: Scene, air: u32, mut cmd: [u32], mut at: Cursor) {
 priv fn battle_buffers(b: Battle) -> str {
     let small = b.room.to_u64()
     let all = small + b.big_room()
-    ",[$WAR_BYTES,\"uniform\"],[${all * 48},\"storage\"],[64,\"storage+indirect\"],[${small * 144},\"storage\"],[${small * 36},\"storage\"],[${small * 36},\"storage\"],[${small * 48},\"storage\"]"
+    ",[$WAR_BYTES,\"uniform\"],[${all * 48},\"storage\"],[64,\"storage+indirect\"],[${small * 144},\"storage\"],[${small * 36},\"storage\"],[${small * 36},\"storage\"],[${small * 48},\"storage\"]${if b.shields { ",[2816,\"storage\"]" } else { "" }}"
 }
 const BATTLE_SCREENS: str = ",[\"with-alpha\",1024,1,2,6],[\"with-alpha\",1024,1,2],[\"with-alpha\",-1,1],[\"r8unorm\",-1,1],[\"rgba16float\",-1,1],[\"rgba16float\",0,1],[\"rgba16float\",-1,1],[\"rgba16float\",-2,1],[\"rgba16float\",-3,1],[\"rgba16float\",-4,1],[\"rgba16float\",-5,1],[\"rgba16float\",-6,1]"
-priv fn battle_roles(close: bool) -> str { ",\"compute\",\"compute\",\"lamps\",\"lamps\",\"blend\",\"add\",\"add\",\"puff\",\"glow\",\"glow\",\"glow\",\"rise\",\"film\"${if close { ",\"glow\"" } else { "" }}" }
+priv fn battle_roles(close: bool, shields: bool) -> str { ",\"compute\",\"compute\",\"lamps\",\"lamps\",\"blend\",\"add\",\"add\",\"puff\",\"glow\",\"glow\",\"glow\",\"rise\",\"film\"${if close { ",\"glow\"" } else { "" }}${if shields { ",\"add\"" } else { "" }}" }
 
-priv fn battle_shaders(open: str, soft: bool, close: bool) -> Vec<str> {
+priv fn battle_shaders(open: str, soft: bool, close: bool, shields: bool) -> Vec<str> {
     let under = std.text.replace(if soft { FILM_TWO.clone() } else { std.text.replace(FILM_ONE, "@binding(0)", "@binding(2)") }, "fn picture(", "fn clean(")
     let lamps = "$COMMON$WAR$LAMPS_IN"
     let out = ["$NOISE_PARTS$WOOL", "$COMMON$WAR$SHOW", std.text.replace(lamps, "WHICH", "0"), std.text.replace(lamps, "WHICH", "1"), "$FULL$FOUR$SMALLER", "$COMMON$WAR$open$STREAKS", "$COMMON$WAR$open$FLARES", "$COMMON$WAR$open$DEEP$LAMPS_AT$PUFFS", "$COMMON$DEEP$under$SMOKED$FULL$PICTURED", "$FULL$FOUR$BRIGHT", "$FULL$FOUR$SMALLER", "$FULL$FOUR$LARGER", "$WAR$GLARED$FILM"]
     if close { out.push("$COMMON$DEEP$under$SMOKED$FLOWN$FULL${std.text.replace(PICTURED, "picture(p.xy)", "flown(p.xy)")}") }
+    if shields { out.push("$COMMON$WAR$open$BUBBLES") }
     out
 }
 
 /// o: where the lists begin. open: what a program that knows the open air is given. air: the first picture of the air.
-priv fn battle_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, close: bool, air: u64) {
+priv fn battle_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, close: bool, air: u64, shields: bool) {
     let p = a.pipe
     let b = a.buffer
     let s = a.screen
@@ -210,6 +258,7 @@ priv fn battle_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, c
     for i in 0u32..5 { o.push_str(",[${p + 11},0,[[\"screen\",${s + 7 + i}],[\"edge\",0]]]") }
     o.push_str(",[${p + 12},0,[[\"screen\",${s + 5}],[\"screen\",${s + 6}],[\"edge\",0],[\"buffer\",$b,20]]]")
     if close { for k in 0u64..2 { o.push_str(",[${p + 13},0,[$under,[\"screen\",${air + 2 + k},5],[\"screen\",${air + 1},6],$smoke]]") } }
+    if shields { o.push_str(",[${p + 13 + (if close { 1u32 } else { 0 })},0,[[\"buffer\",0],[\"buffer\",${b + 7},2]]]") }
 }
 
 /// What every program of this file may read.
@@ -368,6 +417,38 @@ struct Out { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1)
 }
 @fragment fn fs(o: Out) -> @location(0) vec4f {
     let r = length(o.q); if (r > 1.0) { discard; } let a = atan2(o.q.y, o.q.x) + o.b.w; let star = pow(abs(cos(a * 2.5 + sin(a * 3.0 + o.b.y * 9.0))), 5.0) * (1.0 - o.b.z); let body = exp(-r * r * 16.0) + exp(-r * r * 60.0) * 1.6 + star * exp(-r * 4.6) * 0.8; return vec4f(mix(o.c.rgb, vec3f(1.0, 0.95, 0.85), exp(-r * r * 40.0)) * body * o.c.w * (1.0 - r), 0.0);
+}
+"#
+
+/// Bubbles of force: 32 rows of 64 squares each, in one strip. Hardly there until something strikes, then waves run out over it.
+const BUBBLES: str = r#"
+struct Dome { at: vec4f, tint: vec4f, how: vec4f, hits: array<vec4f, 8> }
+@group(0) @binding(2) var<storage, read> domes: array<Dome>;
+struct Out { @builtin(position) clip: vec4f, @location(0) w: vec3f, @location(1) n: vec3f, @location(2) u: vec3f, @location(3) @interpolate(flat) i: u32 }
+@vertex fn vs(@builtin(vertex_index) v: u32) -> Out {
+    let i = v / (32u * 132u); let row = (v / 132u) % 32u; let k = u32(clamp(i32(v % 132u) - 1, 0, 129)); let d = domes[i];
+    let a = f32(k / 2u) / 64.0 * 6.2831853; let b = f32(row + (k & 1u)) / 32.0 * 1.72; let u = vec3f(cos(a) * sin(b), cos(b), sin(a) * sin(b));
+    let p = d.at.xyz + u * vec3f(d.at.w, d.tint.w, d.at.w); return Out(F.view * vec4f(p, 1.0), p, normalize(u / vec3f(d.at.w, d.tint.w, d.at.w)), u, i);
+}
+fn slosh(p: vec3f, t: f32) -> f32 { return sin(p.x * 3.1 + t * 1.3 + sin(p.y * 2.7 - t)) * sin(p.y * 3.7 - t * 0.9 + sin(p.z * 2.3 + t * 0.7)) * sin(p.z * 2.9 + t * 1.1); }
+fn oil(x: f32) -> vec3f { return 0.5 + 0.5 * cos(6.2831853 * (x + vec3f(0.0, 0.33, 0.67))); }
+@fragment fn fs(o: Out) -> @location(0) vec4f {
+    let d = domes[o.i]; if (o.w.y < 0.0) { discard; }
+    let far = distance(o.w, F.eye.xyz); let v = (F.eye.xyz - o.w) / far; let now = F.eye.w; let face = abs(dot(normalize(o.n), v)); let edge = pow(1.0 - face, 3.5);
+    let s = slosh(o.u * 2.0, now); var wave = 0.0; var spot = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+        let h = d.hits[i]; let big = length(h.xyz); let age = now - h.w; if (big <= 0.0 || age < 0.0 || age > 3.0) { continue; }
+        // metres along the skin from where it was struck
+        let r = acos(clamp(dot(o.u, h.xyz / big), -1.0, 1.0)) * d.at.w; let k = sqrt(big); let front = age * (16.0 + 7.0 * k); let thick = 0.7 + 0.5 * k + age * 3.0; let die = exp(-age * 2.4 / (0.4 + 0.25 * k));
+        let q = (r - front) / thick; wave += (exp(-q * q) * 0.7 + 0.35 * exp(-r / (3.0 + 2.5 * k)) * (0.5 + 0.5 * cos(r * 2.4 / sqrt(k) - age * 26.0))) * die * min(k, 3.5) * 0.5;
+        spot += exp(-r * r / (0.5 + 1.1 * big)) * exp(-age * 7.0) * k * 1.6;
+    }
+    let sheen = oil(s * 0.35 + face * 0.8 + wave * 0.25 + o.u.y * 0.4); let foot = exp(-max(o.w.y, 0.0) * 0.8) * 0.5;
+    // however many strike at once, what stands inside stays to be seen
+    wave = wave / (1.0 + wave * 0.9); spot = spot / (1.0 + spot * 0.25);
+    let own = d.tint.rgb; let calm = d.how.x * (edge * 1.6 + foot * 0.6 + 0.05 * (0.5 + 0.5 * s));
+    let c = own * calm + mix(own, sheen, 0.28) * wave * (0.16 + edge) * 1.1 + mix(own, vec3f(1.0), 0.7) * spot * 3.0 + mix(own, sheen, 0.2) * d.how.y * (0.18 + 1.6 * edge + 0.3 * s);
+    return vec4f(max(c, vec3f(0.0)) * open_air(far, o.w) * F.light.w, 0.0);
 }
 "#
 

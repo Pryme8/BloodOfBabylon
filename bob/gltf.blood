@@ -3,7 +3,7 @@
 namespace bob
 
 @derive(std.Json)
-struct GltfNode { name: str = "", children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], mesh: Option<u64>, skin: Option<u64> }
+struct GltfNode { name: str = "", children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], mesh: Option<u64>, skin: Option<u64> }
 @derive(std.Json)
 struct GltfPart { attributes: GltfPlaces }
 @derive(std.Json)
@@ -93,6 +93,12 @@ priv fn Gltf.rest_of(g: Gltf, i: u64) -> Pose {
     Pose { turn: if r.len() == 4 { g.turn(r[0], r[1], r[2], r[3]) } else { NO_TURN }, at: if t.len() == 3 { g.place(t[0], t[1], t[2]) } else { v3(0.0, 0.0, 0.0) } }
 }
 
+/// Only loose meshes may be scaled, mirrored parts above all; bones never are.
+priv fn Gltf.sized(g: Gltf, i: u64, p: V3) -> V3 {
+    let s = g.file.nodes[i].scale.view_of()
+    if s.len() == 3 { v3(p.x * s[0], p.y * s[1], p.z * s[2]) } else { p }
+}
+
 /// Number k of item i of a list whose items have `wide` numbers.
 priv fn Gltf.number(g: Gltf, list: u64, wide: u64, i: u64, k: u64) -> f32 {
     let kind = g.file.accessors[list].componentType
@@ -125,7 +131,7 @@ pub fn Gltf.middle(g: Gltf, name: str) -> Option<V3> {
         let list = g.file.meshes[m].primitives[0].attributes.POSITION
         let n = g.file.accessors[list].count
         let sum = v3(0.0, 0.0, 0.0)
-        for k in 0..n { sum = sum.add(g.place(g.number(list, 3, k, 0), g.number(list, 3, k, 1), g.number(list, 3, k, 2))) }
+        for k in 0..n { sum = sum.add(g.sized(i, g.place(g.number(list, 3, k, 0), g.number(list, 3, k, 1), g.number(list, 3, k, 2)))) }
         return .Some(own.at.add(own.turn.rot(sum.mul(1.0 / n.to_f32()))))
     }
     .None
@@ -152,7 +158,7 @@ pub fn Gltf.ties(g: Gltf, corners: [Vertex]) -> Vec<Tie> {
         for p in g.file.meshes[m].primitives {
             let list = p.attributes.POSITION
             for k in 0..g.file.accessors[list].count {
-                let q = own.at.add(own.turn.rot(g.place(g.number(list, 3, k, 0), g.number(list, 3, k, 1), g.number(list, 3, k, 2))))
+                let q = own.at.add(own.turn.rot(g.sized(i, g.place(g.number(list, 3, k, 0), g.number(list, 3, k, 1), g.number(list, 3, k, 2)))))
                 let t = tie([holder.to_u32(), 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
                 if skin != NO_BONE {
                     if p.attributes.JOINTS_0 is .Some(j) {
@@ -174,6 +180,14 @@ pub fn Gltf.ties(g: Gltf, corners: [Vertex]) -> Vec<Tie> {
                 ties.push(t)
             }
         }
+    }
+    // and in cells of 64, for the coarse shapes a far level is made of
+    let wide_cells: Map<u64, u32> = Map.new()
+    let wide_next: Vec<u32> = []
+    for i in 0..at.len() {
+        let key = wide_of(at[i], 0, 0, 0)
+        wide_next.push(wide_cells.get(key) ?? NONE)
+        wide_cells.insert(key, i.to_u32())
     }
     let out: Vec<Tie> = []
     for c in corners {
@@ -199,10 +213,29 @@ pub fn Gltf.ties(g: Gltf, corners: [Vertex]) -> Vec<Tie> {
                 }
             }
         }
+        for wide in [1i64, 3] {
+            if best < 0.1 || (wide == 3 && best < 1.0e8) { continue }
+            for x in 0 - wide..wide + 1 {
+                for y in 0 - wide..wide + 1 {
+                    for z in 0 - wide..wide + 1 {
+                        let j = wide_cells.get(wide_of(p, x, y, z)) ?? NONE
+                        while j != NONE {
+                            let d = at[j.to_u64()].sub(p).size()
+                            if d < best {
+                                best = d
+                                found = ties[j.to_u64()]
+                            }
+                            j = wide_next[j.to_u64()]
+                        }
+                    }
+                }
+            }
+        }
         out.push(found)
     }
     out
 }
+priv fn wide_of(p: V3, x: i64, y: i64, z: i64) -> u64 { cell_of(p.mul(1.0 / 64.0), x, y, z) }
 priv fn cell_of(p: V3, x: i64, y: i64, z: i64) -> u64 {
     cell_on(p.x, x) | (cell_on(p.y, y) << 21) | (cell_on(p.z, z) << 42)
 }

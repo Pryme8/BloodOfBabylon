@@ -73,11 +73,12 @@ pub struct Air { sky: V3, ground: V3, low: V3, high: V3, thick: f32, exposure: f
 /// shadows: how far shadows reach, in metres, or 0 for the sun's own square alone; choose before start(). Four squares, each wider than the one before by
 /// the same factor, share the way from `sun.reach` to there. The two widest take turns, one a frame, while the sun stands still.
 /// weather: a simulated sky, see weather.blood; set `weather.on` before start(). It then takes the place of all colours in `air`.
+/// waiting: how many shapes, materials and bodies had no room in the last frame and go up in the next ones; 0 once everything is on the card.
 /// battle: weapon fire, see battle.blood; set `battle.on` before start().
 /// bounce: size in metres of the finest cells that bounced light is worked out in, or 0 for none; choose before start(). See bounce.blood. The boxes of
 /// cells reach 32, 64, 128, 256 and 512 cells from side to side, half that in height; past them the sky's and ground's plain light takes over.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, looks: Vec<Look>, drawn: u64, groups: Vec<Vec<u32>>, corners: f32, kinds: Vec<Kind>, detail: Detail, hold: Option<Hold>, tall: f32, time: f32, fading: u64, triangles: u64, bounce: f32, boxes: [V3; 5], turns: u64, near: Vec<u32>, shadows: f32, squares: [V3; 4], sun_was: V3, shots: u64, weather: Weather, battle: Battle, bodies: Vec<Body>, tied: Vec<Tied> }
+pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, looks: Vec<Look>, drawn: u64, waiting: u64, groups: Vec<Vec<u32>>, corners: f32, kinds: Vec<Kind>, detail: Detail, hold: Option<Hold>, tall: f32, time: f32, fading: u64, triangles: u64, bounce: f32, boxes: [V3; 5], turns: u64, near: Vec<u32>, shadows: f32, squares: [V3; 4], sun_was: V3, shots: u64, weather: Weather, battle: Battle, bodies: Vec<Body>, tied: Vec<Tied> }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -87,7 +88,7 @@ pub fn Scene.new() -> Scene {
         camera: Camera { eye: v3(0.0, 2.0, -10.0), ahead: v3(0.0, 0.0, 1.0), fov: 0.9, near: 0.3, far: 2000.0 }
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
-        meshes: [], materials: [], crowds: [], looks: [], drawn: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
+        meshes: [], materials: [], crowds: [], looks: [], drawn: 0, waiting: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
         kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), battle: Battle.new(), bodies: [], tied: []
     }
 }
@@ -321,6 +322,8 @@ priv fn op(mut cmd: [u32], mut at: Cursor, words: [u32]) {
     }
 }
 @inline
+/// Whether `need` more numbers may go into this frame: half the room is kept for the copies, but the first thing always goes.
+priv fn fits(at: u64, begun: u64, need: u64, room: u64) -> bool { at == begun || at + need <= room / 2 }
 priv fn put(mut data: [f32], mut at: Cursor, v: f32) {
     data[at.d] = v
     at.d += 1
@@ -427,8 +430,15 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     let half = v3(gap * 8.0, gap * 4.0, gap * 8.0)
     let heart = s.boxes[turn].add(half)
     op(mut cmd, mut at, [1, 0, 0, 0, at.d.to_u32()])
+    // what is new goes up now, as much as fits in half the room; the rest waits for the next frames
+    s.waiting = 0
+    let begun = at.d
     for i in 0..s.meshes.len() {
         if s.meshes[i].sent { continue }
+        if !fits(at.d, begun, s.meshes[i].verts.len() * 8 + s.meshes[i].order.len(), data.len()) {
+            s.waiting += 1
+            continue
+        }
         let from = at.d
         for v in s.meshes[i].verts {
             put4(mut data, mut at, v3(v.x, v.y, v.z), v.part)
@@ -442,6 +452,12 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     }
     for m in 0..s.materials.len() {
         if s.materials[m].sent { continue }
+        let need: u64 = 0
+        for q in s.materials[m].numbers { need += q.len() }
+        if !fits(at.d, begun, need, data.len()) {
+            s.waiting += 1
+            continue
+        }
         for i in 0..s.materials[m].numbers.len() {
             let from = at.d
             for v in s.materials[m].numbers[i] { put(mut data, mut at, v) }
@@ -451,6 +467,10 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     }
     for i in 0..s.tied.len() {
         if s.tied[i].sent || s.bodies.len() == 0 { continue }
+        if !fits(at.d, begun, s.tied[i].list.len() * 2, data.len()) {
+            s.waiting += 1
+            continue
+        }
         let from = at.d
         for t in s.tied[i].list {
             put(mut data, mut at, std.f32.from_bits(t.bones))
@@ -477,6 +497,10 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
             continue
         }
         s.bodies[i].fresh.clear()
+        if !fits(at.d, begun, s.bodies[i].rows.len(), data.len()) {
+            s.waiting += 1
+            continue
+        }
         let from = at.d
         for v in s.bodies[i].rows { put(mut data, mut at, v) }
         op(mut cmd, mut at, [1, s.row_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()])
@@ -811,7 +835,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     }
     if sky { for _ in 0u64..14 { o.push_str(",\"compute\"") } }
     if close { o.push_str(",\"air\",\"blend\",\"film\"") }
-    if war { o.push_str(battle_roles(close)) }
+    if war { o.push_str(battle_roles(close, s.battle.shields)) }
     if s.bodies.len() > 0 { o.push_str(",\"bodies\"") }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${if s.looks[i].body != NONE { 2u32 } else if s.looks[i].levelled { 1u32 } else { 0u32 }}") }
@@ -875,7 +899,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         }
     }
     if war {
-        for code in battle_shaders(open.clone(), soft, close) {
+        for code in battle_shaders(open.clone(), soft, close, s.battle.shields) {
             o.push_str(",")
             std.json.push_str(mut o, code)
         }
@@ -925,7 +949,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         weather_groups(mut o, p, b, from)
         if close { close_groups(mut o, p + 14, b, from, air, soft) }
     }
-    if war { battle_groups(mut o, base, open_all, soft, close, air) }
+    if war { battle_groups(mut o, base, open_all, soft, close, air, s.battle.shields) }
     for b in 0..s.bodies.len() {
         for k in 0..s.square_count() { o.push_str(",[${s.last_ones()[0]},0,[[\"buffer\",0],[\"buffer\",${which + k}],[\"buffer\",${s.row_buffer(b)},24]]]") }
     }
@@ -937,7 +961,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
 priv fn Scene.last_ones(s: Scene) -> [u32; 2] {
     let b = s.battle_start()
     let close: u32 = if s.weather.on && s.weather.close { 1 } else { 0 }
-    if s.battle.on { [b.pipe + 13 + close, b.group + 30 + 2 * close] } else { [b.pipe, b.group] }
+    let domes: u32 = if s.battle.shields { 1 } else { 0 }
+    if s.battle.on { [b.pipe + 13 + close + domes, b.group + 30 + 2 * close + domes] } else { [b.pipe, b.group] }
 }
 
 /// What a material's own arrays and pictures are bound to.
