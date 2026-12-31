@@ -14,12 +14,11 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **glTF materials and pictures**: colour, metal and roughness, normals, glow; then images as the browser reads them, not only packed files.
-2. **Light from a picture** (.env, .hdr), with the shine of the surroundings.
-3. **Shadows of lamps and spotlights**, in one shared picture, only for lights that ask for one.
-4. **Morph targets, and moves mixed by part of the body.**
-5. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
-6. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
+1. **Light from a picture** (.env, .hdr), with the shine of the surroundings.
+2. **Shadows of lamps and spotlights**, in one shared picture, only for lights that ask for one.
+3. **Morph targets, and moves mixed by part of the body.**
+4. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
+5. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
 
 Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaking walls, weapon fire for tens of thousands. Lite's sound is not on its page; ours is in `bob/sound.blood`.
 
@@ -50,16 +49,16 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | PBR Metallic-Roughness | ✅ | ✅ | the same GGX shading; what a surface is made of comes from its own WGSL |
 | PBR Specular-Glossiness | ✅ | — |  |
 | Standard Material (Blinn-Phong) | ✅ | — |  |
-| Mesh Vertex Colors | ✅ | ⚡ | a colour for each copy, a part and an id for each corner |
+| Mesh Vertex Colors | ✅ | ✅ | `Wrap.tint`, as `s.tint` in a material |
 | Background Material | ✅ | — |  |
-| Normal Mapping | ✅ | ⚡ | `Skin.n`, worked out in the material |
-| Emissive Textures | ✅ | ⚡ | `Skin.glow`, from the material |
-| Occlusion (AO) Maps | ✅ | ⚡ | `Skin.open_`, from the material |
+| Normal Mapping | ✅ | ✅ | needs no tangents |
+| Emissive Textures | ✅ | ✅ |  |
+| Occlusion (AO) Maps | ✅ | ✅ | also from a second set of places |
 | Metallic Reflectance Map | ✅ | — |  |
 | Specular Anti-Aliasing | ✅ | — |  |
 | Alpha Blend / Alpha Test | ✅ | ✅ | `Cover.Glass`, sorted copy by copy; `Cover.Cut`, smooth at the edges |
 | Double-Sided Rendering | ✅ | ✅ | `both` in `sheer_material` |
-| Opacity Textures | ✅ | ⚡ | `cover`, from the material |
+| Opacity Textures | ✅ | ✅ | the alpha of a glTF colour picture, or `cover` |
 | Bump / Height Mapping | ✅ | — |  |
 | Lightmap Textures | ✅ | — |  |
 | Ambient Textures | ✅ | — |  |
@@ -182,12 +181,12 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
-| glTF 2.0 / GLB | ✅ | ⚡ | shapes, bones and moves; no materials, no morphs |
+| glTF 2.0 / GLB | ✅ | ⚡ | `Model`: shapes, places, materials, pictures, lamps; `Gltf`: bones and moves. No Draco, morphs, separate .bin |
 | .babylon Format | ✅ | — |  |
 | Environment .env | ✅ | — |  |
 | HDR Panorama .hdr | ✅ | — |  |
 | Skybox Cube Textures | ✅ | — |  |
-| 2D Texture Loading | ✅ | — |  |
+| 2D Texture Loading | ✅ | ✅ | `Picture.image`, whatever the browser reads, smaller copies made on arrival |
 | OBJ / MTL | — | — |  |
 | STL | — | — |  |
 | FBX | — | — |  |
@@ -201,29 +200,29 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | --- | :-: | :-: | --- |
 | KHR_materials_pbrSpecularGlossiness | ✅ | — |  |
 | KHR_materials_variants | ✅ | — |  |
-| KHR_materials_unlit | ✅ | — |  |
+| KHR_materials_unlit | ✅ | ✅ |  |
 | KHR_materials_clearcoat | ✅ | — |  |
 | KHR_materials_sheen | ✅ | — |  |
 | KHR_materials_anisotropy | ✅ | — |  |
 | KHR_materials_volume | ✅ | — |  |
-| KHR_materials_transmission | ✅ | — |  |
-| KHR_materials_ior | ✅ | — |  |
-| KHR_materials_specular | ✅ | — |  |
+| KHR_materials_transmission | ✅ | ⚡ | as plain glass |
+| KHR_materials_ior | ✅ | ⚡ | as shine; nothing bends |
+| KHR_materials_specular | ✅ | ⚡ | the factor, no pictures |
 | KHR_materials_iridescence | ✅ | — |  |
-| KHR_materials_emissive_strength | ✅ | — |  |
+| KHR_materials_emissive_strength | ✅ | ✅ |  |
 | KHR_materials_dispersion | ✅ | — |  |
-| KHR_lights_punctual | ✅ | — |  |
-| KHR_texture_transform | ✅ | — |  |
+| KHR_lights_punctual | ✅ | ✅ | lamps and spotlights; the first directional light is handed over as `sun` |
+| KHR_texture_transform | ✅ | ✅ |  |
 | KHR_texture_basisu | ✅ | — |  |
 | KHR_draco_mesh_compression | ✅ | — |  |
-| KHR_mesh_quantization | ✅ | — |  |
+| KHR_mesh_quantization | ✅ | ✅ |  |
 | KHR_animation_pointer | ✅ | — |  |
-| KHR_node_visibility | ✅ | — |  |
+| KHR_node_visibility | ✅ | ⚡ | read once |
 | KHR_audio / KHR_audio_emitter | — | — |  |
 | KHR_xmp_json_ld | ✅ | — |  |
-| EXT_mesh_gpu_instancing | ✅ | — |  |
+| EXT_mesh_gpu_instancing | ✅ | ✅ | each copy is an ordinary one |
 | EXT_meshopt_compression | ✅ | — |  |
-| EXT_texture_webp | ✅ | — |  |
+| EXT_texture_webp | ✅ | ✅ |  |
 | EXT_texture_avif | — | — |  |
 | EXT_lights_image_based | ⚡ | — |  |
 | MSFT_lod | — | — |  |
@@ -235,10 +234,10 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
-| 2D Textures | ✅ | ⚡ | packed arrays |
+| 2D Textures | ✅ | ✅ |  |
 | Cube Textures | ✅ | — |  |
 | Solid Color Textures | ✅ | — |  |
-| GPU Mipmap Generation | ✅ | — |  |
+| GPU Mipmap Generation | ✅ | ✅ | for every picture that comes as an image |
 | sRGB Handling | ✅ | — |  |
 | Sampler Configuration | ✅ | — | one sampler for all |
 | InvertY Control | ✅ | — |  |

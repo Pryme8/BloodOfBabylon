@@ -74,3 +74,29 @@ priv fn crowd_in(mut s: bob.Scene) {
         for q in 0u64..7 { s.kinds[p.kind].copies[q].z += if how == .Cut { 0.0 } else { 2.0 } }
     }
 }
+
+/// Stands a model on a floor and the camera before it.
+pub fn show(mut s: bob.Scene, file: [u8], name: str, count: u64) -> Night {
+    let m = try { bob.Model.read(file, name)? } catch { std.json.Bad { .. } => return Night.none() }
+    let mid = m.low.add(m.high).mul(0.5)
+    let size = m.high.sub(m.low).size()
+    let step = std.f32.max(m.high.x - m.low.x, m.high.z - m.low.z) * 1.15
+    let scale = 4.0 / size
+    let row = std.f32.ceil(count.to_f32().sqrt()).to_u64()
+    if m.lights.len() > 0 { s.lights.room = 256 }
+    for l in m.lights { s.lights.list.push(l) }
+    let floor = s.crowd(s.mesh(bob.block(4000.0, 0.2, 4000.0)), s.material(bob.plain()), 1, .Still, false)
+    s.crowds[floor].list.push(bob.Inst { x: 0.0, y: -0.1, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.16, b: 0.15, c: 0.14, d: 0.9 })
+    let low = m.low.y
+    let p = s.model(move m, count, .Moving, true)
+    for i in 0..count {
+        let x = (i % row).to_f32() - (row - 1).to_f32() * 0.5
+        let _ = p.stand(mut s, bob.Inst { x: (x * step - mid.x) * scale, y: 0.0 - low * scale, z: ((i / row).to_f32() * step - mid.z) * scale, scale, turn: bob.NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.0 })
+    }
+    s.sun.reach = 8.0
+    s.shadows = 150.0
+    s.corners = 0.3
+    let o = bob.Orbit.new(bob.v3(0.0, (mid.y - low) * scale, 0.0), 5.5)
+    o.tilt = 0.3
+    Night { on: true, orbit: o, last: 0.0 }
+}

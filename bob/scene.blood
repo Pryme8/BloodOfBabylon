@@ -15,7 +15,8 @@ pub struct Inst { pub x: f32, pub y: f32, pub z: f32, pub scale: f32, pub turn: 
 /// A shape. order: its triangles, three corners each. A face takes its part and id from its first corner alone, so faces share corners freely.
 /// round: some face has corners with different normals, so normals are smoothed across faces. Otherwise faces are flat and the first corner gives the
 /// normal too: a box then has 8 corners, not 24. radius: from its own origin to its farthest point.
-pub struct Mesh { pub verts: Vec<Vertex>, pub order: Vec<u32>, pub round: bool, pub radius: f32, pub sent: bool }
+/// wraps: places in a picture, one a corner, or none; see wrap.blood.
+pub struct Mesh { pub verts: Vec<Vertex>, pub order: Vec<u32>, pub round: bool, pub radius: f32, pub sent: bool, pub wraps: Vec<Wrap> = [] }
 
 /// How a surface looks: a WGSL function `fn surface(s: Spot) -> Skin` and whatever it reads. See shaders.blood for Spot and Skin.
 /// numbers: arrays the shader reads. files: packed texture files, each giving three texture arrays.
@@ -34,7 +35,7 @@ pub struct Pick { priv k: u32, pub fade: f32 }
 
 /// A material on flat or on round shapes, with or without levels: the graphics card wants a program for each that is used.
 @derive(Copy)
-pub struct Look { pub material: u64, pub round: bool, priv levelled: bool, pub body: u32 }
+pub struct Look { pub material: u64, pub round: bool, priv levelled: bool, pub body: u32, pub wrapped: bool }
 
 /// One level of detail. error: how far, in metres, it strays from the finest one.
 @derive(Copy)
@@ -157,7 +158,7 @@ pub fn Scene.mesh(mut s: Scene, corners: Vec<Vertex>) -> u64 {
     }
     let r: f32 = 0.0
     for v in verts { r = std.f32.max(r, v3(v.x, v.y, v.z).size()) }
-    s.meshes.push(Mesh { verts, order, round, radius: r, sent: false })
+    s.meshes.push(Mesh { verts, order, round, radius: r, sent: false, wraps: [] })
     s.meshes.len() - 1
 }
 pub fn Scene.material(mut s: Scene, move m: Material) -> u64 {
@@ -187,11 +188,12 @@ priv fn Scene.add_crowd(mut s: Scene, mesh: u64, material: u64, room: u64, still
     // glass is sorted afresh every frame
     let glassy = s.sheer[material].how == .Glass
     let round = s.meshes[mesh].round
+    let wrapped = s.meshes[mesh].wraps.len() > 0
     let look = s.looks.len()
     for i in 0..s.looks.len() {
-        if s.looks[i].material == material && s.looks[i].round == round && s.looks[i].levelled == levelled && s.looks[i].body == body { look = i }
+        if s.looks[i].material == material && s.looks[i].round == round && s.looks[i].levelled == levelled && s.looks[i].body == body && s.looks[i].wrapped == wrapped { look = i }
     }
-    if look == s.looks.len() { s.looks.push(Look { material, round, levelled, body }) }
+    if look == s.looks.len() { s.looks.push(Look { material, round, levelled, body, wrapped }) }
     s.crowds.push(Crowd { mesh, material, look, room, list: if levelled { [] } else { Vec.with_capacity<Inst>(room) }, still: still && !glassy, shades: shades && !glassy, sent: false, mid: v3(0.0, 0.0, 0.0), radius: 0.0, levelled, body, kind: s.kinds.len() })
     s.crowds.len() - 1
 }
@@ -449,7 +451,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     let begun = at.d
     for i in 0..s.meshes.len() {
         if s.meshes[i].sent { continue }
-        if !fits(at.d, begun, s.meshes[i].verts.len() * 8 + s.meshes[i].order.len(), data.len()) {
+        if !fits(at.d, begun, s.meshes[i].verts.len() * 8 + s.meshes[i].wraps.len() * 4 + s.meshes[i].order.len(), data.len()) {
             s.waiting += 1
             continue
         }
@@ -458,6 +460,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
             put4(mut data, mut at, v3(v.x, v.y, v.z), v.part)
             put4(mut data, mut at, v3(v.nx, v.ny, v.nz), v.id)
         }
+        for w in s.meshes[i].wraps { put4(mut data, mut at, v3(w.u, w.v, std.f32.from_bits(w.tint)), std.f32.from_bits(w.second)) }
         op(mut cmd, mut at, [1, s.mesh_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()])
         let first = at.d
         for v in s.meshes[i].order { put(mut data, mut at, std.f32.from_bits(v)) }
@@ -732,6 +735,12 @@ priv fn Scene.take_up(s: Scene, i: u64, mut cmd: [u32], mut at: Cursor) {
     op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0])
     if s.crowds[i].levelled { op(mut cmd, mut at, [5, 2, s.fade_buffer(i).to_u32(), 0]) }
     if s.crowds[i].body != NONE { op(mut cmd, mut at, [5, 3, s.tie_buffer(s.crowds[i].mesh).to_u32(), 0, 5, 4, s.move_buffer(i).to_u32(), 0]) }
+    s.take_wraps(i, mut cmd, mut at)
+}
+@inline
+priv fn Scene.take_wraps(s: Scene, i: u64, mut cmd: [u32], mut at: Cursor) {
+    let mesh = s.crowds[i].mesh
+    if s.looks[s.crowds[i].look].wrapped { op(mut cmd, mut at, [5, 5, s.mesh_buffer(mesh).to_u32(), (s.meshes[mesh].verts.len() * 32).to_u32()]) }
 }
 
 /// Draws into shadow square k what `SHADE` cannot: cut-outs and faces with two sides.
@@ -753,6 +762,7 @@ priv fn Scene.shade_holes(s: Scene, k: u64, cast: Vec<[u32; 4]>, mut cmd: [u32],
         if s.sheer[m].how == .Cut && s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, base[1] + j * (squares + 1) + squares]) }
         op(mut cmd, mut at, [5, 0, mesh, 0, 8, mesh + 1, 5, 1, s.crowd_buffer(i).to_u32(), 0])
         if s.crowds[i].body != NONE { op(mut cmd, mut at, [5, 3, s.tie_buffer(s.crowds[i].mesh).to_u32(), 0, 5, 4, s.move_buffer(i).to_u32(), 0]) }
+        s.take_wraps(i, mut cmd, mut at)
         op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), cast[i][k], 0])
     }
 }
@@ -836,6 +846,7 @@ priv fn Scene.bounce_light(mut s: Scene, turn: u32, every: Vec<u32>, mut cmd: [u
             op(mut cmd, mut at, [3, pipe + look, 4, 0, group + 4 * look + axis])
             if s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, group + 4 * look + 3]) }
             op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0])
+            s.take_wraps(i, mut cmd, mut at)
             op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), every[i], 0])
         }
     }
@@ -868,7 +879,7 @@ priv fn inst_at(mut data: [f32], o: u64, q: Inst) {
 pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let o = std.bytes.Bytes.with_capacity(65536)
     o.push_str("{\"buffers\":[[512,\"uniform\"]")
-    for m in s.meshes { o.push_str(",[${m.verts.len() * 32},\"vertex\"],[${m.order.len() * 4},\"index\"]") }
+    for m in s.meshes { o.push_str(",[${m.verts.len() * 32 + m.wraps.len() * 16},\"vertex\"],[${m.order.len() * 4},\"index\"]") }
     for c in s.crowds { o.push_str(",[${c.room * 48},\"vertex\"]") }
     for c in s.crowds { o.push_str(",[${if c.levelled { std.num.max(16, c.room * 4) } else { 16u64 }},\"vertex\"]") }
     if s.bodies.len() > 0 {
@@ -921,7 +932,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${if s.looks[i].body != NONE { 2u32 } else if s.looks[i].levelled { 1u32 } else { 0u32 }}") }
     o.push_str("],\"sheer\":[")
-    for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${s.sheer[s.looks[i].material].bits()}") }
+    for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${s.sheer[s.looks[i].material].bits() + (if s.looks[i].wrapped { 8u32 } else { 0 })}") }
     o.push_str("],\"holes\":[")
     let some = false
     for i in 0..s.looks.len() {
@@ -954,13 +965,15 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         let plain = if k.round { ROUND } else { FLAT }
         let moving = k.body != NONE
         let turned = if moving { ", @location(5) @interpolate(flat, first) fade: f32, @location(6) bx: vec3f, @location(7) by: vec3f" } else if k.levelled { ", @location(5) @interpolate(flat, first) fade: f32" } else { "" }
-        let shape = "${std.text.replace(plain, "/*fade*/", turned)}${if moving { BENT } else { TURNED }}"
+        let more = if k.wrapped { wrap_out(s.materials[k.material].wgsl) } else { "" }
+        let shape = "${std.text.replace(plain, "/*fade*/", "$turned$more")}${if moving { BENT } else { TURNED }}"
         let change = if moving { "$BONES$BODY_FADES$FADES" } else if k.levelled { "$FADES_IN$FADES" } else { WHOLE.clone() }
         let about = if bounce { BOUNCED } else { EVEN }
         let lit = lit_for(s.sheer[k.material])
         let end = end_for(s.sheer[k.material], soft)
         o.push_str(",")
-        std.json.push_str(mut o, "$COMMON$open$squares$fire$near_by$shape$about$lit$change$end${s.materials[k.material].wgsl}")
+        let code = "$COMMON$open$squares$fire$near_by$shape$about$lit$change$end${s.materials[k.material].wgsl}"
+        std.json.push_str(mut o, if k.wrapped { wrapped(code, s.materials[k.material].wgsl) } else { code })
     }
     if soft {
         o.push_str(",")
@@ -969,8 +982,10 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if bounce {
         for k in s.looks {
             let shape = if k.round { ROUND } else { FLAT }
+            if k.wrapped { shape = std.text.replace(shape, "/*fade*/", wrap_out(s.materials[k.material].wgsl)) }
             o.push_str(",")
-            std.json.push_str(mut o, "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$TURNED$EVEN$LIT${cells_for(s.sheer[k.material])}${s.materials[k.material].wgsl}")
+            let code = "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$TURNED$EVEN$LIT${cells_for(s.sheer[k.material])}${s.materials[k.material].wgsl}"
+            std.json.push_str(mut o, if k.wrapped { wrapped(code, s.materials[k.material].wgsl) } else { code })
         }
         o.push_str(",")
         std.json.push_str(mut o, "$COMMON$PACK")
@@ -1005,13 +1020,14 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         let q = s.sheer[k.material]
         if !q.own_shade() { continue }
         let moving = k.body != NONE
-        let shape = "${std.text.replace(if k.round { ROUND } else { FLAT }, "/*fade*/", if moving { ", @location(6) bx: vec3f, @location(7) by: vec3f" } else { "" })}${if moving { BENT } else { TURNED }}"
+        let shape = "${std.text.replace(if k.round { ROUND } else { FLAT }, "/*fade*/", "${if moving { ", @location(6) bx: vec3f, @location(7) by: vec3f" } else { "" }}${if k.wrapped { wrap_out(s.materials[k.material].wgsl) } else { "" }}")}${if moving { BENT } else { TURNED }}"
         let ends = if moving { "$BONES$SHADE_CUT_BODY" } else { SHADE_CUT.clone() }
         let holes = if q.how == .Cut { "${read_all(s.materials[k.material].wgsl, s.materials[k.material].pictures.len() > 0)}$SHADE_HOLES${s.materials[k.material].wgsl}" } else { "" }
         // without a material the surface that LIT asks for must still be there
         let none = if q.how == .Cut { "" } else { "fn surface(s: Spot) -> Skin { return Skin(vec3f(0.0), s.ln, 1.0, 0.0, 1.0, 0.0, vec3f(0.0)); }" }
         o.push_str(",")
-        std.json.push_str(mut o, "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$EVEN$LIT$SUN_CLIP$ends$holes$none")
+        let code = "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$EVEN$LIT$SUN_CLIP$ends$holes$none"
+        std.json.push_str(mut o, if k.wrapped { wrapped(code, s.materials[k.material].wgsl) } else { code })
     }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })

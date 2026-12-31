@@ -1,0 +1,525 @@
+/// Whole models from glTF 2.0 files in one piece (.glb): shapes, where they stand, what they are made of, their pictures and lamps. Each material becomes
+/// a shader of its own with its numbers written into it, so a model asks the graphics card for no more than it uses.
+/// Such files look along +z with x to the left; here z is mirrored, as `Gltf` does. Bones and moves are `Gltf`'s: figures on a skin stand here as they rest.
+namespace bob
+
+@derive(Copy, std.Json)
+priv struct ModelLamp { light: u64 }
+@derive(Copy, std.Json)
+priv struct ModelCopies { attributes: ModelCopyLists }
+@derive(Copy, std.Json)
+priv struct ModelCopyLists { TRANSLATION: Option<u64>, ROTATION: Option<u64>, SCALE: Option<u64> }
+@derive(Copy, std.Json)
+priv struct ModelSeen { visible: bool = true }
+@derive(std.Json)
+priv struct ModelNodeMore { KHR_lights_punctual: Option<ModelLamp>, EXT_mesh_gpu_instancing: Option<ModelCopies>, KHR_node_visibility: Option<ModelSeen> }
+@derive(std.Json)
+priv struct ModelNode { children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], matrix: Vec<f32> = [], mesh: Option<u64>, skin: Option<u64>, extensions: Option<ModelNodeMore> }
+@derive(std.Json)
+priv struct ModelPlaces { POSITION: Option<u64>, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>, TEXCOORD_1: Option<u64>, COLOR_0: Option<u64> }
+@derive(Copy, std.Json)
+priv struct ModelSqueezed { bufferView: u64 }
+@derive(Copy, std.Json)
+priv struct ModelFaceMore { KHR_draco_mesh_compression: Option<ModelSqueezed> }
+@derive(std.Json)
+priv struct ModelFace { attributes: ModelPlaces, indices: Option<u64>, material: Option<u64>, mode: u64 = 4, extensions: Option<ModelFaceMore> }
+@derive(std.Json)
+priv struct ModelMesh { primitives: Vec<ModelFace> }
+@derive(std.Json)
+priv struct ModelList { bufferView: Option<u64>, byteOffset: u64 = 0, componentType: u32, count: u64, normalized: bool = false, type: str }
+@derive(Copy, std.Json)
+priv struct ModelView { byteOffset: u64 = 0, byteStride: u64 = 0, byteLength: u64 = 0 }
+@derive(std.Json)
+priv struct ModelShift { offset: Vec<f32> = [], rotation: f32 = 0.0, scale: Vec<f32> = [], texCoord: Option<u64> }
+@derive(std.Json)
+priv struct ModelPictureMore { KHR_texture_transform: Option<ModelShift> }
+@derive(std.Json)
+priv struct ModelPicture { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0, extensions: Option<ModelPictureMore> }
+@derive(std.Json)
+priv struct ModelMetal { baseColorFactor: Vec<f32> = [], baseColorTexture: Option<ModelPicture>, metallicFactor: f32 = 1.0, roughnessFactor: f32 = 1.0, metallicRoughnessTexture: Option<ModelPicture> }
+@derive(Copy, std.Json)
+priv struct ModelUnlit {}
+@derive(Copy, std.Json)
+priv struct ModelStrong { emissiveStrength: f32 = 1.0 }
+@derive(Copy, std.Json)
+priv struct ModelBend { ior: f32 = 1.5 }
+@derive(Copy, std.Json)
+priv struct ModelShine { specularFactor: f32 = 1.0 }
+@derive(Copy, std.Json)
+priv struct ModelThrough { transmissionFactor: f32 = 0.0 }
+@derive(Copy, std.Json)
+priv struct ModelPaintMore { KHR_materials_unlit: Option<ModelUnlit>, KHR_materials_emissive_strength: Option<ModelStrong>, KHR_materials_ior: Option<ModelBend>, KHR_materials_specular: Option<ModelShine>, KHR_materials_transmission: Option<ModelThrough> }
+@derive(std.Json)
+priv struct ModelPaint { pbrMetallicRoughness: Option<ModelMetal>, normalTexture: Option<ModelPicture>, occlusionTexture: Option<ModelPicture>, emissiveTexture: Option<ModelPicture>, emissiveFactor: Vec<f32> = [], alphaMode: str = "OPAQUE", alphaCutoff: f32 = 0.5, doubleSided: bool = false, extensions: Option<ModelPaintMore> }
+@derive(Copy, std.Json)
+priv struct ModelWebp { source: u64 }
+@derive(Copy, std.Json)
+priv struct ModelTextureMore { EXT_texture_webp: Option<ModelWebp> }
+@derive(Copy, std.Json)
+priv struct ModelTexture { source: Option<u64>, extensions: Option<ModelTextureMore> }
+@derive(std.Json)
+priv struct ModelImage { uri: Option<str>, bufferView: Option<u64> }
+@derive(Copy, std.Json)
+priv struct ModelCone { innerConeAngle: f32 = 0.0, outerConeAngle: f32 = 0.785_398 }
+@derive(std.Json)
+priv struct ModelLight { color: Vec<f32> = [], intensity: f32 = 1.0, type: str, range: Option<f32>, spot: Option<ModelCone> }
+@derive(std.Json)
+priv struct ModelLights { lights: Vec<ModelLight> = [] }
+@derive(std.Json)
+priv struct ModelMore { KHR_lights_punctual: Option<ModelLights> }
+@derive(std.Json)
+priv struct ModelScene { nodes: Vec<u64> = [] }
+@derive(std.Json)
+priv struct ModelFile { scene: u64 = 0, scenes: Vec<ModelScene>, nodes: Vec<ModelNode>, meshes: Vec<ModelMesh> = [], materials: Vec<ModelPaint> = [], textures: Vec<ModelTexture> = [], images: Vec<ModelImage> = [], accessors: Vec<ModelList> = [], bufferViews: Vec<ModelView> = [], extensions: Option<ModelMore> }
+
+/// One shape of a model where it stands in it. mesh, paint: places in the model's own lists.
+@derive(Copy)
+pub struct ModelPart { pub mesh: u64, pub paint: u64, pub at: Inst }
+/// A material and how it is drawn.
+pub struct Paint { pub material: Material, pub sheer: Sheer }
+
+/// What a file holds. low, high: the box round all of it. lights: its lamps and spotlights where they stand in it; put them into `scene.lights.list`
+/// yourself. sun: towards its first directional light, if it has one. left_out: shapes that were not read, for they are packed with Draco or are points or lines.
+pub struct Model { pub meshes: Vec<Mesh>, pub paints: Vec<Paint>, pub parts: Vec<ModelPart>, pub lights: Vec<Light>, pub sun: Option<V3>, pub low: V3, pub high: V3, pub left_out: u64 }
+
+/// The three ways a node's own axes point, scaled, and where it stands.
+@derive(Copy)
+priv struct Stand { x: V3, y: V3, z: V3, at: V3 }
+priv fn Stand.turned(s: Stand, p: V3) -> V3 { s.x.mul(p.x).add(s.y.mul(p.y)).add(s.z.mul(p.z)) }
+priv fn Stand.put(s: Stand, p: V3) -> V3 { s.turned(p).add(s.at) }
+priv fn Stand.over(a: Stand, b: Stand) -> Stand { Stand { x: a.turned(b.x), y: a.turned(b.y), z: a.turned(b.z), at: a.put(b.at) } }
+priv fn stand_of(t: V3, r: Turn, s: V3) -> Stand { Stand { x: r.rot(v3(s.x, 0.0, 0.0)), y: r.rot(v3(0.0, s.y, 0.0)), z: r.rot(v3(0.0, 0.0, s.z)), at: t } }
+/// The same with z mirrored, inside and out.
+priv fn Stand.mirrored(s: Stand) -> Stand { Stand { x: v3(s.x.x, s.x.y, 0.0 - s.x.z), y: v3(s.y.x, s.y.y, 0.0 - s.y.z), z: v3(0.0 - s.z.x, 0.0 - s.z.y, s.z.z), at: v3(s.at.x, s.at.y, 0.0 - s.at.z) } }
+/// Its size and turn, if it is no more than that: the same size every way, square, not mirrored.
+priv fn Stand.plain(s: Stand) -> Option<(f32, Turn)> {
+    let size = s.x.size()
+    if size < 1.0e-9 { return .None }
+    let near = size * 0.001
+    if std.f32.abs(s.y.size() - size) > near || std.f32.abs(s.z.size() - size) > near { return .None }
+    if std.f32.abs(s.x.dot(s.y)) > near * size || std.f32.abs(s.x.dot(s.z)) > near * size || std.f32.abs(s.y.dot(s.z)) > near * size || s.x.cross(s.y).dot(s.z) < 0.0 { return .None }
+    .Some((size, turn_of(s.x.mul(1.0 / size), s.y.mul(1.0 / size), s.z.mul(1.0 / size))))
+}
+/// The turn that brings the axes to x, y and z, which must be square to each other and one metre long.
+pub fn turn_of(x: V3, y: V3, z: V3) -> Turn {
+    // the largest of the four first, or small errors grow
+    let sum = x.x + y.y + z.z
+    if sum > 0.0 {
+        let s = (sum + 1.0).sqrt() * 2.0
+        return Turn { x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: 0.25 * s }
+    }
+    if x.x > y.y && x.x > z.z {
+        let s = (1.0 + x.x - y.y - z.z).sqrt() * 2.0
+        return Turn { x: 0.25 * s, y: (y.x + x.y) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s }
+    }
+    if y.y > z.z {
+        let s = (1.0 + y.y - x.x - z.z).sqrt() * 2.0
+        return Turn { x: (y.x + x.y) / s, y: 0.25 * s, z: (z.y + y.z) / s, w: (z.x - x.z) / s }
+    }
+    let s = (1.0 + z.z - x.x - y.y).sqrt() * 2.0
+    Turn { x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: 0.25 * s, w: (x.y - y.x) / s }
+}
+
+/// A list of numbers in the file: where it begins, how far from one item to the next, what kind the numbers are and how many an item has.
+@derive(Copy)
+priv struct Numbers { at: u64, step: u64, kind: u32, wide: u64, count: u64, whole: bool }
+priv fn ModelFile.numbers(d: ModelFile, data: u64, list: u64) -> Numbers {
+    let kind = d.accessors[list].componentType
+    let size: u64 = if kind == 5126 || kind == 5125 { 4 } else if kind == 5123 || kind == 5122 { 2 } else { 1 }
+    let wide: u64 = match d.accessors[list].type { "SCALAR" => 1u64, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, _ => 16 }
+    // a list that names no bytes is all zeros
+    let v = if d.accessors[list].bufferView is .Some(v) { v } else { return Numbers { at: 0, step: 0, kind: 0, wide, count: d.accessors[list].count, whole: false } }
+    let step = if d.bufferViews[v].byteStride > 0 { d.bufferViews[v].byteStride } else { size * wide }
+    Numbers { at: data + d.bufferViews[v].byteOffset + d.accessors[list].byteOffset, step, kind, wide, count: d.accessors[list].count, whole: !d.accessors[list].normalized }
+}
+priv fn ModelFile.numbers_if(d: ModelFile, data: u64, list: Option<u64>) -> Option<Numbers> { if list is .Some(v) { Option<Numbers>.Some(d.numbers(data, v)) } else { Option<Numbers>.None } }
+/// Number k of item i. Small whole numbers may stand for 0 to 1, or -1 to 1.
+@inline
+priv fn Numbers.get(q: Numbers, b: [u8], i: u64, k: u64) -> f32 {
+    let at = q.at + i * q.step
+    match q.kind {
+        5126 => std.f32.from_bits(word(b, at + k * 4))
+        5125 => word(b, at + k * 4).to_f32()
+        5123 => (b[at + k * 2].to_u32() | (b[at + k * 2 + 1].to_u32() << 8)).to_f32() * (if q.whole { 1.0f32 } else { 1.0 / 65535.0 })
+        5122 => signed((b[at + k * 2].to_u32() | (b[at + k * 2 + 1].to_u32() << 8)).to_i32(), 32768, q.whole)
+        5121 => b[at + k].to_f32() * (if q.whole { 1.0f32 } else { 1.0 / 255.0 })
+        5120 => signed(b[at + k].to_i32(), 128, q.whole)
+        _ => 0.0
+    }
+}
+priv fn signed(v: i32, half_: i32, whole: bool) -> f32 {
+    let n = (if v >= half_ { v - half_ * 2 } else { v }).to_f32()
+    if whole { n } else { std.f32.max(-1.0, n / (half_ - 1).to_f32()) }
+}
+@inline
+priv fn Numbers.three(q: Numbers, b: [u8], i: u64) -> V3 { v3(q.get(b, i, 0), q.get(b, i, 1), q.get(b, i, 2)) }
+
+/// url: where the page fetches this very file, as `files` of web/bob.js names it: its pictures are cut out of it there.
+pub fn Model.read(file: [u8], url: str) -> Model fails { std.json.Bad } {
+    let long = word(file, 12).to_u64()
+    let d = std.json.decode_bytes<ModelFile>(file[20..20 + long])?
+    let data = 28 + long
+    let m = Model { meshes: [], paints: [], parts: [], lights: [], sun: .None, low: v3(1.0e9, 1.0e9, 1.0e9), high: v3(-1.0e9, -1.0e9, -1.0e9), left_out: 0 }
+    for p in d.materials { m.paints.push(paint_of(d, p, url, data)) }
+    let bare = m.paints.len()
+    // shapes already read, by their number in the file: the mesh, and its middle, to which it was moved
+    let first: Vec<u64> = []
+    let faces: u64 = 0
+    for q in d.meshes {
+        first.push(faces)
+        faces += q.primitives.len()
+    }
+    let known: Vec<Option<(u64, V3)>> = Vec.filled(faces, .None)
+    let start = stand_of(v3(0.0, 0.0, 0.0), NO_TURN, v3(1.0, 1.0, 1.0))
+    let next: Vec<(u64, Stand)> = []
+    for r in d.scenes[d.scene].nodes { next.push((r, start)) }
+    while next.len() > 0 {
+        let (i, above) = next.pop() ?? break
+        let copies: Option<ModelCopies> = .None
+        if d.nodes[i].extensions is .Some(e) {
+            if e.KHR_node_visibility is .Some(v) { if !v.visible { continue } }
+            copies = e.EXT_mesh_gpu_instancing
+        }
+        let here = above.over(own_stand(d.nodes[i]))
+        for c in d.nodes[i].children { next.push((c, here)) }
+        if d.nodes[i].extensions is .Some(e) { if e.KHR_lights_punctual is .Some(l) { m.add_light(d, l.light, here.mirrored()) } }
+        let mesh = if d.nodes[i].mesh is .Some(v) { v } else { continue }
+        // where each copy stands: one, unless the node says otherwise. A shape on a skin stands where its bones have it, not where its node is
+        let stands: Vec<Stand> = []
+        if copies is .Some(c) { copies_of(d, file, data, c.attributes, here, mut stands) } else { stands.push(if d.nodes[i].skin is .Some(_) { start } else { here }) }
+        for k in 0..d.meshes[mesh].primitives.len() {
+            let paint = if d.meshes[mesh].primitives[k].material is .Some(v) { v } else { bare }
+            if paint == bare && m.paints.len() == bare { m.paints.push(paint_of(d, ModelPaint { pbrMetallicRoughness: .None, normalTexture: .None, occlusionTexture: .None, emissiveTexture: .None, extensions: .None }, url, data)) }
+            for q in stands {
+                let s = q.mirrored()
+                let at = first[mesh] + k
+                if s.plain() is .Some(t) {
+                    if known[at] is .None { known[at] = m.add_shape(d, file, data, d.meshes[mesh].primitives[k], .None) }
+                    if known[at] is .Some(f) {
+                        let p = s.put(f.1)
+                        m.parts.push(ModelPart { mesh: f.0, paint, at: Inst { x: p.x, y: p.y, z: p.z, scale: t.0, turn: t.1, a: 1.0, b: 1.0, c: 1.0, d: 1.0 } })
+                    }
+                } else if m.add_shape(d, file, data, d.meshes[mesh].primitives[k], .Some(s)) is .Some(f) {
+                    // stretched, slanted or mirrored: a shape of its own
+                    m.parts.push(ModelPart { mesh: f.0, paint, at: Inst { x: f.1.x, y: f.1.y, z: f.1.z, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 } })
+                }
+            }
+        }
+    }
+    for q in m.parts {
+        for v in m.meshes[q.mesh].verts.view_of() {
+            let p = q.at.turn.rot(v3(v.x, v.y, v.z).mul(q.at.scale)).add(v3(q.at.x, q.at.y, q.at.z))
+            m.low = least(m.low, p)
+            m.high = most_of(m.high, p)
+        }
+    }
+    m
+}
+priv fn least(a: V3, b: V3) -> V3 { v3(std.f32.min(a.x, b.x), std.f32.min(a.y, b.y), std.f32.min(a.z, b.z)) }
+priv fn most_of(a: V3, b: V3) -> V3 { v3(std.f32.max(a.x, b.x), std.f32.max(a.y, b.y), std.f32.max(a.z, b.z)) }
+
+priv fn own_stand(n: ModelNode) -> Stand {
+    let m = n.matrix.view_of()
+    if m.len() == 16 { return Stand { x: v3(m[0], m[1], m[2]), y: v3(m[4], m[5], m[6]), z: v3(m[8], m[9], m[10]), at: v3(m[12], m[13], m[14]) } }
+    let t = n.translation.view_of()
+    let r = n.rotation.view_of()
+    let s = n.scale.view_of()
+    stand_of(if t.len() == 3 { v3(t[0], t[1], t[2]) } else { v3(0.0, 0.0, 0.0) }, if r.len() == 4 { Turn { x: r[0], y: r[1], z: r[2], w: r[3] } } else { NO_TURN }, if s.len() == 3 { v3(s[0], s[1], s[2]) } else { v3(1.0, 1.0, 1.0) })
+}
+priv fn copies_of(d: ModelFile, b: [u8], data: u64, c: ModelCopyLists, here: Stand, mut out: Vec<Stand>) {
+    let t = d.numbers_if(data, c.TRANSLATION)
+    let r = d.numbers_if(data, c.ROTATION)
+    let s = d.numbers_if(data, c.SCALE)
+    let n = if t is .Some(q) { q.count } else if r is .Some(q) { q.count } else if s is .Some(q) { q.count } else { 0 }
+    for i in 0..n {
+        let turn = if r is .Some(q) { Turn { x: q.get(b, i, 0), y: q.get(b, i, 1), z: q.get(b, i, 2), w: q.get(b, i, 3) } } else { NO_TURN }
+        out.push(here.over(stand_of(if t is .Some(q) { q.three(b, i) } else { v3(0.0, 0.0, 0.0) }, turn, if s is .Some(q) { q.three(b, i) } else { v3(1.0, 1.0, 1.0) })))
+    }
+}
+
+/// Reads one shape, moved so that the middle of its box is its origin: copies are looked at and glass is sorted by that. baked: brings every corner there
+/// first. Returns its number and where its middle was.
+priv fn Model.add_shape(mut m: Model, d: ModelFile, b: [u8], data: u64, q: ModelFace, baked: Option<Stand>) -> Option<(u64, V3)> {
+    let squeezed = if q.extensions is .Some(e) { e.KHR_draco_mesh_compression is .Some(_) } else { false }
+    let places = if q.attributes.POSITION is .Some(v) { v } else { return .None }
+    if q.mode < 4 || squeezed {
+        m.left_out += 1
+        return .None
+    }
+    let p = d.numbers(data, places)
+    // the corners in the order they are drawn, then as single triangles
+    let line: Vec<u32> = []
+    if q.indices is .Some(v) {
+        let o = d.numbers(data, v)
+        line.reserve(o.count)
+        // whole numbers above 16 million would not live through get
+        for i in 0..o.count { line.push(if o.kind == 5125 { word(b, o.at + i * o.step) } else { o.get(b, i, 0).to_u32() }) }
+    } else { for i in 0..p.count { line.push(i.to_u32()) } }
+    let order: Vec<u32> = []
+    if q.mode == 4 { order = move line } else {
+        for i in 2..line.len() {
+            let (x, y) = if q.mode == 6 { (line[0], line[i - 1]) } else if i % 2 == 0 { (line[i - 2], line[i - 1]) } else { (line[i - 1], line[i - 2]) }
+            for c in [x, y, line[i]] { order.push(c) }
+        }
+    }
+    let low = v3(1.0e9, 1.0e9, 1.0e9)
+    let high = v3(-1.0e9, -1.0e9, -1.0e9)
+    let spots: Vec<V3> = Vec.with_capacity<V3>(p.count)
+    for i in 0..p.count {
+        let raw = p.three(b, i)
+        let v = v3(raw.x, raw.y, 0.0 - raw.z)
+        if baked is .Some(s) { v = s.put(v) }
+        spots.push(v)
+        low = least(low, v)
+        high = most_of(high, v)
+    }
+    let mid = low.add(high).mul(0.5)
+    // the file goes round a face against the clock, bob with it; what is mirrored once more is right already
+    let kept = if baked is .Some(s) { s.x.cross(s.y).dot(s.z) < 0.0 } else { false }
+    if !kept { for t in 0..order.len() / 3 {
+        let k = order[t * 3 + 1]
+        order[t * 3 + 1] = order[t * 3 + 2]
+        order[t * 3 + 2] = k
+    } }
+    let normals: Vec<V3> = Vec.with_capacity<V3>(p.count)
+    if q.attributes.NORMAL is .Some(v) {
+        let n = d.numbers(data, v)
+        for i in 0..p.count {
+            let raw = n.three(b, i)
+            let w = v3(raw.x, raw.y, 0.0 - raw.z)
+            if baked is .Some(s) {
+                // across a stretched shape a normal turns the other way: the rows of the inverse, but for their size
+                let side: f32 = if s.x.cross(s.y).dot(s.z) < 0.0 { -1.0 } else { 1.0 }
+                w = s.y.cross(s.z).mul(w.x).add(s.z.cross(s.x).mul(w.y)).add(s.x.cross(s.y).mul(w.z)).mul(side)
+            }
+            let l = w.size()
+            normals.push(if l > 1.0e-20 { w.mul(1.0 / l) } else { v3(0.0, 1.0, 0.0) })
+        }
+    } else {
+        // flat faces, as the format wants it: no two may share a corner
+        let apart: Vec<V3> = []
+        for t in 0..order.len() / 3 {
+            let x = spots[order[t * 3].to_u64()]
+            let y = spots[order[t * 3 + 1].to_u64()]
+            let z = spots[order[t * 3 + 2].to_u64()]
+            let n = y.sub(x).cross(z.sub(x))
+            n = if n.size() > 1.0e-20 { n.unit() } else { v3(0.0, 1.0, 0.0) }
+            for c in [x, y, z] {
+                apart.push(c)
+                normals.push(n)
+            }
+        }
+        spots = move apart
+    }
+    let own_corners = q.attributes.NORMAL is .None
+    let verts: Vec<Vertex> = Vec.with_capacity<Vertex>(spots.len())
+    let radius: f32 = 0.0
+    for i in 0..spots.len() {
+        let v = spots[i].sub(mid)
+        let n = normals[i]
+        radius = std.f32.max(radius, v.size())
+        verts.push(Vertex { x: v.x, y: v.y, z: v.z, part: 0.0, nx: n.x, ny: n.y, nz: n.z, id: 0.0 })
+    }
+    let wraps: Vec<Wrap> = []
+    if q.attributes.TEXCOORD_0 is .Some(_) || q.attributes.COLOR_0 is .Some(_) {
+        let uv = d.numbers_if(data, q.attributes.TEXCOORD_0)
+        let uv2 = if q.attributes.TEXCOORD_1 is .Some(_) { d.numbers_if(data, q.attributes.TEXCOORD_1) } else { uv }
+        let tint = d.numbers_if(data, q.attributes.COLOR_0)
+        wraps.reserve(verts.len())
+        for k in 0..verts.len() {
+            let i = if own_corners { order[k].to_u64() } else { k }
+            let w = if uv is .Some(n) { Wrap.at(n.get(b, i, 0), n.get(b, i, 1)) } else { Wrap.at(0.0, 0.0) }
+            if uv2 is .Some(n) { w.second = half(n.get(b, i, 0)) | (half(n.get(b, i, 1)) << 16) }
+            if tint is .Some(n) {
+                w.tint = if n.wide == 4 { byte(n.get(b, i, 3)) << 24 } else { 0xff00_0000 }
+                for c in 0u64..3 { w.tint = w.tint | (byte(n.get(b, i, c)) << (c * 8).to_u32()) }
+            }
+            wraps.push(w)
+        }
+    }
+    if own_corners { for k in 0..order.len() { order[k] = k.to_u32() } }
+    m.meshes.push(Mesh { verts, order, round: true, radius, sent: false, wraps })
+    .Some((m.meshes.len() - 1, mid))
+}
+priv fn byte(v: f32) -> u32 { (std.f32.clamp(v, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+
+/// Candela is light in one direction, and a white wall sends back one part in pi of what reaches it.
+priv fn Model.add_light(mut m: Model, d: ModelFile, i: u64, s: Stand) {
+    let all = if d.extensions is .Some(e) { if e.KHR_lights_punctual is .Some(l) { l.lights } else { return } } else { return }
+    let c = all[i].color.view_of()
+    let bright = all[i].intensity / std.f32.PI
+    let colour = (if c.len() == 3 { v3(c[0], c[1], c[2]) } else { v3(1.0, 1.0, 1.0) }).mul(bright)
+    // lights look along their own -z, which is +z here
+    let way = s.z.unit()
+    if all[i].type == "directional" {
+        if m.sun is .None { m.sun = .Some(way.mul(-1.0)) }
+        return
+    }
+    // with no range given, as far as it still shows
+    let reach = if all[i].range is .Some(r) { r } else { std.f32.clamp((bright * 100.0).sqrt(), 1.0, 100.0) }
+    if all[i].spot is .Some(q) { m.lights.push(Light.spot(s.at, way, colour, reach, std.f32.min(q.innerConeAngle * 2.0, q.outerConeAngle * 1.99), q.outerConeAngle * 2.0)) } else { m.lights.push(Light.lamp(s.at, colour, reach)) }
+}
+
+// ---- materials ----
+
+/// A picture as the browser reads it: PNG, JPEG, WebP or AVIF. at, long: which bytes of the file it is, 0 and 0 for the whole file. colour: its numbers are
+/// colours for the eye, not measures such as roughness. A material reads it as `texture_2d_array<f32>`, layer 0; its smaller copies are made on arrival.
+pub fn Picture.image(file: str, at: u64, long: u32, colour: bool) -> Picture { Picture { file: file.clone(), format: if colour { "image-srgb" } else { "image" }, size: long, layers: 1, mips: 0, at } }
+
+/// Writes one material's shader. pictures, bindings: what it has asked for so far.
+priv struct Painter { pictures: Vec<Picture>, bindings: str }
+
+priv fn picture_of(d: ModelFile, texture: u64, url: str, data: u64, colour: bool) -> Option<Picture> {
+    let from = d.textures[texture].source
+    if d.textures[texture].extensions is .Some(e) { if e.EXT_texture_webp is .Some(w) { from = .Some(w.source) } }
+    let i = if from is .Some(v) { v } else { return .None }
+    if d.images[i].bufferView is .Some(v) { return .Some(Picture.image(url, data + d.bufferViews[v].byteOffset, d.bufferViews[v].byteLength.to_u32(), colour)) }
+    if d.images[i].uri is .Some(u) {
+        // beside the file itself
+        let last: u64 = 0
+        for k in 0..url.len() { if url.byte(k) == 47 { last = k + 1 } }
+        return .Some(Picture.image("${url[0..last]}$u", 0, 0, colour))
+    }
+    .None
+}
+/// The WGSL that looks a picture up, or None if it cannot be had.
+priv fn Painter.look(mut p: Painter, d: ModelFile, q: Option<ModelPicture>, url: str, data: u64, colour: bool) -> Option<str> {
+    let t = if q is .Some(v) { v } else { return .None }
+    let made = if picture_of(d, t.index, url, data, colour) is .Some(v) { v } else { return .None }
+    let n = p.pictures.len()
+    for i in 0..p.pictures.len() { if p.pictures[i].file == made.file && p.pictures[i].at == made.at && p.pictures[i].format == made.format { n = i } }
+    if n == p.pictures.len() {
+        p.pictures.push(move made)
+        p.bindings.push("@group(1) @binding($n) var picture$n: texture_2d_array<f32>;\n")
+    }
+    .Some("textureSample(picture$n, smooth_, ${uv_of(t)}, 0)")
+}
+/// Where in the picture, after any shift, turn and scale of its own.
+priv fn uv_of(t: ModelPicture) -> str {
+    let set = t.texCoord
+    let shift = if t.extensions is .Some(e) { e.KHR_texture_transform } else { Option<ModelShift>.None }
+    if shift is .Some(q) { if q.texCoord is .Some(c) { set = c } }
+    let uv = if set == 1 { "s.uv2" } else { "s.uv" }
+    let q = if shift is .Some(q) { q } else { return uv }
+    let (sin, cos) = std.f32.sin_cos(q.rotation)
+    let sx = if q.scale.len() == 2 { q.scale[0] } else { 1.0f32 }
+    let sy = if q.scale.len() == 2 { q.scale[1] } else { 1.0f32 }
+    let ox = if q.offset.len() == 2 { q.offset[0] } else { 0.0f32 }
+    let oy = if q.offset.len() == 2 { q.offset[1] } else { 0.0f32 }
+    "(mat2x2f(${cos * sx}, ${0.0 - sin * sx}, ${sin * sy}, ${cos * sy}) * $uv + vec2f($ox, $oy))"
+}
+
+/// A normal from a picture, without tangents in the file: which way u and v grow over the surface is seen from the neighbouring pixels.
+priv const NORMAL_FROM: str = r#"
+fn normal_from(s: Spot, uv: vec2f, m: vec3f) -> vec3f {
+    let a = dpdx(s.lp); let b = dpdy(s.lp); let c = dpdx(uv); let d = dpdy(uv); let x = cross(b, s.ln); let y = cross(s.ln, a);
+    let t = x * c.x + y * d.x; let w = x * c.y + y * d.y; let l = max(dot(t, t), dot(w, w)); if (l <= 0.0) { return s.ln; }
+    let f = inverseSqrt(l) * sign(dot(a, x)); return normalize((t * m.x - w * m.y) * f + s.ln * m.z);
+}
+"#
+
+/// The standard material of a glTF file. The copy's first three numbers tint it: 1, 1, 1 leaves it as it is.
+priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
+    let w = Painter { pictures: [], bindings: "" }
+    let base: Vec<f32> = [1.0, 1.0, 1.0, 1.0]
+    let metal: f32 = 1.0
+    let rough: f32 = 1.0
+    let colour = Option<str>.None
+    let both = Option<str>.None
+    if p.pbrMetallicRoughness is .Some(q) {
+        if q.baseColorFactor.len() == 4 { base = q.baseColorFactor.clone() }
+        metal = q.metallicFactor
+        rough = q.roughnessFactor
+        colour = w.look(d, q.baseColorTexture, url, data, true)
+        both = w.look(d, q.metallicRoughnessTexture, url, data, false)
+    }
+    let more = p.extensions ?? ModelPaintMore { KHR_materials_unlit: .None, KHR_materials_emissive_strength: .None, KHR_materials_ior: .None, KHR_materials_specular: .None, KHR_materials_transmission: .None }
+    let through = if more.KHR_materials_transmission is .Some(q) { q.transmissionFactor } else { 0.0f32 }
+    let shine: f32 = 0.04
+    if more.KHR_materials_ior is .Some(q) { shine = ((q.ior - 1.0) / (q.ior + 1.0)) * ((q.ior - 1.0) / (q.ior + 1.0)) }
+    if more.KHR_materials_specular is .Some(q) { shine *= q.specularFactor }
+    let strong = if more.KHR_materials_emissive_strength is .Some(q) { q.emissiveStrength } else { 1.0f32 }
+    let how = if p.alphaMode == "MASK" { Cover.Cut } else if p.alphaMode == "BLEND" || through > 0.0 { Cover.Glass } else { Cover.Solid }
+    let o = "fn base_of(s: Spot) -> vec4f { return vec4f(${base[0]}, ${base[1]}, ${base[2]}, ${base[3]}) * s.tint * vec4f(s.own.rgb, 1.0)${if colour is .Some(c) { " * $c" } else { "" }}; }\n"
+    o.push("fn surface(s: Spot) -> Skin {\n    let base = base_of(s);")
+    if more.KHR_materials_unlit is .Some(_) { o.push(" return Skin(vec3f(0.0), s.ln, 1.0, 0.0, 0.0, 0.0, base.rgb);\n}\n") } else {
+        o.push(" var n = s.ln; var rough = $rough; var metal = $metal; var open_ = 1.0; var glow = vec3f(0.0);\n")
+        if both is .Some(c) { o.push("    let both = $c; rough *= both.g; metal *= both.b;\n") }
+        if w.look(d, p.normalTexture, url, data, false) is .Some(c) {
+            if p.normalTexture is .Some(t) { o.push("    n = normal_from(s, ${uv_of(t)}, ($c.xyz * 2.0 - 1.0) * vec3f(${t.scale}, ${t.scale}, 1.0));\n") }
+        }
+        if w.look(d, p.occlusionTexture, url, data, false) is .Some(c) {
+            if p.occlusionTexture is .Some(t) { o.push("    open_ = 1.0 + ${t.strength} * ($c.r - 1.0);\n") }
+        }
+        let e = p.emissiveFactor.view_of()
+        if e.len() == 3 && e[0] + e[1] + e[2] > 0.0 {
+            let lit = w.look(d, p.emissiveTexture, url, data, true)
+            o.push("    glow = vec3f(${e[0] * strong}, ${e[1] * strong}, ${e[2] * strong})${if lit is .Some(c) { " * $c.rgb" } else { "" }};\n")
+        }
+        o.push("    return Skin(base.rgb, n, rough, metal, open_, $shine, glow);\n}\n")
+    }
+    if how == .Cut { o.push("fn cover(s: Spot) -> f32 { return base_of(s).a + 0.5 - ${p.alphaCutoff}; }\n") }
+    if how == .Glass { o.push("fn cover(s: Spot) -> f32 { return base_of(s).a * ${1.0 - through}; }\n") }
+    let bumps = if o.contains("normal_from(") { NORMAL_FROM } else { "" }
+    let wgsl = "${w.bindings}$bumps$o"
+    Paint { material: Material { wgsl, numbers: [], pictures: std.mem.take(mut w.pictures), sent: false }, sheer: Sheer { how, both: p.doubleSided } }
+}
+
+// ---- in a scene ----
+
+/// A model in a scene: which crowds its parts are copies in. Every copy of the model has `each[k]` copies in crowd k.
+pub struct Placed { pub crowds: Vec<u64>, priv each: Vec<u64>, priv parts: Vec<PlacedPart>, pub copies: u64 }
+@derive(Copy)
+priv struct PlacedPart { crowd: u64, nth: u64, at: Inst }
+
+/// Room for so many copies of a whole model. Parts that share a shape and a material are one draw, however many copies there are.
+pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shades: bool) -> Placed {
+    // a shape without places in pictures cannot ask for them
+    let wrapped: Vec<bool> = Vec.filled(m.paints.len(), false)
+    for q in m.parts { if m.meshes[q.mesh].wraps.len() > 0 { wrapped[q.paint] = true } }
+    for q in m.parts {
+        if wrapped[q.paint] && m.meshes[q.mesh].wraps.len() == 0 { m.meshes[q.mesh].wraps = Vec.filled(m.meshes[q.mesh].verts.len(), Wrap.at(0.0, 0.0)) }
+    }
+    // and one whose corners carry no colours of their own is spared them
+    let tinted: Vec<bool> = Vec.filled(m.paints.len(), false)
+    for q in m.parts { for w in m.meshes[q.mesh].wraps.view_of() { if w.tint != 0xffff_ffff { tinted[q.paint] = true } } }
+    let first = s.meshes.len()
+    for i in 0..m.meshes.len() {
+        s.meshes.push(Mesh { verts: std.mem.take(mut m.meshes[i].verts), order: std.mem.take(mut m.meshes[i].order), round: true, radius: m.meshes[i].radius, sent: false, wraps: std.mem.take(mut m.meshes[i].wraps) })
+    }
+    let paints: Vec<u64> = []
+    for i in 0..m.paints.len() {
+        let q = Material { wgsl: if tinted[i] { m.paints[i].material.wgsl.clone() } else { std.text.replace(m.paints[i].material.wgsl, " * s.tint", "") }, numbers: [], pictures: std.mem.take(mut m.paints[i].material.pictures), sent: false }
+        paints.push(s.sheer_material(move q, m.paints[i].sheer.how, m.paints[i].sheer.both))
+    }
+    let p = Placed { crowds: [], each: [], parts: [], copies: 0 }
+    let made: Vec<(u64, u64)> = []
+    for q in m.parts {
+        let k = made.len()
+        for i in 0..made.len() { if made[i].0 == q.mesh && made[i].1 == q.paint { k = i } }
+        if k == made.len() {
+            made.push((q.mesh, q.paint))
+            p.each.push(0)
+        }
+        p.parts.push(PlacedPart { crowd: k, nth: p.each[k], at: q.at })
+        p.each[k] += 1
+    }
+    for k in 0..made.len() { p.crowds.push(s.crowd(first + made[k].0, paints[made[k].1], room * p.each[k], motion, shades)) }
+    p
+}
+
+/// Where a part goes when the whole stands at q.
+priv fn Inst.with(q: Inst, part: Inst) -> Inst {
+    let p = q.turn.rot(v3(part.x, part.y, part.z).mul(q.scale))
+    Inst { x: q.x + p.x, y: q.y + p.y, z: q.z + p.z, scale: q.scale * part.scale, turn: q.turn.after(part.turn), a: q.a, b: q.b, c: q.c, d: q.d }
+}
+/// Puts a copy of the model down and returns its number. The first three numbers of q tint it; 1, 1, 1 leaves it as it is.
+pub fn Placed.stand(mut p: Placed, mut s: Scene, q: Inst) -> u64 {
+    for t in p.parts.view_of() { s.crowds[p.crowds[t.crowd]].list.push(q.with(t.at)) }
+    p.copies += 1
+    p.copies - 1
+}
+/// Moves a copy that stands already. Only for crowds that are `.Moving`.
+pub fn Placed.shift(p: Placed, mut s: Scene, copy: u64, q: Inst) requires copy < p.copies {
+    for t in p.parts.view_of() { s.crowds[p.crowds[t.crowd]].list[copy * p.each[t.crowd] + t.nth] = q.with(t.at) }
+}

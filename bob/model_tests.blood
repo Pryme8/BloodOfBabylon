@@ -1,0 +1,92 @@
+namespace bob
+
+/// A file in one piece out of its text and its numbers.
+priv fn packed(text: str, numbers: [f32]) -> Vec<u8> {
+    let t: Vec<u8> = copied(std.bytes.of_str(text))
+    while t.len() % 4 != 0 { t.push(32) }
+    let o: Vec<u8> = []
+    for v in [0x46546c67u32, 2, (28 + t.len() + numbers.len() * 4).to_u32(), t.len().to_u32(), 0x4e4f534a] { four(mut o, v) }
+    for b in t { o.push(b) }
+    four(mut o, (numbers.len() * 4).to_u32())
+    four(mut o, 0x4e4942)
+    for v in numbers { four(mut o, v.to_bits()) }
+    o
+}
+/// One triangle that looks along the file's +z, with normals and places in a picture. nodes, more: the rest of the text.
+priv fn one_face(nodes: str, more: str, normals: bool) -> Vec<u8> {
+    let numbers: Vec<f32> = [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.5, 1.0, 0.0, 0.25]
+    let has = if normals { ",\"NORMAL\":1" } else { "" }
+    packed("{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[$nodes],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":2$has},\"material\":0}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24}]$more}", numbers)
+}
+priv const BARE: str = ",\"materials\":[{}]"
+
+/// Every corner's normal agrees with the way its face goes round.
+priv fn faces_out(m: Mesh) -> bool {
+    for t in 0..m.order.len() / 3 {
+        let p = [m.verts[m.order[t * 3].to_u64()], m.verts[m.order[t * 3 + 1].to_u64()], m.verts[m.order[t * 3 + 2].to_u64()]]
+        let n = place_of(p[1]).sub(place_of(p[0])).cross(place_of(p[2]).sub(place_of(p[0]))).unit()
+        for v in p { if n.dot(v3(v.nx, v.ny, v.nz)) < 0.99 { return false } }
+    }
+    true
+}
+
+test "a shape looks the way its normals say, plain, stretched, mirrored and without normals" {
+    for node in ["{\"mesh\":0}", "{\"mesh\":0,\"scale\":[2,3,0.5],\"rotation\":[0,0.6,0,0.8]}", "{\"mesh\":0,\"scale\":[-1,1,1]}", "{\"mesh\":0,\"scale\":[-2,1,-3]}"] {
+        for normals in [true, false] {
+            let m = Model.read(one_face(node, BARE, normals), "a.glb")?
+            assert m.meshes.len() == 1 && m.parts.len() == 1
+            assert faces_out(m.meshes[0])
+        }
+    }
+    // the file's +z is -z here
+    let m = Model.read(one_face("{\"mesh\":0}", BARE, true), "a.glb")?
+    assert m.meshes[0].verts[0].nz < -0.99 && close_to(m.low, v3(0.0, 0.0, 0.0)) && close_to(m.high, v3(2.0, 2.0, 0.0))
+    // moved to its middle, and the part says where that was
+    assert m.parts[0].at.x == 1.0 && m.parts[0].at.y == 1.0
+}
+
+test "nodes hang on nodes, and one shape in two places is one mesh" {
+    let nodes = "{\"children\":[1,2],\"translation\":[10,0,0],\"scale\":[2,2,2]},{\"mesh\":0,\"translation\":[0,0,5]},{\"mesh\":0,\"rotation\":[0,1,0,0]}"
+    let m = Model.read(one_face(nodes, BARE, true), "a.glb")?
+    assert m.meshes.len() == 1 && m.parts.len() == 2
+    for q in m.parts { assert std.f32.abs(q.at.scale - 2.0) < 0.001 }
+    // the first at 10 and 5 twice over, z mirrored; the second turned half round, so it lies on the other side of 10
+    let s = Scene.new()
+    let p = s.model(m.clone(), 3, .Moving, true)
+    assert p.crowds.len() == 1 && s.crowds[p.crowds[0]].room == 6
+    for x in [0.0f32, 100.0] { let _ = p.stand(mut s, Inst { x, y: 0.0, z: 0.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.0 }) }
+    let list = s.crowds[p.crowds[0]].list.clone()
+    assert list.len() == 4
+    let xs = [list[0].x, list[1].x]
+    assert std.f32.abs(std.f32.max(xs[0], xs[1]) - 12.0) < 0.001 && std.f32.abs(std.f32.min(xs[0], xs[1]) - 8.0) < 0.001
+    p.shift(mut s, 1, Inst { x: 200.0, y: 0.0, z: 0.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.0 })
+    assert s.crowds[p.crowds[0]].list[2].x > 190.0 && s.crowds[p.crowds[0]].list[0].x < 20.0
+}
+
+test "a material asks only for the pictures it has, each once" {
+    let more = ",\"materials\":[{\"alphaMode\":\"MASK\",\"alphaCutoff\":0.3,\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},\"metallicRoughnessTexture\":{\"index\":1},\"roughnessFactor\":0.5},\"occlusionTexture\":{\"index\":1,\"texCoord\":1},\"normalTexture\":{\"index\":2,\"extensions\":{\"KHR_texture_transform\":{\"scale\":[2,2]}}},\"emissiveFactor\":[1,0,0],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":4}}}],\"textures\":[{\"source\":0},{\"source\":1},{\"source\":2}],\"images\":[{\"bufferView\":0,\"mimeType\":\"image/png\"},{\"bufferView\":1,\"mimeType\":\"image/png\"},{\"uri\":\"bumps.png\"}]"
+    let m = Model.read(one_face("{\"mesh\":0}", more, true), "models/a.glb")?
+    let q = m.paints[0].material.clone()
+    assert m.paints[0].sheer.how == .Cut && m.paints[0].sheer.both
+    assert q.pictures.len() == 3 && q.pictures[0].format == "image-srgb" && q.pictures[1].format == "image"
+    assert q.pictures[0].file == "models/a.glb" && q.pictures[0].size == 36 && q.pictures[2].file == "models/bumps.png" && q.pictures[2].size == 0
+    for word in ["s.uv2, 0).r", "normal_from(s, (mat2x2f(2", "glow = vec3f(4", "+ 0.5 - 0.3"] { assert q.wgsl.contains(word) }
+    assert !q.wgsl.contains("picture3")
+}
+
+test "a shape without pictures or colours of its own sends no wraps, and a wrapped one tells the browser" {
+    let s = Scene.new()
+    let p = s.model(Model.read(one_face("{\"mesh\":0}", BARE, true), "a.glb")?, 1, .Still, true)
+    let c = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), s.material(plain()), 1, .Still, true)
+    let text = s.start().to_str() ?? ""
+    assert text.contains("\"sheer\":[8,0]") && !text.contains("s.tint = i.tint")
+    assert p.crowds[0] == 0 && c == 1
+}
+
+test "halves and turns" {
+    for (v, h) in [(0.0f32, 0u32), (1.0, 0x3c00), (-2.0, 0xc000), (0.5, 0x3800), (65504.0, 0x7bff), (1.0e9, 0x7bff)] { assert half(v) == h }
+    for q in [NO_TURN, yaw(3.0), about(v3(0.6, 0.0, 0.8), 2.5), about(v3(0.0, 0.6, 0.8), -3.1), about(v3(1.0, 0.0, 0.0), 3.14)] {
+        let r = turn_of(q.rot(v3(1.0, 0.0, 0.0)), q.rot(v3(0.0, 1.0, 0.0)), q.rot(v3(0.0, 0.0, 1.0)))
+        assert close_to(r.rot(v3(1.0, 2.0, 3.0)), q.rot(v3(1.0, 2.0, 3.0)))
+    }
+}

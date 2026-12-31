@@ -1,0 +1,42 @@
+/// Shapes that carry places in a picture: one more stream of numbers beside the corners, sent and read only where a shape has it.
+namespace bob
+
+/// What one corner carries. u, v: its place in a picture, v down. tint: a colour, four bytes, red lowest. second: another place in a picture, two halves.
+@repr(C)
+@derive(Copy)
+pub struct Wrap { pub u: f32, pub v: f32, pub tint: u32, pub second: u32 }
+pub fn Wrap.at(u: f32, v: f32) -> Wrap { Wrap { u, v, tint: 0xffff_ffff, second: half(u) | (half(v) << 16) } }
+
+/// The 16 bit float nearest to a number, towards zero. Too small is 0, too large the largest there is.
+pub fn half(v: f32) -> u32 {
+    let b = v.to_bits()
+    let sign = (b >> 16) & 0x8000
+    let power = ((b >> 23) & 255).to_i32() - 112
+    if power <= 0 { return sign }
+    if power >= 31 { return sign | 0x7bff }
+    sign | (power.to_u32() << 10) | ((b >> 13) & 0x3ff)
+}
+
+/// A shape whose corners are already shared, as model files have them: no two faces need different numbers from one corner, so nothing is looked for.
+/// order: three corners a triangle, clockwise seen from outside. wraps: one a corner, or none at all.
+pub fn Scene.shape(mut s: Scene, move verts: Vec<Vertex>, move order: Vec<u32>, move wraps: Vec<Wrap>) -> u64 requires wraps.len() == 0 || wraps.len() == verts.len() {
+    let r: f32 = 0.0
+    for v in verts.view_of() { r = std.f32.max(r, v3(v.x, v.y, v.z).size()) }
+    s.meshes.push(Mesh { verts, order, round: true, radius: r, sent: false, wraps })
+    s.meshes.len() - 1
+}
+
+// ---- shaders ----
+
+/// What Out carries on for a surface that asks for it: `s.uv`, `s.tint`, `s.uv2`.
+priv fn wrap_out(wgsl: str) -> str { ", @location(8) uv: vec2f${if wgsl.contains("s.tint") { ", @location(9) tint: vec4f" } else { "" }}${if wgsl.contains("s.uv2") { ", @location(10) uv2: vec2f" } else { "" }}" }
+
+/// A whole shader made to read the extra stream and hand it on.
+priv fn wrapped(code: str, wgsl: str) -> str {
+    let tint = wgsl.contains("s.tint")
+    let second = wgsl.contains("s.uv2")
+    let o = std.text.replace(code, "@location(4) own: vec4f }", "@location(4) own: vec4f, @location(9) uv: vec2f, @location(10) tint: vec4f, @location(11) uv2: vec2f }")
+    o = std.text.replace(o, "keep(i, &o);", "keep(i, &o); o.uv = i.uv;${if tint { " o.tint = i.tint;" } else { "" }}${if second { " o.uv2 = i.uv2;" } else { "" }}")
+    o = std.text.replace(o, "foot: f32, at: vec2f }", "foot: f32, at: vec2f, uv: vec2f, tint: vec4f, uv2: vec2f }")
+    std.text.replace(o, "s.own = i.own;", "s.own = i.own; s.uv = i.uv;${if tint { " s.tint = i.tint;" } else { "" }}${if second { " s.uv2 = i.uv2;" } else { "" }}")
+}

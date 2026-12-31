@@ -10,7 +10,7 @@ endorsed by the Babylon.js team.
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
 What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, glass and cut-outs, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
-the materials and pictures of model files, light from pictures, shadows of lamps, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
+light from pictures, shadows of lamps, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
@@ -166,6 +166,20 @@ Every copy is in the middle of its own move, at its own speed, and fades from on
 **Limits:** bones turn and shift but do not stretch, 256 at most. Moves are not mixed by body part, so nobody reloads while running unless there is a move for it. Bounced light reaches the figures but they give none. Feet do not feel for uneven ground.
 
 See `?battle=moves` and `?battle=people`. The figures are made from nothing in `demo/people.blood`.
+
+## Models
+
+```blood
+let m = bob.Model.read(file, "house.glb")?                    // the file's bytes, and where the page fetches it
+let houses = scene.model(move m, 100, .Still, true)           // room for a hundred, before start()
+let first = houses.stand(mut scene, bob.Inst { .. })          // `shift` moves one, for crowds that are .Moving
+```
+
+`Model` (`bob/model.blood`) reads glTF 2.0 files in one piece: shapes, nodes, materials with their pictures (PNG, JPEG, WebP), normal maps without tangents, cut-outs and glass, colours on corners, lamps. Every
+material becomes a shader of its own with its numbers written into it, and parts that share shape and material are one draw, however many copies stand. Places in pictures travel in a stream of their own that only shapes with pictures have.
+A hundred copies of a small house of 141,802 triangles, 12.6 million triangles in view, with four shadow squares: 4.1 ms on the graphics card, 2.3 of them for shadows, and 0.2 ms in Blood. Try `demo/index.html?model=your.glb`.
+
+**Limits:** no Draco or KTX2, no morphs, no separate `.bin`, pictures always repeat past their edges. Figures on a skin stand as they rest; `Gltf` has their moves. `left_out` says how many shapes were not read.
 
 ## Glass, cut-outs and both sides of a face
 
