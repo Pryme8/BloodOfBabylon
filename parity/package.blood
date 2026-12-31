@@ -1,0 +1,6 @@
+Package {
+    name: "parity"
+    version: "0.1.0"
+    entry: "parity.main"
+    caps: [.Env, .Fs, .Stdio]
+}

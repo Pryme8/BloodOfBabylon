@@ -1,5 +1,8 @@
 namespace bob
 
+/// One at a time, from the standard library.
+priv fn ref_sin_cos(a: f32) -> (f32, f32) { (std.f32.sin(a), std.f32.cos(a)) }
+
 test "four sines at once match one at a time" {
     let worst: f32 = 0.0
     for i in 0u64..4000 {
@@ -7,8 +10,8 @@ test "four sines at once match one at a time" {
         let v = [a, a + 0.02, a + 0.05, a + 0.07]
         let (s, c) = sin_cos4(std.simd.f32x4.from_array(v))
         for k in 0u64..4 {
-            worst = std.f32.max(worst, (s.lane(k) - std.f32.sin(v[k])).abs())
-            worst = std.f32.max(worst, (c.lane(k) - std.f32.cos(v[k])).abs())
+            let (rs, rc) = ref_sin_cos(v[k])
+            worst = std.f32.max(worst, std.f32.max((s.lane(k) - rs).abs(), (c.lane(k) - rc).abs()))
         }
     }
     assert worst < 0.00004

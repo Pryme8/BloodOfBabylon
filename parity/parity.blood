@@ -1,0 +1,61 @@
+/// Holds PARITY.md against Babylon Lite's own list of features, and says where Lite has moved and this engine has not answered yet.
+namespace parity
+
+/// One line of a table: the heading it stands under, the feature, and what its second and third columns say.
+pub struct Row { pub part: str, pub name: str, pub lite: str, pub ours: str }
+
+/// What differs. fresh: only Lite's list has it. moved: Lite's standing changed since it was written down, with the new one. gone: Lite dropped it.
+pub struct Drift { pub fresh: Vec<str>, pub moved: Vec<str>, pub gone: Vec<str> }
+
+pub fn Drift.is_empty(d: Drift) -> bool { d.fresh.len() + d.moved.len() + d.gone.len() == 0 }
+
+/// Every feature line of a page of Markdown tables. Head lines, rules and the legend are left out.
+pub fn rows(page: str) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let part = ""
+    for line in std.text.split(page, "\n") {
+        let line = line.trim()
+        if line.starts_with("## ") {
+            part = std.text.replace(line, "## ", "")
+            continue
+        }
+        if !line.starts_with("|") || part == "Legend" { continue }
+        let cells = std.text.split(line, "|")
+        if cells.len() < 5 { continue }
+        let name = std.text.replace(cells[1].trim(), "★ ", "")
+        if name == "Feature" || name.starts_with("-") || name.starts_with(":") { continue }
+        out.push(Row { part: part.clone(), name, lite: cells[2].trim(), ours: cells[3].trim() })
+    }
+    out
+}
+
+/// ledger: PARITY.md. lite: Babylon Lite's docs/lite/02-feature-comparison.md.
+pub fn compare(ledger: [Row], lite: [Row]) -> Drift {
+    let known: Map<str, str> = Map.new()
+    for r in ledger { known.insert("${r.part}: ${r.name}", r.lite.clone()) }
+    let there: Map<str, bool> = Map.new()
+    let d = Drift { fresh: [], moved: [], gone: [] }
+    for r in lite {
+        let key = "${r.part}: ${r.name}"
+        if known.get_view(key) is .Some(was) {
+            if was != r.lite { d.moved.push("$key: was $was, now ${r.lite}") }
+        } else { d.fresh.push("$key (${r.lite})") }
+        there.insert(move key, true)
+    }
+    for r in ledger {
+        let key = "${r.part}: ${r.name}"
+        if !there.contains(key) { d.gone.push(move key) }
+    }
+    d
+}
+
+/// How many features Lite has, whole or in part, and how many of those stand here whole, in part, not yet, and never.
+pub fn tally(ledger: [Row]) -> [u64; 5] {
+    let n: [u64; 5] = [0; 5]
+    for r in ledger {
+        if r.lite != "✅" && r.lite != "⚡" { continue }
+        n[0] += 1
+        n[if r.ours == "✅" { 1u64 } else if r.ours == "⚡" { 2 } else if r.ours == "🚫" { 4 } else { 3 }] += 1
+    }
+    n
+}

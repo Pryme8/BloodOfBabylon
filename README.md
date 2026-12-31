@@ -9,13 +9,14 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: flat and smooth shapes, one sun with shadows near and far, soft shadows in corners, bounced light, sky and haze, crowds of instances, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
-more lights, animation, transparency, loading of model files, and much else Babylon.js has had for years.
+What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
+transparency, the materials and pictures of model files, light from pictures, shadows of lamps, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
 - `web/bob.js` is a small player. It makes what Blood asks for and plays back the list of commands Blood writes each frame.
 - `demo/` shows flat and smooth shapes side by side, and a field of balls with levels of detail.
+- `parity/` tells when Babylon Lite has moved and [PARITY.md](PARITY.md) has not: `bash parity.sh ../Babylon-Lite`.
 - `race/` draws one scene with this engine and the same scene with Babylon.js and Babylon Lite, and times them all.
 
 Blood runs as WebAssembly on one thread in the browser.
@@ -166,6 +167,26 @@ Every copy is in the middle of its own move, at its own speed, and fades from on
 
 See `?battle=moves` and `?battle=people`. The figures are made from nothing in `demo/people.blood`.
 
+## Lamps and spotlights
+
+```
+scene.lights.room = 256                                       // before start(); up to 1024, 0 for none
+scene.lights.list.push(bob.Light.lamp(at, colour, 5.0))       // reaches five metres
+scene.lights.list.push(bob.Light.spot(at, way, colour, 9.0, 0.5, 0.9))
+```
+
+The list may be as long as you like and change every frame. Blood throws out what reaches nothing in view, cuts the picture into 32 by 18 tiles and the way ahead into 64 slices, and a pixel only looks at the lights its tile and slice have in common.
+
+**Cost:** 4,000 lights in the list, the nearest 1,024 of those in view drawn, a third of them spotlights that turn: 0.52 ms for the whole picture on the graphics card and 0.8 ms in Blood, at 1280 x 720 on our one test machine with other programs running. Without `room` nothing is added to any shader.
+
+**Limits:** they throw no shadows and give no bounced light. When more are in view than there is room for, the farthest go dark.
+
+See `?lights=night&n=4000`.
+
+## Looking round, and what lies under the pointer
+
+`Orbit` (`bob/orbit.blood`) goes round a place: `drag`, `zoom`, `pan`, `fit` to a ball, and `step` puts the camera there, along the same path at any frame rate. `scene.first(eye, camera.through(x, y, wide), far)` gives the first face under a place in the picture: which copy, which triangle, how far. Among the 4,000 things of the scene above that takes 25 microseconds. It does not see moving bodies; `Targets` does.
+
 ## Hits, and walls that break
 ![A wall bursting under a shell, its stones in the air, and what is left of the yard](pictures/walls.jpg)
 
@@ -264,7 +285,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones, `?battle=walls` for walls that break), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones, `?battle=walls` for walls that break, `?lights=night` for lamps), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

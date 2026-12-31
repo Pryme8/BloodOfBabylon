@@ -1,0 +1,19 @@
+namespace parity
+
+priv const LITE: str = "## Legend\n| Symbol | Meaning | |\n| ✅ | Supported | |\n## Lights\n| Feature | Lite | BJS | Notes |\n| ------- | :--: | :-: | ----- |\n| ★ Point Light | ✅ | ✅ | |\n| Area Lights | ⚡ | ✅ | some |\n"
+
+test "a page of tables gives its features and nothing else" {
+    let r = rows(LITE)
+    assert r.len() == 2
+    assert r[0].part == "Lights" && r[0].name == "Point Light" && r[0].lite == "✅"
+    assert r[1].name == "Area Lights" && r[1].lite == "⚡"
+}
+
+test "what Lite adds, changes or drops shows" {
+    let same = rows("## Lights\r\n| Point Light | ✅ | ✅ | |\r\n| Area Lights | ⚡ | — | |\r\n")
+    assert compare(same, rows(LITE)).is_empty()
+    let old = rows("## Lights\n| Point Light | — | ✅ | |\n| Glow Worms | ✅ | — | |\n")
+    let d = compare(old, rows(LITE))
+    assert d.fresh.len() == 1 && d.moved.len() == 1 && d.gone.len() == 1
+    assert tally(same) == [2, 1, 0, 1, 0]
+}

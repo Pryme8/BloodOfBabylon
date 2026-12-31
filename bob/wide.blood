@@ -1,3 +1,6 @@
+// Kernel: sin_cos4 works out four sines and cosines at once with SIMD, by folding each angle into a quarter turn and a short polynomial.
+// Reference: bob/wide_tests.blood#ref_sin_cos
+// Test: bob/wide_tests.blood#four sines at once match one at a time
 /// Sums done four at a time. WebAssembly has registers for this; JavaScript does not get to use them.
 namespace bob
 

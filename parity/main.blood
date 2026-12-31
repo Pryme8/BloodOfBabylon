@@ -1,0 +1,22 @@
+/// `blood run parity -- PARITY.md <Lite's feature page>`: prints the standing and what moved. Ends with 1 if anything did. parity.sh fetches the page.
+namespace parity
+
+@derive(Copy)
+pub enum Error { Usage, Drifted }
+
+pub fn main() fails { std.sys.IoError, std.Malformed, Error } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        if a.len() != 2 { fail .Usage }
+        let ledger = rows(std.sys.Fs.read_text(a[0])?)
+        let d = compare(ledger, rows(std.sys.Fs.read_text(a[1])?))
+        let n = tally(ledger)
+        std.sys.Stdio.write_out("Babylon Lite has ${n[0]} features. Here: ${n[1]} whole, ${n[2]} in part, ${n[3]} not yet, ${n[4]} left out on purpose.\n")?
+        for (title, list) in [("New in Lite", d.fresh.view_of()), ("Moved in Lite", d.moved.view_of()), ("Gone from Lite", d.gone.view_of())] {
+            if list.len() > 0 { std.sys.Stdio.write_out("\n$title:\n")? }
+            for l in list { std.sys.Stdio.write_out("  $l\n")? }
+        }
+        if !d.is_empty() { fail .Drifted }
+        std.sys.Stdio.write_out("PARITY.md is up to date with Lite.\n")?
+    }
+}

@@ -1,0 +1,313 @@
+# Where we stand next to Babylon Lite
+
+Babylon Lite as of `83ecf81c`, 2026-12-24. ✅ whole, ⚡ in part, — not yet, 🚫 left out on purpose. The Lite column is Lite's own word for it, copied from its
+[feature page](https://github.com/BabylonJS/Babylon-Lite/blob/master/docs/lite/02-feature-comparison.md); the `bob` column is ours.
+
+`bash parity.sh` fetches Lite's page and fails when Lite has added, changed or dropped something this page does not know of. Whoever answers it adds the line
+here, with an honest mark, and moves the commit above.
+
+## How we follow
+
+1. **Speed decides.** A feature comes over when it can be drawn at least as fast as Lite draws it. We take what it does, not how it does it.
+2. **Off means free.** What a scene does not ask for adds no shader code, no buffer and no command.
+3. **Measured, not felt.** Every feature says in the README what it costs, and the race must not get slower.
+
+## Next, in this order
+
+1. **Glass and cut-outs**: alpha blend, alpha test, both sides of a face. Nothing else stops as many scenes from coming over.
+2. **glTF materials and pictures**: colour, metal and roughness, normals, glow; then images as the browser reads them, not only packed files.
+3. **Light from a picture** (.env, .hdr), with the shine of the surroundings.
+4. **Shadows of lamps and spotlights**, in one shared picture, only for lights that ask for one.
+5. **Morph targets, and moves mixed by part of the body.**
+6. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
+7. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
+
+Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaking walls, weapon fire for tens of thousands. Lite's sound is not on its page; ours is in `bob/sound.blood`.
+
+## Rendering API
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| WebGPU | ✅ | ✅ |  |
+| WebGL 2.0 | 🚫 | 🚫 | WebGPU only, as Lite |
+| WebGL 1.0 | 🚫 | 🚫 | WebGPU only, as Lite |
+| 4× MSAA | ✅ | ✅ |  |
+| Depth / Stencil Buffer | ✅ | ⚡ | depth only |
+| HDR Rendering | ✅ | ✅ | rg11b10ufloat where the card can draw to it |
+| Tone Mapping | ✅ | ✅ |  |
+| Exposure / Contrast | ✅ | ⚡ | `air.exposure`; no contrast |
+| Canvas Resize Handling | ✅ | ✅ |  |
+| Draw Call Counting | ✅ | ⚡ | `drawn`, `triangles` and the count of commands |
+| EffectRenderer / EffectWrapper | ✅ | — |  |
+| Fullscreen Effect Passes | ✅ | — |  |
+| Effect RenderTarget Output | ✅ | — |  |
+| Effect Texture Bindings | ✅ | — |  |
+| Frame-Graph RTT Material Override | ✅ | — |  |
+
+## Materials
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| PBR Metallic-Roughness | ✅ | ✅ | the same GGX shading; what a surface is made of comes from its own WGSL |
+| PBR Specular-Glossiness | ✅ | — |  |
+| Standard Material (Blinn-Phong) | ✅ | — |  |
+| Mesh Vertex Colors | ✅ | ⚡ | a colour for each copy, a part and an id for each corner |
+| Background Material | ✅ | — |  |
+| Normal Mapping | ✅ | ⚡ | `Skin.n`, worked out in the material |
+| Emissive Textures | ✅ | ⚡ | `Skin.glow`, from the material |
+| Occlusion (AO) Maps | ✅ | ⚡ | `Skin.open_`, from the material |
+| Metallic Reflectance Map | ✅ | — |  |
+| Specular Anti-Aliasing | ✅ | — |  |
+| Alpha Blend / Alpha Test | ✅ | — |  |
+| Double-Sided Rendering | ✅ | — |  |
+| Opacity Textures | ✅ | — |  |
+| Bump / Height Mapping | ✅ | — |  |
+| Lightmap Textures | ✅ | — |  |
+| Ambient Textures | ✅ | — |  |
+| Reflection Textures | ✅ | — |  |
+| UV Scaling / Offset | ✅ | — |  |
+| UV2 Channel | ✅ | — |  |
+| Node Material | ✅ | — |  |
+| Shader Material | ✅ | ✅ | every material is one |
+| Material Plugins | ✅ | — |  |
+| Material Stencil | ✅ | — |  |
+| PBR Clear Coat | ✅ | — |  |
+| PBR Sheen | ✅ | — |  |
+| PBR Anisotropy | ✅ | — |  |
+| PBR Subsurface / Translucency | ✅ | — |  |
+| Material Variants (KHR_materials_variants) | ✅ | — |  |
+| PBR Iridescence | ✅ | — |  |
+| Grid Material | ✅ | ⚡ | a few lines of WGSL; none ready-made |
+
+## Lights
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| Hemispheric Light | ✅ | ✅ | `air.sky` and `air.ground` |
+| Directional Light | ✅ | ⚡ | one, the sun |
+| Point Light | ✅ | ✅ | `Light.lamp` |
+| Spot Light | ✅ | ✅ | `Light.spot` |
+| Multi-Light (N lights) | ✅ | ✅ | up to 1024 in view, by tile and slice, so a pixel pays only for those that reach it |
+| Per-Mesh Light Inclusion | ✅ | — |  |
+| Light Intensity / Color | ✅ | ✅ |  |
+| Area Lights | ✅ | — |  |
+
+## Cameras
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| Arc Rotate Camera | ✅ | ✅ | `Orbit` |
+| Auto-Framing (fitToScene) | ✅ | ⚡ | `Orbit.fit` takes a ball |
+| Free Camera | ✅ | ⚡ | the camera is yours to move; no controls |
+| Geospatial Camera | ✅ | — |  |
+| Orthographic Projection | ✅ | — |  |
+| Follow Camera | — | — |  |
+| Universal Camera | — | — |  |
+| VR / XR Camera | — | — |  |
+| Device Orientation Camera | — | — |  |
+
+## Mesh & Geometry
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| Sphere | ✅ | ✅ | `ball` |
+| Box | ✅ | ✅ | `block` |
+| Torus | ✅ | ✅ | `torus` |
+| Ground Plane | ✅ | ✅ | `Land.flat` |
+| Ground from Heightmap | ✅ | ✅ | `Land`, with levels; from numbers, not from a picture |
+| Thin Instances | ✅ | ✅ | every crowd, culled four planes at a time |
+| Observable Transforms | ✅ | — |  |
+| Transform Hierarchy | ✅ | — |  |
+| Clone Transform Node | ✅ | — |  |
+| Cylinder | ✅ | ✅ | `tube` |
+| Plane | ✅ | ⚡ | a flat `block` |
+| Disc / Ring | ✅ | ✅ | `disc`; no part of a circle |
+| Polyhedra | ✅ | — |  |
+| Ribbon / Tube / Extrude | ✅ | ⚡ | `pipe` |
+| CSG / CSG2 (Boolean Ops) | ✅ | — |  |
+| Instanced Meshes | 🚫 | 🚫 | crowds instead, as Lite |
+
+## Skeleton & Animation
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| Skeletal Animation | ✅ | ✅ | dual quaternions, 40,000 figures |
+| 4-Bone Skinning | ✅ | ✅ |  |
+| 8-Bone Skinning | ✅ | — |  |
+| Morph Targets | ✅ | — |  |
+| Animation Groups | ✅ | ⚡ | `Scene.act`: start, speed, loop |
+| Linear Interpolation | ✅ | ✅ | moves are worked out once, 16 bytes a copy a frame |
+| Step Interpolation | ✅ | — |  |
+| Cubic Spline | ✅ | — |  |
+| Deterministic Seek | ✅ | ✅ | everything follows from the time given |
+| Animation Blending | ✅ | ⚡ | one move into the next; no adding |
+| Animation Masking | ✅ | — |  |
+| Animation Events | — | — |  |
+| Animation Weights | ✅ | — |  |
+| Vertex Animation Textures (VAT) | ✅ | ✅ | all moves are played this way |
+
+## Environment & IBL
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| Babylon .env Files | ✅ | — |  |
+| HDR Panoramas (.hdr) | ✅ | — |  |
+| Image-Based Lighting | ✅ | ⚡ | light from the simulated sky; none from files |
+| BRDF Lookup Table | ✅ | — |  |
+| Spherical Harmonics | ✅ | ⚡ | the sky's light, first order |
+| DDS Cube Skybox | ✅ | — |  |
+| Cubemap Skybox | ✅ | — |  |
+| HDR Skybox | ✅ | — |  |
+| Ground + Skybox Background | ✅ | — |  |
+| Fog (Linear / Exp / Exp²) | ✅ | ⚡ | exponential, thinner with height |
+| Environment Rotation | ✅ | — |  |
+| Environment Skybox Blur | ✅ | — |  |
+| Reflection Probes | — | — |  |
+
+## Shadows
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| ESM Shadows (Directional) | ✅ | — |  |
+| Shadow Map Size Config | ✅ | — | 2048 always |
+| Shadow Bias / Darkness | ✅ | ⚡ | the bias sets itself |
+| Frustum Edge Falloff | ✅ | ✅ |  |
+| PCF Shadows | ✅ | ⚡ | the sun only |
+| Cascaded Shadow Maps | ✅ | ✅ | four, the two widest by turns |
+| Point Light Shadows | ✅ | — |  |
+| Spot Light Shadows | ✅ | — |  |
+| Material-Aware Shadow Depth | ✅ | ⚡ | bodies follow their bones; no holes |
+| Contact Hardening Shadows | — | — |  |
+
+## Loaders
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| glTF 2.0 / GLB | ✅ | ⚡ | shapes, bones and moves; no materials, no morphs |
+| .babylon Format | ✅ | — |  |
+| Environment .env | ✅ | — |  |
+| HDR Panorama .hdr | ✅ | — |  |
+| Skybox Cube Textures | ✅ | — |  |
+| 2D Texture Loading | ✅ | — |  |
+| OBJ / MTL | — | — |  |
+| STL | — | — |  |
+| FBX | — | — |  |
+| KTX1 Compressed Textures | ✅ | ⚡ | packed BC files of its own |
+| KTX2 Textures | ✅ | — |  |
+| Basis Universal (.basis) | ✅ | — |  |
+
+## glTF 2.0 Extensions (Khronos + vendor)
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| KHR_materials_pbrSpecularGlossiness | ✅ | — |  |
+| KHR_materials_variants | ✅ | — |  |
+| KHR_materials_unlit | ✅ | — |  |
+| KHR_materials_clearcoat | ✅ | — |  |
+| KHR_materials_sheen | ✅ | — |  |
+| KHR_materials_anisotropy | ✅ | — |  |
+| KHR_materials_volume | ✅ | — |  |
+| KHR_materials_transmission | ✅ | — |  |
+| KHR_materials_ior | ✅ | — |  |
+| KHR_materials_specular | ✅ | — |  |
+| KHR_materials_iridescence | ✅ | — |  |
+| KHR_materials_emissive_strength | ✅ | — |  |
+| KHR_materials_dispersion | ✅ | — |  |
+| KHR_lights_punctual | ✅ | — |  |
+| KHR_texture_transform | ✅ | — |  |
+| KHR_texture_basisu | ✅ | — |  |
+| KHR_draco_mesh_compression | ✅ | — |  |
+| KHR_mesh_quantization | ✅ | — |  |
+| KHR_animation_pointer | ✅ | — |  |
+| KHR_node_visibility | ✅ | — |  |
+| KHR_audio / KHR_audio_emitter | — | — |  |
+| KHR_xmp_json_ld | ✅ | — |  |
+| EXT_mesh_gpu_instancing | ✅ | — |  |
+| EXT_meshopt_compression | ✅ | — |  |
+| EXT_texture_webp | ✅ | — |  |
+| EXT_texture_avif | — | — |  |
+| EXT_lights_image_based | ⚡ | — |  |
+| MSFT_lod | — | — |  |
+| MSFT_minecraftMesh | — | — |  |
+| MSFT_audio_emitter | — | — |  |
+| ExtrasAsMetadata | ✅ | — |  |
+
+## Textures
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| 2D Textures | ✅ | ⚡ | packed arrays |
+| Cube Textures | ✅ | — |  |
+| Solid Color Textures | ✅ | — |  |
+| GPU Mipmap Generation | ✅ | — |  |
+| sRGB Handling | ✅ | — |  |
+| Sampler Configuration | ✅ | — | one sampler for all |
+| InvertY Control | ✅ | — |  |
+| Procedural Textures | — | — |  |
+| Video Textures | ⚡ | — |  |
+| Dynamic Textures | ✅ | — |  |
+| Render Target Textures | ✅ | — |  |
+| Multi-Render Targets | — | — |  |
+
+## Math Utilities
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| Vec3 / Vec4 | ✅ | ⚡ | `V3` |
+| Mat4 (4×4 Matrix) | ✅ | ⚡ | product, look, perspective, box; no inverse |
+| Quaternion | ✅ | ⚡ | `Turn`; no slerp |
+| Color3 / Color4 | ✅ | ⚡ | `V3` |
+| ObservableVec3 | ✅ | — |  |
+| LH Column-Major Layout | ✅ | ✅ |  |
+| High-Precision / Floating-Origin Matrices | ✅ | — |  |
+
+## Architecture & Developer Experience
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| 100% Tree-Shakable | ✅ | ✅ | what is not called is not compiled; shaders for what is off are not written |
+| Minimal Bundle Size | ✅ | ✅ | see the race |
+| Zero Side Effects | ✅ | ✅ | no capabilities at all: `caps: []` |
+| One-Way Data Ownership | ✅ | ✅ | kept by the compiler |
+| Materials Own Shaders | ✅ | ✅ |  |
+| TypeScript | ✅ | 🚫 | Blood |
+| Vite Native | ✅ | 🚫 | Blood |
+| Familiar BJS-like API | ✅ | ⚡ | the ideas, not the names |
+| Hot Material Swap | ✅ | — |  |
+| Dispose / Cleanup | ✅ | — |  |
+| GPU Frame Timer | ✅ | ✅ | by pass, in `run.stats` |
+| Multi-Canvas / Multi-Scene | ✅ | — |  |
+
+## Advanced Features
+
+| Feature | Lite | bob | Notes |
+| --- | :-: | :-: | --- |
+| Physics Engine | ⚡ | ⚡ | loose blocks and breaking walls; no joints |
+| Particle System | ⚡ | ⚡ | fire, smoke and sparks of `Battle` only |
+| Post-Processing Pipeline | ✅ | ⚡ | film, corners, glare |
+| GUI (2D / 3D UI) | — | — |  |
+| Sprites / SpriteManager | ⚡ | — |  |
+| Gaussian Splatting | ✅ | — |  |
+| Octree / Frustum Culling | ⚡ | ✅ | all copies, every frame, in Blood; also for each shadow square |
+| Level of Detail (LOD) | ⚡ | ✅ | any count of levels, without a pop |
+| Ray Casting / Picking | ✅ | ⚡ | `Scene.first`; not bodies |
+| WebXR / VR / AR | ⚡ | — |  |
+| Glow / Highlight Layer | ⚡ | ⚡ | glare, with `battle.on` |
+| Screen-Space Reflections | ⚡ | — |  |
+| SSAO | ✅ | ✅ | `scene.corners` |
+| Lens Flare | — | — |  |
+| Volumetric Light Scattering | — | — |  |
+| Decals | — | — |  |
+| Solid Particle System | — | — |  |
+| Fluid Rendering | — | — |  |
+| Bones IK | — | — |  |
+| Navigation Mesh | ⚡ | — |  |
+| Device Lost Recovery | ✅ | — |  |
+| OffscreenCanvas / Worker Rendering | ✅ | — |  |
+| Text Rendering | ✅ | — |  |
+| Gizmos | ✅ | — |  |
+| Geometry Buffer Renderer | ✅ | — |  |
+| Large World Rendering (Floating Origin) | ✅ | — |  |
+| Scene Optimizer | — | — |  |
+| Asset Manager | — | — |  |
+| Scene Serialization | — | — |  |
