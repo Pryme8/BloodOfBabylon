@@ -14,11 +14,10 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **Light from a picture** (.env, .hdr), with the shine of the surroundings.
-2. **Shadows of lamps and spotlights**, in one shared picture, only for lights that ask for one.
-3. **Morph targets, and moves mixed by part of the body.**
-4. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
-5. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
+1. **Shadows of lamps and spotlights**, in one shared picture, only for lights that ask for one.
+2. **Morph targets, and moves mixed by part of the body.**
+3. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
+4. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
 
 Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaking walls, weapon fire for tens of thousands. Lite's sound is not on its page; ours is in `bob/sound.blood`.
 
@@ -62,7 +61,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | Bump / Height Mapping | ✅ | — |  |
 | Lightmap Textures | ✅ | — |  |
 | Ambient Textures | ✅ | — |  |
-| Reflection Textures | ✅ | — |  |
+| Reflection Textures | ✅ | ⚡ | the surroundings only |
 | UV Scaling / Offset | ✅ | — |  |
 | UV2 Channel | ✅ | — |  |
 | Node Material | ✅ | — |  |
@@ -148,18 +147,18 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
-| Babylon .env Files | ✅ | — |  |
-| HDR Panoramas (.hdr) | ✅ | — |  |
-| Image-Based Lighting | ✅ | ⚡ | light from the simulated sky; none from files |
-| BRDF Lookup Table | ✅ | — |  |
-| Spherical Harmonics | ✅ | ⚡ | the sky's light, first order |
+| Babylon .env Files | ✅ | ✅ | `Around.read` |
+| HDR Panoramas (.hdr) | ✅ | ✅ | `Around.read`; blurred on the graphics card as the page loads |
+| Image-Based Lighting | ✅ | ✅ | from a picture, or from the simulated sky |
+| BRDF Lookup Table | ✅ | 🚫 | a short formula instead, which saves a look into a picture |
+| Spherical Harmonics | ✅ | ✅ | second order from a picture; first from the simulated sky and for bounced light |
 | DDS Cube Skybox | ✅ | — |  |
-| Cubemap Skybox | ✅ | — |  |
-| HDR Skybox | ✅ | — |  |
+| Cubemap Skybox | ✅ | ⚡ | from .env and .hdr, no six loose pictures |
+| HDR Skybox | ✅ | ✅ | the same cube |
 | Ground + Skybox Background | ✅ | — |  |
 | Fog (Linear / Exp / Exp²) | ✅ | ⚡ | exponential, thinner with height |
-| Environment Rotation | ✅ | — |  |
-| Environment Skybox Blur | ✅ | — |  |
+| Environment Rotation | ✅ | ✅ | `around.turn`, set before start() |
+| Environment Skybox Blur | ✅ | ✅ | `around.blur` |
 | Reflection Probes | — | — |  |
 
 ## Shadows
@@ -183,8 +182,8 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | --- | :-: | :-: | --- |
 | glTF 2.0 / GLB | ✅ | ⚡ | `Model`: shapes, places, materials, pictures, lamps; `Gltf`: bones and moves. No Draco, morphs, separate .bin |
 | .babylon Format | ✅ | — |  |
-| Environment .env | ✅ | — |  |
-| HDR Panorama .hdr | ✅ | — |  |
+| Environment .env | ✅ | ✅ |  |
+| HDR Panorama .hdr | ✅ | ✅ |  |
 | Skybox Cube Textures | ✅ | — |  |
 | 2D Texture Loading | ✅ | ✅ | `Picture.image`, whatever the browser reads, smaller copies made on arrival |
 | OBJ / MTL | — | — |  |
@@ -235,7 +234,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | 2D Textures | ✅ | ✅ |  |
-| Cube Textures | ✅ | — |  |
+| Cube Textures | ✅ | ⚡ | the surroundings only |
 | Solid Color Textures | ✅ | — |  |
 | GPU Mipmap Generation | ✅ | ✅ | for every picture that comes as an image |
 | sRGB Handling | ✅ | — |  |

@@ -17,6 +17,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const words = 65536, cmdAt = room(words * 4), dataAt = room(data * 4);
   const buffers = S.buffers.map(([size, use]) => dev.createBuffer({ size, usage: use.split('+').reduce((a, u) => a | GPUBufferUsage[u.toUpperCase()], GPUBufferUsage.COPY_DST) }));
   const shared = new Map(), files = await Promise.all(S.files.map(f => { const k = f.join(); if (!shared.has(k)) shared.set(k, loadFile(dev, base + f[0], ...f.slice(1))); return shared.get(k); }));   // materials that ask for the same pictures get the same copy
+  const around = S.around && await loadAround(dev, base + S.around[0], ...S.around.slice(1));
   const glow = want.includes('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float'; for (const s of S.screens) s[0] = s[0] === 'rgba16float' ? glow : s[0] === 'with-alpha' ? 'rgba16float' : s[0];   // half the size where the card can draw to it
   const shaders = S.shaders.map(code => dev.createShaderModule({ code }));
   const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device: dev, format, alphaMode: 'opaque' });
@@ -42,7 +43,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const resize = () => {
     const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; x[app + '_size']?.(h, W, H); screens.forEach(t => t.destroy());
     screens = S.screens.map(([f, size, count, layers = 1, mips = 1]) => dev.createTexture({ size: size > 0 ? [size, size, layers] : size < 0 ? [Math.ceil(w / 2 ** -size), Math.ceil(hh / 2 ** -size)] : [w, hh], format: f, mipLevelCount: mips, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !((S.corners || S.air || S.battle) && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
-    groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_, layer, level], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'shadow' ? screens[i].createView({ dimension: '2d-array' }) : kind === 'level' ? screens[i].createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1 }) : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
+    groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_, layer, level], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'shadow' ? screens[i].createView({ dimension: '2d-array' }) : kind === 'level' ? screens[i].createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1 }) : kind === 'around' ? around : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
   };
   const timing = want.includes('timestamp-query') && { set: dev.createQuerySet({ type: 'timestamp', count: 24 }), buf: dev.createBuffer({ size: 192, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), free: [] };
   const stats = { move: 0, blood: 0, play: 0, gpu: 0, shade: 0, main: 0, film: 0, drawn: 0, commands: 0 };
@@ -115,4 +116,65 @@ async function loadImage(dev, bytes, format) {
     pass.setPipeline(pipe); pass.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: one(m - 1) }, { binding: 1, resource: sampler }] })); pass.draw(3); pass.end();
   }
   dev.queue.submit([enc.finish()]); return t.createView({ dimension: '2d-array' });
+}
+/// The surroundings: six pictures a size, colours for the eye divided by their fourth number, made into one cube of numbers that may be brighter than white.
+async function loadAround(dev, url, wide, mips, places) {
+  const all = new Uint8Array(await patient(url).then(r => { if (!r.ok) throw Error(url + ' ' + r.status); return r.arrayBuffer(); }));
+  if (!places.length) return blurAround(dev, all, wide, mips);
+  const pictures = await Promise.all(places.map(([at, long]) => createImageBitmap(new Blob([all.subarray(at, at + long)]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })));
+  const cube = dev.createTexture({ size: [wide, wide, 6], mipLevelCount: mips, format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+  const module = dev.createShaderModule({ code: `@group(0) @binding(0) var packed: texture_2d<f32>;
+    @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+    @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { let q = vec2i(p.xy); let c = textureLoad(packed, vec2i(q.x, i32(textureDimensions(packed).y) - 1 - q.y), 0); return vec4f(pow(c.rgb, vec3f(2.2)) / max(c.a, 1.0 / 255.0), 1.0); }` });
+  const pipe = await dev.createRenderPipelineAsync({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format: 'rgba16float' }] } }), enc = dev.createCommandEncoder(), used = [];
+  pictures.forEach((picture, k) => {
+    const t = dev.createTexture({ size: [picture.width, picture.height], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }); used.push(t);
+    dev.queue.copyExternalImageToTexture({ source: picture }, { texture: t }, [picture.width, picture.height]); picture.close();
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: cube.createView({ dimension: '2d', baseArrayLayer: k % 6, arrayLayerCount: 1, baseMipLevel: k / 6 | 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] });
+    pass.setPipeline(pipe); pass.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: t.createView() }] })); pass.draw(3); pass.end();
+  });
+  dev.queue.submit([enc.finish()]); used.forEach(t => t.destroy()); return cube.createView({ dimension: 'cube' });
+}
+/// The same cube out of an .hdr panorama. Each smaller size is what a rougher surface mirrors: rays spread as they leave such a surface (GGX), each reading
+/// a copy of the panorama as coarse as rays are far apart, so sixty-four are enough and a small sun leaves no specks.
+async function blurAround(dev, all, wide, mips) {
+  let at = 0; while (all[at] !== 10 || all[at + 1] !== 10) at++;
+  const end = all.indexOf(10, at + 2), [, h, w] = new TextDecoder().decode(all.subarray(at + 2, end)).match(/-Y\s+(\d+)\s+\+X\s+(\d+)/).map(Number), pixels = new Uint32Array(w * h), row = new Uint8Array(w * 4); at = end + 1;
+  for (let y = 0; y < h; y++) {
+    if (all[at] === 2 && all[at + 1] === 2 && all[at + 2] < 128) { at += 4; for (let c = 0; c < 4; c++) for (let x = 0; x < w;) { let n = all[at++]; if (n > 128) { const v = all[at++]; for (n -= 128; n--;) row[4 * x++ + c] = v; } else while (n--) row[4 * x++ + c] = all[at++]; } }
+    else { row.set(all.subarray(at, at + w * 4)); at += w * 4; }
+    // three bytes with a common exponent become three nine-bit numbers with one
+    for (let x = 0, o = y * w; x < w; x++, o++) { const k = x * 4, e = row[k + 3] - 113; if (e > 31) pixels[o] = 0xffffffff; else if (e >= 0) pixels[o] = (row[k] << 1 | row[k + 1] << 10 | row[k + 2] << 19 | e << 27) >>> 0; else if (e > -8) pixels[o] = (row[k] << 1 >> -e | row[k + 1] << 1 >> -e << 9 | row[k + 2] << 1 >> -e << 18) >>> 0; }
+  }
+  const use = GPUTextureUsage, sizes = 1 + Math.floor(Math.log2(Math.max(w, h))), raw = dev.createTexture({ size: [w, h], format: 'rgb9e5ufloat', usage: use.TEXTURE_BINDING | use.COPY_DST });
+  dev.queue.writeTexture({ texture: raw }, pixels, { bytesPerRow: w * 4 }, [w, h]);
+  const flat = dev.createTexture({ size: [w, h], mipLevelCount: sizes, format: 'rgba16float', usage: use.TEXTURE_BINDING | use.RENDER_ATTACHMENT }), cube = dev.createTexture({ size: [wide, wide, 6], mipLevelCount: mips, format: 'rgba16float', usage: use.TEXTURE_BINDING | use.RENDER_ATTACHMENT });
+  const module = dev.createShaderModule({ code: `@group(0) @binding(0) var from_: texture_2d<f32>; @group(0) @binding(1) var smooth_: sampler; @group(0) @binding(2) var<uniform> K: vec4f;
+    struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
+    @vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0; return Out(vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, 0.0, 1.0), q); }
+    @fragment fn half_(i: Out) -> @location(0) vec4f { return textureSampleLevel(from_, smooth_, i.uv, 0.0); }
+    fn seen(d: vec3f, level: f32) -> vec3f { return textureSampleLevel(from_, smooth_, vec2f(atan2(d.x, d.z) / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.1415927), level).rgb; }
+    // K: the side of the cube, how rough squared, how many pixels of the panorama there are for each radian
+    @fragment fn side(i: Out) -> @location(0) vec4f {
+      let p = i.uv * 2.0 - 1.0; var n = vec3f(1.0, -p.y, -p.x); let f = i32(K.x);
+      if (f == 1) { n = vec3f(-1.0, -p.y, p.x); } else if (f == 2) { n = vec3f(p.x, 1.0, p.y); } else if (f == 3) { n = vec3f(p.x, -1.0, -p.y); } else if (f == 4) { n = vec3f(p.x, -p.y, 1.0); } else if (f == 5) { n = vec3f(-p.x, -p.y, -1.0); }
+      n = normalize(n); if (K.y == 0.0) { return vec4f(seen(n, K.w), 1.0); }
+      let t = normalize(cross(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9), n)); let b = cross(n, t); let a2 = K.y * K.y; var sum = vec4f(0.0);
+      for (var k = 0u; k < 64u; k++) {
+        let u = (f32(k) + 0.5) / 64.0; let turn = 6.2831853 * f32(reverseBits(k)) * 2.3283064e-10; let c2 = (1.0 - u) / (1.0 + (a2 - 1.0) * u); let s = sqrt(1.0 - c2);
+        let h = (t * cos(turn) + b * sin(turn)) * s + n * sqrt(c2); let l = reflect(-n, h); let cos_ = dot(n, l); if (cos_ <= 0.0) { continue; }
+        // how likely this ray was tells how much of the ball it stands for
+        let d = a2 / (3.1415927 * pow(c2 * (a2 - 1.0) + 1.0, 2.0)); let level = log2(max(K.z * sqrt(4.0 / (d * 64.0)), 1.0)); sum += vec4f(seen(l, level), 1.0) * cos_;
+      }
+      return vec4f(sum.rgb / sum.w, 1.0);
+    }` });
+  const make = entryPoint => dev.createRenderPipelineAsync({ layout: 'auto', vertex: { module }, fragment: { module, entryPoint, targets: [{ format: 'rgba16float' }] } }), [halve, side] = await Promise.all([make('half_'), make('side')]), enc = dev.createCommandEncoder(), sampler = dev.createSampler({ addressModeU: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }), used = [raw, flat];
+  const draw = (pipe, to, from, numbers) => {
+    const entries = [{ binding: 0, resource: from }, { binding: 1, resource: sampler }]; if (numbers) { const buffer = dev.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); used.push(buffer); dev.queue.writeBuffer(buffer, 0, new Float32Array(numbers)); entries.push({ binding: 2, resource: { buffer } }); }
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: to, loadOp: 'clear', storeOp: 'store' }] }); pass.setPipeline(pipe); pass.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries })); pass.draw(3); pass.end();
+  };
+  const one = (t, m, layer = 0) => t.createView({ dimension: '2d', baseMipLevel: m, mipLevelCount: 1, baseArrayLayer: layer, arrayLayerCount: 1 });
+  for (let m = 0; m < sizes; m++) draw(halve, one(flat, m), m ? one(flat, m - 1) : raw.createView());
+  for (let m = 0; m < mips; m++) for (let f = 0; f < 6; f++) draw(side, one(cube, m, f), flat.createView(), [f, m ? Math.min(2 ** (m / 0.8) / wide, 1) : 0, w / (2 * Math.PI), Math.max(0, Math.log2(w / 4 / wide))]);
+  dev.queue.submit([enc.finish()]); used.forEach(t => t.destroy()); return cube.createView({ dimension: 'cube' });
 }

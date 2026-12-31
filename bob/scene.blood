@@ -79,9 +79,10 @@ pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thi
 /// lights: lamps and spotlights, see lights.blood; set `lights.room` before start().
 /// bounce: size in metres of the finest cells that bounced light is worked out in, or 0 for none; choose before start(). See bounce.blood. The boxes of
 /// cells reach 32, 64, 128, 256 and 512 cells from side to side, half that in height; past them the sky's and ground's plain light takes over.
+/// around: light from a picture of the surroundings, see around.blood.
 /// sheer: how each material is drawn, see cover.blood. panes: the glass drawn in the last frame.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub battle: Battle, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes }
+pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub battle: Battle, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -92,7 +93,7 @@ pub fn Scene.new() -> Scene {
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
         meshes: [], materials: [], crowds: [], looks: [], drawn: 0, waiting: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
-        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), battle: Battle.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new()
+        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), battle: Battle.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none()
     }
 }
 
@@ -940,7 +941,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         o.push_str("${if some { "," } else { "" }}$i")
         some = true
     }
-    o.push_str("],\"files\":[")
+    o.push_str("],\"around\":${if s.weather.on { "null" } else { around_json(s.around) }},\"files\":[")
     let first = true
     for m in s.materials {
         for p in m.pictures {
@@ -949,7 +950,9 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
             o.push_str("[\"${p.file}\",\"${p.format}\",${p.size},${p.layers},${p.mips},${p.at}]")
         }
     }
-    let open = if sky { OPEN_SKY } else { OPEN_PLAIN }
+    let pictured_sky = !sky && s.around.on
+    let open = if sky { OPEN_SKY.clone() } else if pictured_sky { open_around(s.around, false) } else { OPEN_PLAIN.clone() }
+    let above = if pictured_sky { open_around(s.around, true) } else { open.clone() }
     let behind = if sky { sky_shown() } else { SKY.clone() }
     let fire = if war { "$WAR$LAMPS_AT$LAMPS_ON" } else { NO_LAMPS.clone() }
     let near_by = if lamps { LIGHTS_ON } else { NO_LIGHTS }
@@ -960,7 +963,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     o.push_str(",")
     if soft { std.json.push_str(mut o, "$COMMON$DEEP$FILM_TWO$FILM") } else { std.json.push_str(mut o, "$FILM_ONE$FILM") }
     o.push_str(",")
-    if soft { std.json.push_str(mut o, "$COMMON$open$behind$SKY_TWO") } else { std.json.push_str(mut o, "$COMMON$open$behind$SKY_ONE") }
+    if soft { std.json.push_str(mut o, "$COMMON$above$behind$SKY_TWO") } else { std.json.push_str(mut o, "$COMMON$above$behind$SKY_ONE") }
     for k in s.looks {
         let plain = if k.round { ROUND } else { FLAT }
         let moving = k.body != NONE
@@ -1031,11 +1034,12 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
-    o.push_str(if sky { "]],[0,0,[]]" } else { "]],[2,0,[[\"buffer\",0]]]" })
+    o.push_str(if sky { "]],[0,0,[]]" } else if s.around.on { "]],[2,0,[[\"buffer\",0],[\"around\",0,27],[\"mips\",0,28]]]" } else { "]],[2,0,[[\"buffer\",0]]]" })
     // the sky's haze, its shadows and its light all round
     let from = if bounce { 8u64 } else { 0 }
     let sum = which + s.square_count() + 1
-    let open_all = if sky { ",[\"volume\",${from + 14},15],[\"volume\",${from + 15},16],[\"buffer\",$sum,17],[\"tile\",0,18],[\"edge\",0,19]" } else { "" }
+    let cube = ",[\"around\",0,27],[\"mips\",0,28]"
+    let open_all = if sky { ",[\"volume\",${from + 14},15],[\"volume\",${from + 15},16],[\"buffer\",$sum,17],[\"tile\",0,18],[\"edge\",0,19]" } else if pictured_sky { cube } else { "" }
     let open_some = if sky { ",[\"volume\",${from + 15},16],[\"buffer\",$sum,17],[\"tile\",0,18]" } else { "" }
     let fired = if war { ",[\"buffer\",${base.buffer},20],[\"shadow\",${base.screen},21],[\"shadow\",${base.screen + 1},22],[\"mips\",0,23]" } else { "" }
     let lamp_at = light_place(s)

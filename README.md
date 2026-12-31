@@ -10,7 +10,7 @@ endorsed by the Babylon.js team.
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
 What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, glass and cut-outs, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
-light from pictures, shadows of lamps, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
+shadows of lamps, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
@@ -180,6 +180,19 @@ material becomes a shader of its own with its numbers written into it, and parts
 A hundred copies of a small house of 141,802 triangles, 12.6 million triangles in view, with four shadow squares: 4.1 ms on the graphics card, 2.3 of them for shadows, and 0.2 ms in Blood. Try `demo/index.html?model=your.glb`.
 
 **Limits:** no Draco or KTX2, no morphs, no separate `.bin`, pictures always repeat past their edges. Figures on a skin stand as they rest; `Gltf` has their moves. `left_out` says how many shapes were not read.
+
+## Light from a picture
+
+```blood
+scene.around = bob.Around.read(file, "street.env")?           // or an .hdr panorama; before start()
+scene.around.turn = 1.2                                       // also `bright`, and `blur` for the sky alone
+```
+
+`Around` (`bob/around.blood`) lights a scene from a picture of its surroundings: Babylon's `.env` files or `.hdr` panoramas. Surfaces are lit by it from every side and mirror it as sharply as they are smooth, the sky shows it, haze and smoke take
+its colour, and bounced light starts from it. Its numbers are written into the shaders. With a carbon wheel across the view the graphics card takes 0.13 ms with it and without it; its timer has steps of 0.07 ms. A panorama is blurred on the graphics card
+while the page loads. Try `demo/index.html?model=your.glb&light=your.env`; `&more=1` adds bounced light, 2 a battle's programs, 4 its shields.
+
+**Limits:** one picture for the whole scene, fixed at start(). It throws no shadows: set `scene.sun` for those. A simulated sky goes before it.
 
 ## Glass, cut-outs and both sides of a face
 

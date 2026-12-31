@@ -1,0 +1,178 @@
+/// Light from a picture of the surroundings. Babylon's `.env` files hold a cube of pictures, blurred ready for every roughness, and the light that
+/// falls on a white wall from each side; for `.hdr` panoramas the light is added up here and the graphics card blurs the cube while the page loads. Surfaces are lit and mirror it, the sky shows it, and bounced light starts from it.
+namespace bob
+
+@derive(std.Json)
+priv struct AroundLight { x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, xx: Vec<f32>, yy: Vec<f32>, zz: Vec<f32>, yz: Vec<f32>, zx: Vec<f32>, xy: Vec<f32> }
+@derive(Copy, std.Json)
+priv struct AroundPlace { position: u64, length: u64 }
+@derive(std.Json)
+priv struct AroundShine { mipmaps: Vec<AroundPlace>, lodGenerationScale: f32 = 0.8 }
+@derive(std.Json)
+priv struct AroundFile { width: u64, irradiance: AroundLight, specular: AroundShine }
+
+/// Set `scene.around` before start(); it is written into the shaders and costs one look into the cube for the shine and one for the haze. on: false leaves all of
+/// it out. bright: how strong. turn: about the upright axis, radians. blur: how far out of focus the sky is, 0 to 1; its light stays as it is. A simulated
+/// sky (`weather.on`) goes before it.
+pub struct Around { pub on: bool, pub bright: f32, pub turn: f32, pub blur: f32, priv file: str, priv wide: u64, priv scale: f32, priv light: [V3; 9], priv places: Vec<AroundPlace> }
+pub fn Around.none() -> Around { Around { on: false, bright: 1.0, turn: 0.0, blur: 0.0, file: "", wide: 0, scale: 0.8, light: [v3(0.0, 0.0, 0.0); 9], places: [] } }
+
+/// An `.hdr` that stops making sense, and at which byte.
+@derive(Copy)
+pub struct NoPanorama { pub at: u64 }
+
+/// file: an `.env` or an `.hdr`. url: where the page fetches this very file.
+pub fn Around.read(file: [u8], url: str) -> Around fails { std.json.Bad, NoPanorama } {
+    if file.len() > 2 && file[0] == 35 && file[1] == 63 { return panorama(file, url)? }
+    // eight bytes that say what it is, the text, a zero, then the pictures
+    let end = std.num.min(8, file.len())
+    while end < file.len() && file[end] != 0 { end += 1 }
+    let d = std.json.decode_bytes<AroundFile>(file[std.num.min(8, end)..end])?
+    let q = d.irradiance
+    let o = Around { on: true, file: url.clone(), wide: d.width, scale: d.specular.lodGenerationScale, light: [colour_of(q.x), colour_of(q.y), colour_of(q.z), colour_of(q.xx), colour_of(q.yy), colour_of(q.zz), colour_of(q.yz), colour_of(q.zx), colour_of(q.xy)], ..Around.none() }
+    for p in d.specular.mipmaps { o.places.push(AroundPlace { position: p.position + end + 1, length: p.length }) }
+    o
+}
+priv fn colour_of(v: Vec<f32>) -> V3 { if v.len() == 3 { v3(v[0], v[1], v[2]) } else { v3(0.0, 0.0, 0.0) } }
+
+/// A number out of the panorama's heading, from `at` on, and where it ends.
+priv fn number_at(file: [u8], at: u64) -> (u64, u64) {
+    let i = at
+    while i < file.len() && (file[i] < 48 || file[i] > 57) && file[i] != 10 { i += 1 }
+    let n = 0u64
+    while i < file.len() && file[i] >= 48 && file[i] <= 57 && n < 100000 { n = n * 10 + (file[i] - 48).to_u64(); i += 1 }
+    (n, i)
+}
+/// A Radiance panorama: lines of text, an empty one, the size, then rows from the top down, each byte plane by itself with repeats taken out.
+priv fn panorama(file: [u8], url: str) -> Around fails { NoPanorama } {
+    let i = 0u64
+    while i + 1 < file.len() && !(file[i] == 10 && file[i + 1] == 10) { i += 1 }
+    let (high, a) = number_at(file, i + 2)
+    let (wide, b) = number_at(file, a)
+    if high == 0 || wide < 8 || wide > 32767 { fail NoPanorama { at: b } }
+    let at = b + 1
+    let turns: Vec<(f32, f32)> = []
+    for x in 0..wide { turns.push(std.f32.sin_cos(((x.to_f32() + 0.5) / wide.to_f32() * 2.0 - 1.0) * std.f32.PI)) }
+    let row: Vec<u8> = Vec.filled(wide * 4, 0)
+    // sums over the whole ball: the colour alone, times x, y, z, and times what the second order needs
+    let sum = [v3(0.0, 0.0, 0.0); 9]
+    let cross_xy = v3(0.0, 0.0, 0.0)
+    let whole = 0.0f32
+    for y in 0..high {
+        if at + 4 > file.len() { fail NoPanorama { at } }
+        if file[at] == 2 && file[at + 1] == 2 && file[at + 2] < 128 {
+            at += 4
+            for plane in 0u64..4 {
+                let x = 0u64
+                while x < wide {
+                    if at + 1 >= file.len() { fail NoPanorama { at } }
+                    let n = file[at].to_u64()
+                    let same = n > 128
+                    let long = if same { n - 128 } else { n }
+                    if long == 0 || x + long > wide || at + 1 + (if same { 1 } else { long }) > file.len() { fail NoPanorama { at } }
+                    for k in 0..long { row[(x + k) * 4 + plane] = file[at + 1 + (if same { 0 } else { k })] }
+                    x += long
+                    at += 1 + (if same { 1 } else { long })
+                }
+            }
+        } else {
+            if at + wide * 4 > file.len() { fail NoPanorama { at } }
+            for k in 0..wide * 4 { row[k] = file[at + k] }
+            at += wide * 4
+        }
+        let (across, up) = std.f32.sin_cos((y.to_f32() + 0.5) / high.to_f32() * std.f32.PI)
+        // one row: its colour, and that times the way round, once and twice
+        let m = [v3(0.0, 0.0, 0.0); 6]
+        for x in 0..wide {
+            let k = x * 4
+            let e = row[k + 3].to_i32()
+            if e == 0 { continue }
+            let f = std.f32.min(std.f32.exp2((e - 136).to_f32()), 16.0)
+            let c = v3(row[k].to_f32() * f, row[k + 1].to_f32() * f, row[k + 2].to_f32() * f)
+            let (s, z) = turns[x]
+            m[0] = m[0].add(c)
+            m[1] = m[1].add(c.mul(s))
+            m[2] = m[2].add(c.mul(z))
+            m[3] = m[3].add(c.mul(s * s))
+            m[4] = m[4].add(c.mul(z * z))
+            m[5] = m[5].add(c.mul(s * z))
+        }
+        whole += across * wide.to_f32()
+        let w = across
+        let r = across * across
+        let terms = [m[0], m[1].mul(across), m[0].mul(up), m[2].mul(across), m[3].mul(r), m[0].mul(up * up), m[4].mul(r), m[2].mul(across * up), m[5].mul(r)]
+        for k in 0u64..9 { sum[k] = sum[k].add(terms[k].mul(w)) }
+        cross_xy = cross_xy.add(m[1].mul(across * up * w))
+    }
+    let t = 1.0 / whole
+    for k in 0u64..9 { sum[k] = sum[k].mul(t) }
+    let size = 64u64
+    while size * 4 < wide && size < 1024 { size *= 2 }
+    Around { on: true, file: url.clone(), wide: size, light: wall_light(sum, cross_xy.mul(t)), ..Around.none() }
+}
+/// The means of a ball of light: s holds 1, x, y, z, xx, yy, zz, yz, zx, and xy comes by itself. What a white wall gets from it, up to the second order.
+priv fn wall_light(s: [V3; 9], xy: V3) -> [V3; 9] {
+    let up = s[6].mul(3.0).sub(s[0])
+    let even = s[0].sub(up.mul(5.0 / 16.0))
+    let side = s[4].sub(s[5]).mul(15.0 / 16.0)
+    [s[1].mul(2.0), s[2].mul(2.0), s[3].mul(2.0), even.add(side), even.sub(side), even.add(up.mul(15.0 / 16.0)), s[7].mul(3.75), s[8].mul(3.75), xy.mul(3.75)]
+}
+
+/// How bright a white wall is that looks along n. The numbers stand for x, y, z, their squares, and yz, zx, xy.
+pub fn Around.wall(a: Around, n: V3) -> V3 {
+    let (s, c) = std.f32.sin_cos(a.turn)
+    let d = v3(n.x * c - n.z * s, n.y, n.x * s + n.z * c)
+    let by = [d.x, d.y, d.z, d.x * d.x, d.y * d.y, d.z * d.z, d.y * d.z, d.z * d.x, d.x * d.y]
+    let sum = v3(0.0, 0.0, 0.0)
+    for i in 0u64..9 { sum = sum.add(a.light[i].mul(by[i])) }
+    sum.mul(a.bright)
+}
+
+/// Its smaller copies: as many as there are pictures for, six a size.
+pub fn Around.sizes(a: Around) -> u64 {
+    if a.places.len() > 0 { return a.places.len() / 6 }
+    let n = 1u64
+    let w = a.wide
+    while w > 1 { w /= 2; n += 1 }
+    n
+}
+
+/// What web/bob.js needs to make the cube.
+priv fn around_json(a: Around) -> str {
+    if !a.on { return "null" }
+    let o = "[\"${a.file}\",${a.wide},${a.sizes()},["
+    for i in 0..a.places.len() / 6 * 6 { o.push("${if i > 0 { "," } else { "" }}[${a.places[i].position},${a.places[i].length}]") }
+    "$o]]"
+}
+
+priv fn wgsl_of(v: V3) -> str { "vec3f(${v.x}, ${v.y}, ${v.z})" }
+/// OPEN_PLAIN's functions from the picture. sky: for the sky itself, which is seen sharp; elsewhere `air` is the haze, which has no edges in it.
+priv fn open_around(a: Around, sky: bool) -> str {
+    let (s, c) = std.f32.sin_cos(a.turn)
+    let last = (std.num.max(a.sizes(), 1) - 1).to_f32()
+    let l = a.light
+    let b = a.bright
+    let far = if sky { last * std.f32.clamp(a.blur, 0.0, 1.0) } else { last * 0.7 }
+    // the slope and mean bounced light works with; see round_from
+    let mean = l[3].add(l[4]).add(l[5]).mul(b / 3.0)
+    let from = v3(1.0, 0.0, 0.0)
+    let rows = ""
+    for k in 0u64..3 {
+        let pick = if k == 0 { from } else if k == 1 { v3(0.0, 1.0, 0.0) } else { v3(0.0, 0.0, 1.0) }
+        let x = l[0].dot(pick) * b * 1.5
+        let z = l[2].dot(pick) * b * 1.5
+        // turned back into the world
+        rows.push("${if k > 0 { ", " } else { "" }}vec4f(${x * c + z * s}, ${l[1].dot(pick) * b * 1.5}, ${z * c - x * s}, ${mean.dot(pick)})")
+    }
+    "@group(0) @binding(27) var around_: texture_cube<f32>;
+@group(0) @binding(28) var around_soft: sampler;
+fn around_way(d: vec3f) -> vec3f { return vec3f(d.x * $c - d.z * $s, d.y, d.x * $s + d.z * $c); }
+fn air(d: vec3f) -> vec3f { return textureSampleLevel(around_, around_soft, around_way(d), $far).rgb * ($b * F.light.w); }
+fn open_from(n: vec3f) -> vec3f { let d = around_way(n); return max(${wgsl_of(l[0].mul(b))} * d.x + ${wgsl_of(l[1].mul(b))} * d.y + ${wgsl_of(l[2].mul(b))} * d.z + ${wgsl_of(l[3].mul(b))} * (d.x * d.x) + ${wgsl_of(l[4].mul(b))} * (d.y * d.y) + ${wgsl_of(l[5].mul(b))} * (d.z * d.z) + ${wgsl_of(l[6].mul(b))} * (d.y * d.z) + ${wgsl_of(l[7].mul(b))} * (d.z * d.x) + ${wgsl_of(l[8].mul(b))} * (d.x * d.y), vec3f(0.0)); }
+fn open_shine(d: vec3f, r: f32) -> vec3f { return textureSampleLevel(around_, around_soft, around_way(d), clamp(log2(${a.wide.to_f32()} * r * r) * ${a.scale}, 0.0, $last)).rgb * $b; }
+fn open_round() -> mat3x4f { return mat3x4f($rows); }
+fn cloud_shade(p: vec3f) -> f32 { return 1.0; }
+fn open_flash(n: vec3f) -> vec3f { return vec3f(0.0); }
+fn open_air(far: f32, p: vec3f) -> f32 { return exp(-far * F.sky.w); }
+"
+}

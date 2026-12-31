@@ -1,0 +1,57 @@
+namespace bob
+
+/// A small panorama, rows plain or with their repeats taken out: what each direction sends comes from `sent`.
+priv fn small_panorama(packed_: bool, sent: fn(V3) -> f32) -> Vec<u8> {
+    let o = copied(std.bytes.of_str("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 32 +X 64\n"))
+    for y in 0u32..32 {
+        let (across, up) = std.f32.sin_cos((y.to_f32() + 0.5) / 32.0 * std.f32.PI)
+        let row: Vec<u8> = []
+        for x in 0u32..64 {
+            let (s, c) = std.f32.sin_cos(((x.to_f32() + 0.5) / 32.0 - 1.0) * std.f32.PI)
+            // a value from 0 to 1 as a byte and the exponent 128
+            row.push((std.f32.clamp(sent(v3(s * across, up, c * across)), 0.0, 1.0) * 255.0 + 0.5).to_u8())
+        }
+        if packed_ {
+            for v in [2u8, 2, 0, 64, 64] { o.push(v) }
+            for v in row { o.push(v) }
+            for v in [192u8, 0, 192, 0, 192, 128] { o.push(v) }
+        } else { for v in row { for q in [v, 0u8, 0, 128] { o.push(q) } } }
+    }
+    o
+}
+
+test "a panorama's light on a wall is what the ball of light sends it" {
+    for packed_ in [false, true] {
+        // the same from everywhere: a wall is as bright as that
+        let even = Around.read(small_panorama(packed_, { _ => 0.5 }), "a.hdr")?
+        for n in [v3(1.0, 0.0, 0.0), v3(0.0, -1.0, 0.0), v3(0.0, 0.6, 0.8)] { assert std.f32.abs(even.wall(n).x - 0.5) < 0.01 && even.wall(n).y == 0.0 }
+        // brighter to one side: two thirds of the slope is left
+        let side = Around.read(small_panorama(packed_, { d => 0.5 + 0.5 * d.x }), "a.hdr")?
+        assert std.f32.abs(side.wall(v3(1.0, 0.0, 0.0)).x - 0.8333) < 0.01 && std.f32.abs(side.wall(v3(-1.0, 0.0, 0.0)).x - 0.1667) < 0.01
+        // a second-order one: a quarter of it is left
+        let cross = Around.read(small_panorama(packed_, { d => 0.5 + d.x * d.y }), "a.hdr")?
+        assert std.f32.abs(cross.wall(v3(0.7071, 0.7071, 0.0)).x - 0.625) < 0.01 && std.f32.abs(cross.wall(v3(0.7071, -0.7071, 0.0)).x - 0.375) < 0.01
+        assert even.sizes() == 7 && around_json(even) == "[\"a.hdr\",64,7,[]]"
+    }
+}
+
+test "a turned panorama lights walls turned as far, and bounced light starts from the same light" {
+    let a = Around.read(small_panorama(true, { d => 0.5 + 0.5 * d.x }), "a.hdr")?
+    a.turn = 0.7
+    let (s, c) = std.f32.sin_cos(0.7f32)
+    // the shader looks along (x cos - z sin, y, x sin + z cos); what lies along x there lies here
+    assert std.f32.abs(a.wall(v3(c, 0.0, 0.0 - s)).x - 0.8333) < 0.01
+    assert open_around(a, false).contains("fn open_round() -> mat3x4f { return mat3x4f(vec4f(")
+}
+
+test "what is cut short is refused, and nothing is sent for a scene without a picture" {
+    let whole = small_panorama(true, { _ => 0.5 })
+    for long in [20u64, 60, 400, whole.len() - 3] {
+        let refused = try { let _ = Around.read(whole[0..long], "a.hdr")?; false } catch { NoPanorama { .. } => true, std.json.Bad { .. } => false }
+        assert refused
+    }
+    assert around_json(Around.none()) == "null"
+    let s = Scene.new()
+    let _ = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), s.material(plain()), 1, .Still, true)
+    assert !(s.start().to_str() ?? "").contains("around_")
+}
