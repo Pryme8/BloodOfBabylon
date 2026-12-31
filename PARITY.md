@@ -14,13 +14,12 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **Glass and cut-outs**: alpha blend, alpha test, both sides of a face. Nothing else stops as many scenes from coming over.
-2. **glTF materials and pictures**: colour, metal and roughness, normals, glow; then images as the browser reads them, not only packed files.
-3. **Light from a picture** (.env, .hdr), with the shine of the surroundings.
-4. **Shadows of lamps and spotlights**, in one shared picture, only for lights that ask for one.
-5. **Morph targets, and moves mixed by part of the body.**
-6. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
-7. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
+1. **glTF materials and pictures**: colour, metal and roughness, normals, glow; then images as the browser reads them, not only packed files.
+2. **Light from a picture** (.env, .hdr), with the shine of the surroundings.
+3. **Shadows of lamps and spotlights**, in one shared picture, only for lights that ask for one.
+4. **Morph targets, and moves mixed by part of the body.**
+5. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
+6. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
 
 Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaking walls, weapon fire for tens of thousands. Lite's sound is not on its page; ours is in `bob/sound.blood`.
 
@@ -58,9 +57,9 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | Occlusion (AO) Maps | ✅ | ⚡ | `Skin.open_`, from the material |
 | Metallic Reflectance Map | ✅ | — |  |
 | Specular Anti-Aliasing | ✅ | — |  |
-| Alpha Blend / Alpha Test | ✅ | — |  |
-| Double-Sided Rendering | ✅ | — |  |
-| Opacity Textures | ✅ | — |  |
+| Alpha Blend / Alpha Test | ✅ | ✅ | `Cover.Glass`, sorted copy by copy; `Cover.Cut`, smooth at the edges |
+| Double-Sided Rendering | ✅ | ✅ | `both` in `sheer_material` |
+| Opacity Textures | ✅ | ⚡ | `cover`, from the material |
 | Bump / Height Mapping | ✅ | — |  |
 | Lightmap Textures | ✅ | — |  |
 | Ambient Textures | ✅ | — |  |

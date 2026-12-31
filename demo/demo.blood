@@ -26,7 +26,8 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
 /// with no shine and no haze, to hold against a picture worked out by brute force. 9: a city of plain
 /// blocks two kilometres across, with shadows all the way. 10: the same with shadows close by only. 11: the same city under a strange simulated sky. 12: under an earthly one. 13: 11 seen in flight.
 /// 14: `count` men of two armies firing at each other. 15: the same under a storm. 16: the seven moves of a jointed figure. 17: `count` such figures in a battle.
-/// 18: walls that break. 19: `count` lights at night.
+/// 18: walls that break. 19: `count` lights at night. 20: a yard of `count` panes, glass balls, fences and leaves. 21: the same with everything else bob can do
+/// switched on, and figures of wire and of glass: does every shader still work?
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
@@ -37,13 +38,18 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
         let n = darken(mut s, plain, count)
         return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
     }
+    if kind == 20 || kind == 21 {
+        let n = glaze(mut s, plain, count)
+        if kind == 21 { crowd_in(mut s) }
+        return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
+    }
     if kind == 18 {
         let g = besiege(mut s, count)
         return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: g, night: Night.none() }
     }
     if kind >= 16 {
         let fights = kind > 16
-        let p = raise(mut s, if fights { count } else { std.num.min(count, 70) }, fights)
+        let p = raise(mut s, if fights { count } else { std.num.min(count, 70) }, fights, .Solid)
         s.camera = bob.Camera { eye: if fights { bob.v3(-22.0, 2.6, -30.0) } else { bob.v3(0.0, 1.7, -7.0) }, ahead: (if fights { bob.v3(0.62, -0.06, 0.78) } else { bob.v3(0.0, -0.10, 1.0) }).unit(), fov: if fights { 0.9 } else { 0.62 }, near: 0.2, far: 4000.0 }
         s.sun.reach = if fights { 24.0 } else { 9.0 }
         s.shadows = 400.0

@@ -326,9 +326,15 @@ pub fn People.dice(mut p: People) -> f32 {
     (x >> 8).to_f32() / 16_777_216.0
 }
 
-fn raise(mut s: bob.Scene, count: u64, fights: bool) -> People {
+/// how: what they are made of. Cut ones are full of holes, glass ones see-through.
+fn raise(mut s: bob.Scene, count: u64, fights: bool, how: bob.Cover) -> People {
     let p = People.none()
-    let dress = s.material(bob.Material { wgsl: DRESS.clone(), numbers: [], pictures: [], sent: false })
+    let holes = match how {
+        .Solid => ""
+        .Cut => "fn cover(s: Spot) -> f32 { return 0.5 + (sin(s.lp.x * 60.0) * sin(s.lp.y * 60.0) + 0.3) * 0.5; }"
+        .Glass => "fn cover(s: Spot) -> f32 { return 0.35; }"
+    }
+    let dress = s.sheer_material(bob.Material { wgsl: "$DRESS$holes", numbers: [], pictures: [], sent: false }, how, how == .Cut)
     let levels: Vec<bob.Level> = []
     for l in 0u64..4 {
         let mesh = s.mesh(shape(l))

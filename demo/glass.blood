@@ -1,0 +1,76 @@
+/// A yard of coloured panes, glass balls, wire fences and leaves, for looking at bob's glass and cut-outs and timing them.
+namespace demo
+
+/// Its shadow needs only `cover`, which does not look at `tints`.
+priv const WIRE: str = r#"
+@group(1) @binding(0) var<storage, read> tints: array<vec4f>;
+fn surface(s: Spot) -> Skin { return Skin(s.own.rgb * tints[0].rgb, s.ln, 0.45, 1.0, 1.0, 0.04, vec3f(0.0)); }
+fn cover(s: Spot) -> f32 { let q = vec2f(s.lp.x + s.lp.y, s.lp.x - s.lp.y) * 6.0; let d = abs(fract(q) - 0.5); return 0.5 + (max(d.x, d.y) - 0.42) * 4.0; }
+"#
+priv const LEAF: str = r#"
+fn surface(s: Spot) -> Skin { let rib = smoothstep(0.03, 0.0, abs(s.lp.x)); return Skin(mix(s.own.rgb, s.own.rgb * 1.5 + 0.05, rib), s.ln, 0.6, 0.0, 1.0, 0.04, vec3f(0.0)); }
+fn cover(s: Spot) -> f32 { let y = s.lp.y; let wide = 0.42 * sin(clamp(y, 0.0, 1.0) * 3.14159) * (0.9 + 0.1 * abs(sin(y * 40.0))); return 0.5 + (wide - abs(s.lp.x)) * 8.0; }
+"#
+
+/// An upright sheet, seen from the side it faces: towards -z.
+priv fn sheet(w: f32, h: f32) -> Vec<bob.Vertex> {
+    let o: Vec<bob.Vertex> = []
+    for c in [(-0.5f32, 0.0f32), (-0.5, 1.0), (0.5, 1.0), (-0.5, 0.0), (0.5, 1.0), (0.5, 0.0)] {
+        o.push(bob.Vertex { x: c.0 * w, y: c.1 * h, z: 0.0, part: 0.0, nx: 0.0, ny: 0.0, nz: -1.0, id: 0.0 })
+    }
+    o
+}
+
+/// `count` pieces of glass, half as many leaves, and fences between them.
+pub fn glaze(mut s: bob.Scene, plain: u64, count: u64) -> Night {
+    s.corners = 0.8
+    s.sun.reach = 40.0
+    s.air.sky = bob.v3(0.30, 0.36, 0.46)
+    let clear = s.sheer_material(bob.glass(), .Glass, false)
+    let pane = s.sheer_material(bob.glass(), .Glass, true)
+    let wire = s.sheer_material(bob.Material { wgsl: WIRE.clone(), numbers: [[1.0, 1.0, 1.0, 1.0]], pictures: [], sent: false }, .Cut, true)
+    let leaf = s.sheer_material(bob.Material { wgsl: LEAF.clone(), numbers: [], pictures: [], sent: false }, .Cut, true)
+    let glassy = [s.crowd(s.mesh(sheet(1.6, 2.2)), pane, count, .Moving, false), s.crowd(s.mesh(bob.ball(0.6, 28)), clear, count, .Moving, false), s.crowd(s.mesh(bob.block(0.9, 1.4, 0.9)), clear, count, .Moving, false)]
+    let boxes = s.crowd(s.mesh(bob.block(0.8, 0.8, 0.8)), plain, count, .Still, true)
+    let fences = s.crowd(s.mesh(sheet(4.0, 1.8)), wire, count, .Moving, true)
+    let leaves = s.crowd(s.mesh(sheet(1.0, 1.0)), leaf, count, .Moving, true)
+    let wide = (count.to_f32() * 5.0).sqrt()
+    let up = bob.v3(0.0, 1.0, 0.0)
+    for i in 0..count {
+        let a = i.to_f32()
+        let x = std.f32.sin(a * 12.9898) * 43.7585
+        let z = std.f32.sin(a * 78.233) * 43.7585
+        let p = bob.v3((x - std.f32.floor(x) - 0.5) * wide, 0.0, (z - std.f32.floor(z)) * wide)
+        let hue = std.f32.TAU * a * 0.618034
+        let turn = bob.about(up, a * 2.4)
+        let q = bob.Inst { x: p.x, y: if i % 3 == 1 { 0.6 } else if i % 3 == 2 { 0.7 } else { 0.0 }, z: p.z, scale: 1.0, turn, a: 0.5 + 0.5 * std.f32.cos(hue), b: 0.5 + 0.5 * std.f32.cos(hue - 2.1), c: 0.5 + 0.5 * std.f32.cos(hue + 2.1), d: 0.15 + 0.1 * (i % 5).to_f32() }
+        s.crowds[glassy[i % 3]].list.push(q)
+        if i % 4 == 0 { s.crowds[boxes].list.push(bob.Inst { x: p.x + 1.7, y: 0.4, z: p.z + 0.9, scale: 1.0, turn, a: 0.5, b: 0.42, c: 0.34, d: 0.7 }) }
+        if i % 9 == 0 { s.crowds[fences].list.push(bob.Inst { x: p.x - 1.5, y: 0.0, z: p.z + 1.4, scale: 1.0, turn, a: 0.55, b: 0.56, c: 0.58, d: 0.0 }) }
+        if i % 2 == 0 { s.crowds[leaves].list.push(bob.Inst { x: p.x + 0.8, y: 0.0, z: p.z - 1.3, scale: 0.7 + 0.2 * (i % 3).to_f32(), turn, a: 0.10, b: 0.26 + 0.04 * (i % 4).to_f32(), c: 0.05, d: 0.0 }) }
+    }
+    let o = bob.Orbit.new(bob.v3(0.0, 0.8, 8.0), 14.0)
+    o.tilt = 0.25
+    Night { on: true, orbit: o, last: 0.0 }
+}
+
+/// Everything at once, for looking whether each shader still works beside all others.
+priv fn crowd_in(mut s: bob.Scene) {
+    s.bounce = 0.25
+    s.shadows = 200.0
+    s.weather.on = true
+    s.battle.on = true
+    s.lights.room = 64
+    s.lights.list.push(bob.Light.lamp(bob.v3(0.0, 1.6, 6.0), bob.v3(6.0, 3.0, 1.0), 8.0))
+    let _ = s.weapon(bob.Weapon.tracer())
+    let ball = [bob.ball(0.5, 24), bob.ball(0.5, 10)]
+    let fine = s.mesh(ball[0])
+    let coarse = s.mesh(ball[1])
+    for how in [bob.Cover.Cut, .Glass] {
+        let m = s.sheer_material(bob.Material { wgsl: "fn surface(s: Spot) -> Skin { return Skin(s.own.rgb, s.ln, 0.3, 0.0, 1.0, 0.04, vec3f(0.0)); }\nfn cover(s: Spot) -> f32 { return 0.55 + 0.4 * sin(s.lp.y * 30.0); }", numbers: [], pictures: [], sent: false }, how, how == .Cut)
+        let k = s.kind([bob.Level { mesh: fine, material: m, error: 0.0 }, bob.Level { mesh: coarse, material: m, error: 0.05 }], 64, true)
+        for i in 0u64..64 { let _ = s.place(k, bob.Inst { x: (i % 8).to_f32() * 1.3 - 4.5, y: if how == .Cut { 2.8 } else { 4.0 }, z: (i / 8).to_f32() * 3.0 + 2.0, scale: 1.0, turn: bob.NO_TURN, a: 0.8, b: 0.4, c: 0.2, d: 0.5 }) }
+        let p = raise(mut s, 7, false, how)
+        for q in 0u64..7 { s.kinds[p.kind].copies[q].z += if how == .Cut { 0.0 } else { 2.0 } }
+    }
+}

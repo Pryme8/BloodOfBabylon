@@ -9,8 +9,8 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
-transparency, the materials and pictures of model files, light from pictures, shadows of lamps, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
+What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, glass and cut-outs, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
+the materials and pictures of model files, light from pictures, shadows of lamps, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
@@ -166,6 +166,21 @@ Every copy is in the middle of its own move, at its own speed, and fades from on
 **Limits:** bones turn and shift but do not stretch, 256 at most. Moves are not mixed by body part, so nobody reloads while running unless there is a move for it. Bounced light reaches the figures but they give none. Feet do not feel for uneven ground.
 
 See `?battle=moves` and `?battle=people`. The figures are made from nothing in `demo/people.blood`.
+
+## Glass, cut-outs and both sides of a face
+
+```blood
+let pane = scene.sheer_material(bob.glass(), .Glass, true)   // seen from both sides
+let leaf = scene.sheer_material(my_leaf, .Cut, true)         // my_leaf also has: fn cover(s: Spot) -> f32
+```
+
+`cover` says how much is there, from 0 to 1. A **cut-out** is there where it passes one half; its edge is smooth, for the four samples of a pixel are written one by one, and
+its shadow has the same holes. **Glass** is drawn after all that is solid, farthest copy first, whatever crowd it is in, and keeps its shine however thin it is. A solid material has
+the very shader it had before, so the race runs as fast as ever. A yard of 10,000 panes, balls and glass boxes of three crowds, with leaves and fences between, 14,538 things in view: 0.3 ms on the
+graphics card, 0.8 ms in Blood (`demo/index.html?glass=yard&n=10000`).
+
+**Limits:** glass throws no shadow, gives no bounced light and does not bend what is behind it. Copies are sorted by their middles, not triangle by triangle. When crowds lie so mixed that they
+would take more than 600 draws, the nearest keep their exact order and the rest are sorted in slices. Under a sky one flies in, glass takes the haze of what is behind it.
 
 ## Lamps and spotlights
 

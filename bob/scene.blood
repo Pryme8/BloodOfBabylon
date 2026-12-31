@@ -78,8 +78,9 @@ pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thi
 /// lights: lamps and spotlights, see lights.blood; set `lights.room` before start().
 /// bounce: size in metres of the finest cells that bounced light is worked out in, or 0 for none; choose before start(). See bounce.blood. The boxes of
 /// cells reach 32, 64, 128, 256 and 512 cells from side to side, half that in height; past them the sky's and ground's plain light takes over.
+/// sheer: how each material is drawn, see cover.blood. panes: the glass drawn in the last frame.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub battle: Battle, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied> }
+pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub battle: Battle, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -90,7 +91,7 @@ pub fn Scene.new() -> Scene {
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
         meshes: [], materials: [], crowds: [], looks: [], drawn: 0, waiting: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
-        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), battle: Battle.new(), lights: Lights.new(), bodies: [], tied: []
+        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), battle: Battle.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new()
     }
 }
 
@@ -161,6 +162,7 @@ pub fn Scene.mesh(mut s: Scene, corners: Vec<Vertex>) -> u64 {
 }
 pub fn Scene.material(mut s: Scene, move m: Material) -> u64 {
     s.materials.push(move m)
+    s.sheer.push(WHOLE_SIDED)
     s.materials.len() - 1
 }
 pub const NONE: u32 = 0xffff_ffff
@@ -182,13 +184,15 @@ pub enum Motion { Still, Moving }
 pub fn Scene.crowd(mut s: Scene, mesh: u64, material: u64, room: u64, motion: Motion, shades: bool) -> u64 { s.add_crowd(mesh, material, room, motion == .Still, shades, false, NONE) }
 
 priv fn Scene.add_crowd(mut s: Scene, mesh: u64, material: u64, room: u64, still: bool, shades: bool, levelled: bool, body: u32) -> u64 {
+    // glass is sorted afresh every frame
+    let glassy = s.sheer[material].how == .Glass
     let round = s.meshes[mesh].round
     let look = s.looks.len()
     for i in 0..s.looks.len() {
         if s.looks[i].material == material && s.looks[i].round == round && s.looks[i].levelled == levelled && s.looks[i].body == body { look = i }
     }
     if look == s.looks.len() { s.looks.push(Look { material, round, levelled, body }) }
-    s.crowds.push(Crowd { mesh, material, look, room, list: if levelled { [] } else { Vec.with_capacity<Inst>(room) }, still, shades, sent: false, mid: v3(0.0, 0.0, 0.0), radius: 0.0, levelled, body, kind: s.kinds.len() })
+    s.crowds.push(Crowd { mesh, material, look, room, list: if levelled { [] } else { Vec.with_capacity<Inst>(room) }, still: still && !glassy, shades: shades && !glassy, sent: false, mid: v3(0.0, 0.0, 0.0), radius: 0.0, levelled, body, kind: s.kinds.len() })
     s.crowds.len() - 1
 }
 
@@ -347,6 +351,8 @@ priv fn put4(mut data: [f32], mut at: Cursor, v: V3, w: f32) {
 priv fn Scene.mesh_buffer(_s: Scene, i: u64) -> u64 { 1 + 2 * i }
 priv fn Scene.crowd_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + i }
 priv fn Scene.fade_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + s.crowds.len() + i }
+priv fn crowd_place(s: Scene, i: u64) -> u64 { s.crowd_buffer(i) }
+priv fn fade_place(s: Scene, i: u64) -> u64 { s.fade_buffer(i) }
 pub fn Scene.number_buffer(s: Scene, m: u64, i: u64) -> u64 {
     let at = 1 + 2 * s.meshes.len() + 2 * s.crowds.len() + s.body_buffers()
     for k in 0..m { at += s.materials[k].numbers.len() }
@@ -539,7 +545,22 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     // copies to draw into the box of cells: also those neither seen nor shading
     let every: Vec<u32> = []
     s.drawn = 0
+    // what needs more than the loops below do for everything
+    let any_glass = false
+    let any_cut = false
+    let any_holes = false
+    for q in s.sheer.view_of() {
+        if q.how == .Glass { any_glass = true }
+        if q.how == .Cut { any_cut = true }
+        if q.own_shade() { any_holes = true }
+    }
     for i in 0..s.crowds.len() {
+        if any_glass && s.sheer[s.crowds[i].material].how == .Glass {
+            cast.push([0; 4])
+            runs.push([0; 6])
+            every.push(0)
+            continue
+        }
         let from = at.d
         let r0 = s.meshes[s.crowds[i].mesh].radius
         let shades = s.crowds[i].shades
@@ -613,6 +634,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         s.triangles += shown.to_u64() * s.meshes[s.crowds[i].mesh].order.len() / 3
         if at.d > from { op(mut cmd, mut at, [1, s.crowd_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()]) }
     }
+    if any_glass { s.glass_step(see, coarse, mut cmd, mut data, mut at) } else { s.panes.runs.clear() }
     let which = s.number_buffer(s.materials.len(), 0) + (if s.bounce > 0.0 { 6u64 } else { 0 })
     let more = 3 + 2 * s.looks.len() + (if s.corners > 0.0 { 1u64 } else { 0 }) + (if s.bounce > 0.0 { 4 * s.looks.len() + 3 } else { 0 })
     if s.shots == 1 {
@@ -627,14 +649,14 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         if !fresh[k] { continue }
         op(mut cmd, mut at, [14, k.to_u32(), (if k == 0 { 1u32 } else { 0 }) + (if k == final { 2u32 } else { 0 }), 3, 0, 4, 0, if k == 0 { 0 } else { (more + k - 1).to_u32() }])
         for i in 0..s.crowds.len() {
-            if cast[i][k] == 0 || !s.crowds[i].shades || s.crowds[i].body != NONE { continue }
+            if cast[i][k] == 0 || !s.crowds[i].shades || s.crowds[i].body != NONE || (any_holes && s.sheer[s.crowds[i].material].own_shade()) { continue }
             let m = s.mesh_buffer(s.crowds[i].mesh).to_u32()
             op(mut cmd, mut at, [5, 0, m, 0, 8, m + 1, 5, 1, s.crowd_buffer(i).to_u32(), 0, 6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), cast[i][k], 0])
         }
         let last = NONE
         for i in 0..s.crowds.len() {
             let b = s.crowds[i].body
-            if b == NONE || cast[i][k] == 0 || !s.crowds[i].shades { continue }
+            if b == NONE || cast[i][k] == 0 || !s.crowds[i].shades || (any_holes && s.sheer[s.crowds[i].material].own_shade()) { continue }
             let mesh = s.crowds[i].mesh
             let m = s.mesh_buffer(mesh).to_u32()
             if b != last {
@@ -645,6 +667,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
             op(mut cmd, mut at, [5, 0, m, 0, 8, m + 1, 5, 1, s.crowd_buffer(i).to_u32(), 0, 5, 3, s.tie_buffer(mesh).to_u32(), 0, 5, 4, s.move_buffer(i).to_u32(), 0])
             op(mut cmd, mut at, [6, s.meshes[mesh].order.len().to_u32(), cast[i][k], 0])
         }
+        if any_holes { s.shade_holes(k, cast, mut cmd, mut at) }
         op(mut cmd, mut at, [7])
     }
     let more_groups = more + count - 1
@@ -656,20 +679,26 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     if s.battle.on { s.battle_step(mut cmd, mut data, mut at) }
     s.light_step(wide, mut cmd, mut data, mut at)
     op(mut cmd, mut at, [2, 1])
-    for i in 0..s.crowds.len() {
-        if runs[i][1] + runs[i][3] + runs[i][5] == 0 { continue }
-        let m = s.crowds[i].material
-        let look = s.crowds[i].look.to_u32()
-        op(mut cmd, mut at, [3, 3 + look, 4, 0, 3 + 2 * look])
-        if s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, 4 + 2 * look]) }
-        op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0])
-        let corners = s.meshes[s.crowds[i].mesh].order.len().to_u32()
-        if s.crowds[i].levelled { op(mut cmd, mut at, [5, 2, s.fade_buffer(i).to_u32(), 0]) }
-        if s.crowds[i].body != NONE { op(mut cmd, mut at, [5, 3, s.tie_buffer(s.crowds[i].mesh).to_u32(), 0, 5, 4, s.move_buffer(i).to_u32(), 0]) }
-        for g in 0u64..3 { if runs[i][g * 2 + 1] > 0 { op(mut cmd, mut at, [6, corners, runs[i][g * 2 + 1], runs[i][g * 2]]) } }
+    // cut-outs after what is whole, which hides many of them
+    for late in [false, true] {
+        if late && !any_cut { continue }
+        for i in 0..s.crowds.len() {
+            if runs[i][1] + runs[i][3] + runs[i][5] == 0 || (any_cut && (s.sheer[s.crowds[i].material].how == .Cut) != late) { continue }
+            s.take_up(i, mut cmd, mut at)
+            let corners = s.meshes[s.crowds[i].mesh].order.len().to_u32()
+            for g in 0u64..3 { if runs[i][g * 2 + 1] > 0 { op(mut cmd, mut at, [6, corners, runs[i][g * 2 + 1], runs[i][g * 2]]) } }
+        }
     }
     // the sky last, only where nothing else was drawn
     op(mut cmd, mut at, [3, 2, 4, 0, if w.on { (more_groups + 26).to_u32() + w.cur * 3 + w.next } else { 2 }, 9, 3])
+    // glass over all of it, farthest first
+    let held = NONE
+    for q in s.panes.runs.view_of() {
+        let i = q[0].to_u64()
+        if q[0] != held { s.take_up(i, mut cmd, mut at) }
+        held = q[0]
+        op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), q[2], q[1]])
+    }
     if s.battle.on { s.battle_add(mut cmd, mut at) }
     op(mut cmd, mut at, [7])
     if s.corners > 0.0 {
@@ -691,6 +720,46 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     }
     s.weather.was = s.weather.seen
     at
+}
+
+/// Readies one crowd for drawing in the picture: its program, what that reads, its shape and its copies.
+@inline
+priv fn Scene.take_up(s: Scene, i: u64, mut cmd: [u32], mut at: Cursor) {
+    let m = s.crowds[i].material
+    let look = s.crowds[i].look.to_u32()
+    op(mut cmd, mut at, [3, 3 + look, 4, 0, 3 + 2 * look])
+    if s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, 4 + 2 * look]) }
+    op(mut cmd, mut at, [5, 0, s.mesh_buffer(s.crowds[i].mesh).to_u32(), 0, 8, (s.mesh_buffer(s.crowds[i].mesh) + 1).to_u32(), 5, 1, s.crowd_buffer(i).to_u32(), 0])
+    if s.crowds[i].levelled { op(mut cmd, mut at, [5, 2, s.fade_buffer(i).to_u32(), 0]) }
+    if s.crowds[i].body != NONE { op(mut cmd, mut at, [5, 3, s.tie_buffer(s.crowds[i].mesh).to_u32(), 0, 5, 4, s.move_buffer(i).to_u32(), 0]) }
+}
+
+/// Draws into shadow square k what `SHADE` cannot: cut-outs and faces with two sides.
+priv fn Scene.shade_holes(s: Scene, k: u64, cast: Vec<[u32; 4]>, mut cmd: [u32], mut at: Cursor) {
+    let base = s.holes_from()
+    let squares = s.square_count().to_u32()
+    let before: Vec<u32> = []
+    let n: u32 = 0
+    for q in s.looks {
+        before.push(n)
+        if s.sheer[q.material].own_shade() { n += 1 }
+    }
+    for i in 0..s.crowds.len() {
+        let m = s.crowds[i].material
+        if cast[i][k] == 0 || !s.crowds[i].shades || !s.sheer[m].own_shade() { continue }
+        let j = before[s.crowds[i].look]
+        let mesh = s.mesh_buffer(s.crowds[i].mesh).to_u32()
+        op(mut cmd, mut at, [3, base[0] + j, 4, 0, base[1] + j * (squares + 1) + k.to_u32()])
+        if s.sheer[m].how == .Cut && s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, base[1] + j * (squares + 1) + squares]) }
+        op(mut cmd, mut at, [5, 0, mesh, 0, 8, mesh + 1, 5, 1, s.crowd_buffer(i).to_u32(), 0])
+        if s.crowds[i].body != NONE { op(mut cmd, mut at, [5, 3, s.tie_buffer(s.crowds[i].mesh).to_u32(), 0, 5, 4, s.move_buffer(i).to_u32(), 0]) }
+        op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), cast[i][k], 0])
+    }
+}
+/// The first program and the first group of those: after everything else.
+priv fn Scene.holes_from(s: Scene) -> [u32; 2] {
+    let b = s.last_ones()
+    [b[0] + (if s.bodies.len() > 0 { 1u32 } else { 0 }), b[1] + (s.bodies.len() * s.square_count()).to_u32()]
 }
 
 /// Is a ball of this radius, so far from the middle of a box, partly in it?
@@ -848,8 +917,18 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if close { o.push_str(",\"air\",\"blend\",\"film\"") }
     if war { o.push_str(battle_roles(close, s.battle.shields)) }
     if s.bodies.len() > 0 { o.push_str(",\"bodies\"") }
+    for k in s.looks { if s.sheer[k.material].own_shade() { o.push_str(",\"holes\"") } }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${if s.looks[i].body != NONE { 2u32 } else if s.looks[i].levelled { 1u32 } else { 0u32 }}") }
+    o.push_str("],\"sheer\":[")
+    for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${s.sheer[s.looks[i].material].bits()}") }
+    o.push_str("],\"holes\":[")
+    let some = false
+    for i in 0..s.looks.len() {
+        if !s.sheer[s.looks[i].material].own_shade() { continue }
+        o.push_str("${if some { "," } else { "" }}$i")
+        some = true
+    }
     o.push_str("],\"files\":[")
     let first = true
     for m in s.materials {
@@ -878,8 +957,10 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         let shape = "${std.text.replace(plain, "/*fade*/", turned)}${if moving { BENT } else { TURNED }}"
         let change = if moving { "$BONES$BODY_FADES$FADES" } else if k.levelled { "$FADES_IN$FADES" } else { WHOLE.clone() }
         let about = if bounce { BOUNCED } else { EVEN }
+        let lit = lit_for(s.sheer[k.material])
+        let end = end_for(s.sheer[k.material], soft)
         o.push_str(",")
-        if soft { std.json.push_str(mut o, "$COMMON$open$squares$fire$near_by$shape$about$LIT$change$LIT_TWO${s.materials[k.material].wgsl}") } else { std.json.push_str(mut o, "$COMMON$open$squares$fire$near_by$shape$about$LIT$change$LIT_ONE${s.materials[k.material].wgsl}") }
+        std.json.push_str(mut o, "$COMMON$open$squares$fire$near_by$shape$about$lit$change$end${s.materials[k.material].wgsl}")
     }
     if soft {
         o.push_str(",")
@@ -889,7 +970,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         for k in s.looks {
             let shape = if k.round { ROUND } else { FLAT }
             o.push_str(",")
-            std.json.push_str(mut o, "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$TURNED$EVEN$LIT$CELLS${s.materials[k.material].wgsl}")
+            std.json.push_str(mut o, "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$TURNED$EVEN$LIT${cells_for(s.sheer[k.material])}${s.materials[k.material].wgsl}")
         }
         o.push_str(",")
         std.json.push_str(mut o, "$COMMON$PACK")
@@ -919,6 +1000,18 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if s.bodies.len() > 0 {
         o.push_str(",")
         std.json.push_str(mut o, "$COMMON$BONES$SHADE_BODIES")
+    }
+    for k in s.looks {
+        let q = s.sheer[k.material]
+        if !q.own_shade() { continue }
+        let moving = k.body != NONE
+        let shape = "${std.text.replace(if k.round { ROUND } else { FLAT }, "/*fade*/", if moving { ", @location(6) bx: vec3f, @location(7) by: vec3f" } else { "" })}${if moving { BENT } else { TURNED }}"
+        let ends = if moving { "$BONES$SHADE_CUT_BODY" } else { SHADE_CUT.clone() }
+        let holes = if q.how == .Cut { "${read_all(s.materials[k.material].wgsl, s.materials[k.material].pictures.len() > 0)}$SHADE_HOLES${s.materials[k.material].wgsl}" } else { "" }
+        // without a material the surface that LIT asks for must still be there
+        let none = if q.how == .Cut { "" } else { "fn surface(s: Spot) -> Skin { return Skin(vec3f(0.0), s.ln, 1.0, 0.0, 1.0, 0.0, vec3f(0.0)); }" }
+        o.push_str(",")
+        std.json.push_str(mut o, "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$EVEN$LIT$SUN_CLIP$ends$holes$none")
     }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
@@ -966,6 +1059,19 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if war { battle_groups(mut o, base, open_all, soft, close, air, s.battle.shields) }
     for b in 0..s.bodies.len() {
         for k in 0..s.square_count() { o.push_str(",[${s.last_ones()[0]},0,[[\"buffer\",0],[\"buffer\",${which + k}],[\"buffer\",${s.row_buffer(b)},24]]]") }
+    }
+    let pipe = s.holes_from()[0].to_u64()
+    for i in 0..s.looks.len() {
+        let m = s.looks[i].material
+        if !s.sheer[m].own_shade() { continue }
+        let cut = s.sheer[m].how == .Cut
+        let b = s.looks[i].body
+        let bones = if b != NONE { ",[\"buffer\",${s.row_buffer(b.to_u64())},24]" } else { "" }
+        let pictured = if cut && s.materials[m].pictures.len() > 0 { ",[\"smooth\",0,3]" } else { "" }
+        for k in 0..s.square_count() { o.push_str(",[$pipe,0,[[\"buffer\",0]$pictured,[\"buffer\",${which + k},9]$bones]]") }
+        o.push_str(",")
+        if cut { s.material_group(mut o, pipe, m) } else { o.push_str("[$pipe,1,[]]") }
+        pipe += 1
     }
     o.push_str("]}")
     o

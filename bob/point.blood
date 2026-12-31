@@ -6,7 +6,7 @@ namespace bob
 @derive(Copy)
 pub struct Found { pub crowd: u64, pub copy: u64, pub face: u64, pub far: f32, pub at: V3, pub out: V3 }
 
-/// The first face seen from its front within `far` metres along `way`, which must be one metre long. Things with levels are asked at their finest. Moving
+/// The first face seen from its front, or from either side where its material shows both, within `far` metres along `way`, which must be one metre long. Things with levels are asked at their finest. Moving
 /// bodies are left out: `Targets` knows them.
 pub fn Scene.first(s: Scene, from: V3, way: V3, far: f32) -> Option<Found> {
     let best = Found { crowd: 0, copy: 0, face: 0, far, at: from, out: way }
@@ -19,6 +19,7 @@ pub fn Scene.first(s: Scene, from: V3, way: V3, far: f32) -> Option<Found> {
         if levelled && s.kinds[kind].crowds[0] != i { continue }
         let list = if levelled { s.kinds[kind].copies.view_of() } else { s.crowds[i].list.view_of() }
         let r0 = s.meshes[mesh].radius
+        let both = s.sheer[s.crowds[i].material].both
         for k in 0..list.len() {
             let q = list[k]
             // most copies end here: the line passes their ball by, or only comes to it after something nearer
@@ -26,7 +27,7 @@ pub fn Scene.first(s: Scene, from: V3, way: V3, far: f32) -> Option<Found> {
             let r = r0 * q.scale
             let along = d.dot(way)
             if along + r < 0.0 || along - r > best.far || d.dot(d) - along * along > r * r { continue }
-            if s.meshes[mesh].enter(q, from, way, best.far) is .Some(f) {
+            if s.meshes[mesh].enter(q, from, way, best.far, both) is .Some(f) {
                 best = Found { crowd: i, copy: k, face: f.0, far: f.1, at: from.add(way.mul(f.1)), out: f.2 }
                 any = true
             }
@@ -36,7 +37,7 @@ pub fn Scene.first(s: Scene, from: V3, way: V3, far: f32) -> Option<Found> {
 }
 
 /// The nearest face of one copy that the line goes into: which, how far, and which way it looks.
-fn Mesh.enter(m: Mesh, q: Inst, from: V3, way: V3, far: f32) -> Option<(u64, f32, V3)> {
+fn Mesh.enter(m: Mesh, q: Inst, from: V3, way: V3, far: f32, both: bool) -> Option<(u64, f32, V3)> {
     // the line is brought to the shape, not the shape to the line
     let back = q.turn.back()
     let small = 1.0 / q.scale
@@ -56,6 +57,12 @@ fn Mesh.enter(m: Mesh, q: Inst, from: V3, way: V3, far: f32) -> Option<(u64, f32
         let v = v3(c.x, c.y, c.z).sub(o)
         let n = u.cross(v)
         let facing = 0.0 - n.dot(w)
+        if facing < 0.0 && both {
+            // from behind: the same face the other way round
+            std.mem.swap(mut u, mut v)
+            n = n.mul(-1.0)
+            facing = 0.0 - facing
+        }
         if facing <= 0.0 { continue }
         let e = p.sub(o)
         let at = n.dot(e)
