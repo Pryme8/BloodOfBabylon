@@ -1,0 +1,186 @@
+/// Ground that is not flat: heights on a grid, and platforms with steep sides that a grid cannot show. It answers how high the ground is, which way it faces
+/// and where a line meets it, and lays itself out as tiles with levels of detail. What it looks like is up to the paint.
+namespace bob
+
+/// A rectangle whose top runs straight from `low` at x0 to `high` at x1: a ramp, a quay, a deck. Where the ground is higher the ground counts.
+@derive(Copy)
+pub struct Deck { x0: f32, z0: f32, x1: f32, z1: f32, low: f32, high: f32 }
+
+/// heights: `wide` to a row, rows along x, the first at x, z, `step` metres apart. Beyond its edges the ground goes on as it is at the edge.
+pub struct Land { x: f32, z: f32, step: f32, wide: u64, deep: u64, heights: Vec<f32>, decks: Vec<Deck>, top: f32 }
+
+/// Flat ground at height 0.
+pub fn Land.flat() -> Land { Land { x: 0.0, z: 0.0, step: 1.0, wide: 0, deep: 0, heights: [], decks: [], top: 0.0 } }
+
+pub fn Land.new(x: f32, z: f32, step: f32, wide: u64, move heights: Vec<f32>) -> Land requires wide > 1 && heights.len() % wide == 0 && heights.len() > wide {
+    let top = heights[0]
+    for h in heights { top = std.f32.max(top, h) }
+    let deep = heights.len() / wide
+    Land { x, z, step, wide, deep, heights: move heights, decks: [], top }
+}
+pub fn Land.deck(mut l: Land, d: Deck) {
+    l.decks.push(d)
+    l.top = std.f32.max(l.top, std.f32.max(d.low, d.high))
+}
+
+/// The height of the bare ground, without the platforms: exactly that of the finest tiles.
+pub fn Land.soil(l: Land, x: f32, z: f32) -> f32 {
+    if l.wide == 0 { return 0.0 }
+    let u = std.f32.clamp((x - l.x) / l.step, 0.0, (l.wide - 1).to_f32() - 0.001)
+    let v = std.f32.clamp((z - l.z) / l.step, 0.0, (l.deep - 1).to_f32() - 0.001)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let p = u - i.to_f32()
+    let q = v - j.to_f32()
+    let at = j * l.wide + i
+    let a = l.heights[at]
+    let c = l.heights[at + l.wide + 1]
+    if p > q {
+        let b = l.heights[at + 1]
+        a + (b - a) * p + (c - b) * q
+    } else {
+        let d = l.heights[at + l.wide]
+        a + (d - a) * q + (c - d) * p
+    }
+}
+/// How high one stands at x, z.
+pub fn Land.at(l: Land, x: f32, z: f32) -> f32 {
+    let h = l.soil(x, z)
+    for d in l.decks {
+        if x < d.x0 || x > d.x1 || z < d.z0 || z > d.z1 { continue }
+        h = std.f32.max(h, d.low + (d.high - d.low) * (x - d.x0) / std.f32.max(0.001, d.x1 - d.x0))
+    }
+    h
+}
+/// Which way the ground faces there, seen over `span` metres: a boot asks for little, a building for much.
+pub fn Land.up(l: Land, x: f32, z: f32, span: f32) -> V3 {
+    if l.wide == 0 && l.decks.len() == 0 { return v3(0.0, 1.0, 0.0) }
+    let e = span * 0.5
+    v3(l.at(x - e, z) - l.at(x + e, z), span, l.at(x, z - e) - l.at(x, z + e)).unit()
+}
+/// Where a line goes into the ground.
+pub fn Land.meets(l: Land, from: V3, way: V3, far: f32) -> Met {
+    let none = Met { what: NOTHING, who: NONE, piece: NONE, far, out: way.mul(-1.0) }
+    if l.wide == 0 && l.decks.len() == 0 { return ground(from, way, far) }
+    if from.y > l.top && way.y >= 0.0 { return none }
+    // nothing to ask for before it comes down to the highest place
+    let a = if from.y > l.top { (from.y - l.top) / (0.0 - way.y) } else { 0.0 }
+    let pace = l.step * 0.5
+    while a < far {
+        let b = std.f32.min(far, a + pace)
+        let p = from.add(way.mul(b))
+        if p.y > l.at(p.x, p.z) {
+            if p.y > l.top && way.y >= 0.0 { return none }
+            a = b
+            continue
+        }
+        let low = a
+        let high = b
+        for _ in 0u64..10 {
+            let m = (low + high) * 0.5
+            let q = from.add(way.mul(m))
+            if q.y > l.at(q.x, q.z) { low = m } else { high = m }
+        }
+        let q = from.add(way.mul(high))
+        return Met { what: GROUND, who: NONE, piece: NONE, far: high, out: l.up(q.x, q.z, 1.0) }
+    }
+    none
+}
+
+/// Puts the ground into the scene as tiles of `cells` by `cells`, each a kind of its own with the levels `skips` names: [1, 4] is every height near by and
+/// every fourth far away. Platforms are not drawn: they look like whatever you build there. Returns the first kind and how many.
+pub fn Land.lay(l: Land, mut s: Scene, material: u64, cells: u64, skips: [u64]) -> (u64, u64) requires l.wide > 1 && cells > 0 {
+    let first = s.kinds.len()
+    let j: u64 = 0
+    while j + 1 < l.deep {
+        let i: u64 = 0
+        while i + 1 < l.wide {
+            let across = std.num.min(cells, l.wide - 1 - i)
+            let along = std.num.min(cells, l.deep - 1 - j)
+            let mid = v3(l.x + (i.to_f32() + across.to_f32() * 0.5) * l.step, l.heights[(j + along / 2) * l.wide + i + across / 2], l.z + (j.to_f32() + along.to_f32() * 0.5) * l.step)
+            let levels: Vec<Level> = []
+            for skip in skips {
+                let (mesh, error) = l.tile(mut s, i, j, across, along, skip, mid)
+                levels.push(Level { mesh, material, error })
+            }
+            let k = s.kind(levels, 1, true)
+            let _ = s.place(k, Inst { x: mid.x, y: mid.y, z: mid.z, scale: 1.0, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
+            i += cells
+        }
+        j += cells
+    }
+    (first, s.kinds.len() - first)
+}
+priv fn Land.spot(l: Land, i: u64, j: u64) -> f32 { l.heights[j * l.wide + i] }
+/// One tile, and how far it strays from the heights. Its edges hang down a little, so that no gap shows beside a neighbour of another level.
+priv fn Land.tile(l: Land, mut s: Scene, i: u64, j: u64, across: u64, along: u64, skip: u64, mid: V3) -> (u64, f32) {
+    let us = marks(across, skip)
+    let vs = marks(along, skip)
+    let verts: Vec<Vertex> = []
+    let order: Vec<u32> = []
+    let far: f32 = 0.0
+    for v in vs {
+        for u in us {
+            let x = l.x + (i + u).to_f32() * l.step
+            let z = l.z + (j + v).to_f32() * l.step
+            let n = v3(l.soil(x - l.step, z) - l.soil(x + l.step, z), l.step * 2.0, l.soil(x, z - l.step) - l.soil(x, z + l.step)).unit()
+            let p = v3(x, l.heights[(j + v) * l.wide + i + u], z).sub(mid)
+            far = std.f32.max(far, p.size())
+            verts.push(Vertex { x: p.x, y: p.y, z: p.z, part: 0.0, nx: n.x, ny: n.y, nz: n.z, id: 0.0 })
+        }
+    }
+    let row = us.len()
+    for b in 0..vs.len() - 1 {
+        for a in 0..row - 1 {
+            let k = (b * row + a).to_u32()
+            let r = row.to_u32()
+            for q in [k, k + r + 1, k + 1, k, k + r, k + r + 1] { order.push(q) }
+        }
+    }
+    let error: f32 = 0.0
+    if skip > 1 {
+        for v in 0..along + 1 {
+            for u in 0..across + 1 {
+                // the straight pieces between the heights that are left
+                let a = u / skip * skip
+                let b = v / skip * skip
+                let c = std.num.min(across, a + skip)
+                let d = std.num.min(along, b + skip)
+                let p = if c > a { (u - a).to_f32() / (c - a).to_f32() } else { 0.0 }
+                let q = if d > b { (v - b).to_f32() / (d - b).to_f32() } else { 0.0 }
+                let flat = (l.spot(i + a, j + b) * (1.0 - p) + l.spot(i + c, j + b) * p) * (1.0 - q) + (l.spot(i + a, j + d) * (1.0 - p) + l.spot(i + c, j + d) * p) * q
+                error = std.f32.max(error, (flat - l.spot(i + u, j + v)).abs())
+            }
+        }
+    }
+    // the hem: every edge corner once more, lower
+    let deep = 0.5 + error * 2.0 + l.step * 0.5
+    let rim: Vec<u32> = []
+    for a in 0..row { rim.push(a.to_u32()) }
+    for b in 1..vs.len() { rim.push((b * row + row - 1).to_u32()) }
+    for a in 1..row { rim.push(((vs.len() - 1) * row + row - 1 - a).to_u32()) }
+    for b in 1..vs.len() - 1 { rim.push(((vs.len() - 1 - b) * row).to_u32()) }
+    let base = verts.len().to_u32()
+    for k in rim {
+        let v = verts[k.to_u64()]
+        v.y -= deep
+        verts.push(v)
+    }
+    let n = rim.len()
+    for k in 0..n {
+        let m = (k + 1) % n
+        for q in [rim[k], rim[m], base + m.to_u32(), rim[k], base + m.to_u32(), base + k.to_u32()] { order.push(q) }
+    }
+    s.meshes.push(Mesh { verts, order, round: true, radius: far + deep, sent: false })
+    (s.meshes.len() - 1, error)
+}
+priv fn marks(n: u64, skip: u64) -> Vec<u64> {
+    let o: Vec<u64> = []
+    let k: u64 = 0
+    while k < n {
+        o.push(k)
+        k += skip
+    }
+    o.push(n)
+    o
+}

@@ -219,6 +219,23 @@ ear.hush(false, 0.0, 0.3, 0.1, 2.0, 3.0)                    // what stands bows 
 
 **Cost:** about 0.15 ms for each 2.7 ms of sound with a full mix, on its own thread, on our one test machine. **Limits:** walls do not block sound, there is one echo for the whole world, and moving things do not change pitch by themselves. No demo of its own yet.
 
+## Ground that is not flat
+
+`Land` (`bob/land.blood`) is ground from heights on a grid, plus platforms (`Deck`) for the steep-sided things a grid cannot show: ramps, quays, bridge decks.
+
+```
+let land = bob.Land.new(-1240.0, -1024.0, 4.0, 641, heights)   // first corner, metres apart, heights to a row
+let (first, many) = land.lay(mut s, paint, 64, [1, 4])          // tiles of 64 by 64; every height near by, every fourth far away
+land.deck(bob.Deck { x0: -95.0, z0: 0.0, x1: 195.0, z1: 60.0, low: 22.0, high: 75.0 })
+let y = land.at(x, z)                                           // how high one stands there
+let n = land.up(x, z, 6.0)                                      // which way the ground faces, over six metres
+let hit = land.meets(from, way, 500.0)                          // where a line goes into it
+```
+
+- **What you stand on is what you see.** `at` gives the height of the very triangles the finest tiles draw.
+- **Each tile knows how wrong its coarse version is** and swaps when that would show, like everything else with levels. Its edges hang down a little, so no gap opens between neighbours.
+- A `Block` still lands on height 0: take the ground's height off before `step` and put it back after.
+
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the
 coarsest shape whose error looks smaller than a pixel from where the camera is. A copy that changes is drawn in both shapes for a third of a second, and

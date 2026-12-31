@@ -8,7 +8,7 @@ namespace bob
 /// colour, strength: of the bolt. long, thick: the bolt. flash: size at the muzzle. flash_reach: how far that light goes. blast: size where it lands.
 /// sparks: how many there at most. smoke: how long it hangs, or 0. light_reach: how far the blast's light goes. wobble: how unsteadily it flies.
 /// trail: how long what it leaves in the air hangs, or 0. beam: above 0, a line that is there at once, for so long. heat: 0 the fire keeps the bolt's
-/// colour, 1 it burns orange. speed: metres a second. arc: how high the middle of the path rises, as a share of its length.
+/// colour, 1 it burns orange, below 0 nothing burns and what hangs in the air has the colour of the bolt: dust, spray (give those strength 0). speed: metres a second. arc: how high the middle of the path rises, as a share of its length.
 @derive(Copy)
 pub struct Weapon { colour: V3, strength: f32, long: f32, thick: f32, flash: f32, flash_reach: f32, blast: f32, sparks: f32, smoke: f32, light_reach: f32, wobble: f32, trail: f32, beam: f32, heat: f32, speed: f32, arc: f32 }
 
@@ -343,13 +343,13 @@ fn way(s: Shot, k: Kind, t: f32) -> vec3f {
     let lt = 0.12 + 0.22 * size; if (hit < lt) { let f = 1.0 - hit / lt; lamp(at + vec3f(0.0, size * 0.3, 0.0), at, k.hit.w * big, mix(col, vec3f(1.0, 0.45, 0.14), heat) * f * f * k.colour.w * (0.05 + 0.024 * size)); }
     let near = pixels(at, 1.0); let ns = u32(k.hit.y * clamp(near * 0.35 * sqrt(size), 0.0, 1.0)); let st = 0.35 + 0.30 * sqrt(size);
     if (hit < st) { for (var i = 0u; i < ns; i++) { let q = seed * 91.0 + f32(i); var v = hash3(q); v.y = abs(v.y) * 1.3 + 0.2; v = (v - dir * 0.35) * (3.0 + 4.5 * sqrt(size)) * (0.4 + hash1(q + 5.0)); let g = vec3f(0.0, -9.8, 0.0); let p = at + v * hit + g * hit * hit * 0.5; let u = v + g * hit; streak(p - u * 0.034, p, 0.010 + 0.0035 * size, 0.0, mix(col, vec3f(1.0, 0.55, 0.18), max(heat, 0.5)), (1.0 - hit / st) * 14.0); } }
-    if (size > 0.5) {
+    if (size > 0.5 && heat >= 0.0) {
         let burn = 0.42 + 0.42 * sqrt(size); let nf = u32(clamp(near * size * 0.22, 2.0, 16.0));
         if (hit < burn) { for (var i = 0u; i < nf; i++) { let q = seed + f32(i) * 0.171; let a = hit / burn; var v = hash3(q * 53.0); v.y = abs(v.y) * 1.1; let o = v * size * 1.05 * (1.0 - exp(-hit * 7.0 / sqrt(size))); puff(at + o + vec3f(0.0, size * 0.5 * a, 0.0), size * (0.30 + 0.45 * sqrt(a)) * (0.5 + 0.8 * hash1(q)), a, q, 2.0, mix(col, vec3f(1.0, 0.36, 0.07), heat), (1.0 - a * a) * 0.9); } }
     }
     if (k.hit.z > 0.0 && hit < k.hit.z) {
         let nd = u32(clamp(near * size * 0.10, 1.0, 14.0)); let a = hit / k.hit.z;
-        for (var i = 0u; i < nd; i++) { let q = seed + f32(i) * 0.219; var v = hash3(q * 23.0); v.y = abs(v.y) * 1.6 + 0.15; let o = v * size * (0.9 + 0.5 * hash1(q)) * (1.0 - exp(-hit * 3.0 / sqrt(size + 0.2))); let late = smoothstep(0.0, 0.12, a); puff(at + o * vec3f(1.0, 1.2, 1.0) + wind * hit + vec3f(0.0, sqrt(size) * hit * 0.9, 0.0), size * (0.35 + 1.15 * sqrt(a)), a, q, 1.0, mix(vec3f(0.17, 0.13, 0.095), vec3f(0.10, 0.095, 0.09), hash1(q + 2.0)), late * pow(1.0 - a, 1.4) * select(0.22, 0.62, size > 2.0)); }
+        for (var i = 0u; i < nd; i++) { let q = seed + f32(i) * 0.219; var v = hash3(q * 23.0); v.y = abs(v.y) * 1.6 + 0.15; let o = v * size * (0.9 + 0.5 * hash1(q)) * (1.0 - exp(-hit * 3.0 / sqrt(size + 0.2))); let late = smoothstep(0.0, 0.12, a); puff(at + o * vec3f(1.0, 1.2, 1.0) + wind * hit + vec3f(0.0, sqrt(size) * hit * 0.9, 0.0), size * (0.35 + 1.15 * sqrt(a)), a, q, 1.0, select(mix(vec3f(0.17, 0.13, 0.095), vec3f(0.10, 0.095, 0.09), hash1(q + 2.0)), col, heat < 0.0), late * pow(1.0 - a, 1.4) * select(0.22, 0.62, size > 2.0)); }
     }
 }
 "#
