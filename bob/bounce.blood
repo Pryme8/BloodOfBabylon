@@ -7,12 +7,12 @@ namespace bob
 
 /// Boxes, and cells and points across one of them.
 pub const BOXES: u32 = 5
-const CELLS_IN_BOX: u32 = 131072
+priv const CELLS_IN_BOX: u32 = 131072
 /// Bytes a cell takes: five words of two sums each.
-const CELL_BYTES: u32 = 20
+priv const CELL_BYTES: u32 = 20
 
 /// Without bounced light: the sky's colour from above and the ground's from below, everywhere the same.
-const EVEN: str = r#"
+priv const EVEN: str = r#"
 struct Round { none: f32 }
 fn round_at(p: vec3f, n: vec3f) -> Round { return Round(0.0); }
 fn round_from(q: Round, n: vec3f) -> vec3f { return open_from(n); }
@@ -20,7 +20,7 @@ fn round_tint(q: Round, d: vec3f) -> vec3f { return vec3f(1.0); }
 "#
 
 /// With it. The light round a point: for each colour a slope (xyz) and a mean (w).
-const BOUNCED: str = r#"
+priv const BOUNCED: str = r#"
 @group(0) @binding(5) var bounce_r: texture_3d<f32>;
 @group(0) @binding(6) var bounce_g: texture_3d<f32>;
 @group(0) @binding(7) var bounce_b: texture_3d<f32>;
@@ -54,7 +54,7 @@ fn round_at(p: vec3f, n: vec3f) -> Round {
 "#
 
 /// Draws the scene into the cells of one box, seen along x, y and z in turn. A face counts only in the view it faces most, 16 looks to a cell.
-const CELLS: str = r#"
+priv const CELLS: str = r#"
 @group(0) @binding(4) var<storage, read_write> cells: array<atomic<u32>>;
 @group(0) @binding(10) var<uniform> axis: vec4u;
 @vertex fn vs(i: In) -> Out {
@@ -75,7 +75,7 @@ fn two(a: f32, b: f32) -> u32 { return u32(a * 63.0 + 0.5) | (u32(b * 63.0 + 0.5
 "#
 
 /// One bit a cell says whether it holds enough surface to stop light; 64 of them, a block of four by four by four, are looked at in one go.
-const PACK: str = r#"
+priv const PACK: str = r#"
 @group(0) @binding(1) var<storage, read> cells: array<u32>;
 @group(0) @binding(2) var<storage, read_write> bits: array<atomic<u32>>;
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -88,7 +88,7 @@ const PACK: str = r#"
 "#
 
 /// Following a line through the cells, and reading what a cell holds.
-const WALK: str = r#"
+priv const WALK: str = r#"
 @group(0) @binding(1) var<storage, read> cells: array<u32>;
 @group(0) @binding(2) var<storage, read> bits: array<u32>;
 struct Hit { t: f32, l: u32, at: vec3i, side: vec3f, hit: bool }
@@ -134,7 +134,7 @@ fn lit_cell(k: Cell, p: vec3f, n: vec3f, l: u32) -> vec3f {
 "#
 
 /// Each cell that holds something works out its own light once a turn, so that the many lines that end in it need not.
-const LAMPS: str = r#"
+priv const LAMPS: str = r#"
 @group(0) @binding(3) var<storage, read_write> lamps: array<vec2u>;
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_index) i: u32) {
     let l = u32(F.turn.x); let j = (l * 2048u + w.x) * 2u; if (((bits[j + (i >> 5u)] >> (i & 31u)) & 1u) == 0u) { return; }
@@ -144,7 +144,7 @@ const LAMPS: str = r#"
 }
 "#
 
-const TRACE: str = r#"
+priv const TRACE: str = r#"
 @group(0) @binding(3) var<storage, read> lamps: array<vec2u>;
 @group(0) @binding(11) var out_r: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(12) var out_g: texture_storage_3d<rgba16float, write>;

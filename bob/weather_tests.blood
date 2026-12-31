@@ -4,7 +4,7 @@ priv fn sky(on: bool) -> Scene {
     let s = Scene.new()
     let p = s.material(plain())
     let b = s.mesh(block(1.0, 1.0, 1.0))
-    let _ = s.crowd(b, p, 8, false, true)
+    let _ = s.crowd(b, p, 8, .Moving, true)
     s.weather.on = on
     s
 }

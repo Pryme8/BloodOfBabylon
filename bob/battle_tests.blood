@@ -5,7 +5,7 @@ priv fn field(on: bool) -> Scene {
     let s = Scene.new()
     let p = s.material(plain())
     let m = s.mesh(cube())
-    let c = s.crowd(m, p, 1, true, true)
+    let c = s.crowd(m, p, 1, .Still, true)
     s.crowds[c].list.push(Inst { x: 0.0, y: 0.0, z: 20.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 })
     s.battle.on = on
     s.battle.room = 64

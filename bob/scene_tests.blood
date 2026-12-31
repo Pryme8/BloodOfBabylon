@@ -39,7 +39,7 @@ test "a still crowd is sent once and drawn only when in view" {
     let s = Scene.new()
     let m = s.mesh(cube())
     let p = s.material(plain())
-    let c = s.crowd(m, p, 4, true, true)
+    let c = s.crowd(m, p, 4, .Still, true)
     for x in [0.0f32, 5.0, 10.0] { s.crowds[c].list.push(Inst { x, y: 0.0, z: 40.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 }) }
     let cmd: Vec<u32> = Vec.filled(4096, 0)
     let data: Vec<f32> = Vec.filled(4096, 0.0)
@@ -62,7 +62,7 @@ test "corners add one pass and its pictures, and leave a scene without them alon
         s.corners = reach
         let m = s.mesh(cube())
         let p = s.material(plain())
-        let c = s.crowd(m, p, 1, false, true)
+        let c = s.crowd(m, p, 1, .Moving, true)
         s.crowds[c].list.push(Inst { x: 0.0, y: 0.0, z: 20.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 })
         let cmd: Vec<u32> = Vec.filled(4096, 0)
         let data: Vec<f32> = Vec.filled(4096, 0.0)
@@ -93,4 +93,18 @@ test "what does not fit in one frame goes up in the next, each thing once" {
     let none = Scene.new()
     assert sums == 20 * 100 + none.frame(0.0, 1.6, mut cmd, mut data).d - base && frames == 5
     assert s.frame(0.0, 1.6, mut cmd, mut data).d == base
+}
+
+test "no word of Blood strays into the shaders" {
+    // these run only in a browser, so nothing here would notice otherwise
+    let s = Scene.new()
+    s.corners = 0.5
+    s.bounce = 0.25
+    s.weather.on = true
+    s.battle.on = true
+    s.battle.shields = true
+    let _ = s.crowd(s.mesh(cube()), s.material(plain()), 1, .Moving, true)
+    let text = s.start().to_str() ?? ""
+    assert text.len() > 10000
+    for word in ["priv fn", "priv struct", "priv const", "pub fn", "pub struct"] { assert !text.contains(word) }
 }

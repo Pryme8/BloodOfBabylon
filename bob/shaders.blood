@@ -1,7 +1,7 @@
 /// The WGSL every scene shares. A material adds `fn surface(s: Spot) -> Skin`.
 namespace bob
 
-const COMMON: str = r#"
+priv const COMMON: str = r#"
 struct Frame { view: mat4x4f, shade: mat4x4f, eye: vec4f, sun: vec4f, light: vec4f, sky: vec4f, ground: vec4f, low: vec4f, high: vec4f, side: vec4f, up: vec4f, ahead: vec4f, square: array<vec4f, 4>, clouds: vec4f, flash: vec4f, flash_to: vec4f, grid: array<vec4f, 5>, past: vec4f, turn: vec4f }
 @group(0) @binding(0) var<uniform> F: Frame;
 struct In { @location(0) p: vec4f, @location(1) n: vec4f, @location(2) at: vec4f, @location(3) turn: vec4f, @location(4) own: vec4f }
@@ -9,19 +9,19 @@ fn spin(q: vec4f, p: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, p); return p +
 fn place(i: In) -> vec3f { return i.at.xyz + spin(i.turn, i.p.xyz * i.at.w); }
 "#
 
-const SHADE: str = r#"
+priv const SHADE: str = r#"
 @group(0) @binding(1) var<uniform> which: vec4u;
 @vertex fn vs(i: In) -> @builtin(position) vec4f { let q = F.shade * vec4f(place(i), 1.0); let c = F.square[which.x]; return vec4f(q.xy * c.z + c.xy, q.z + c.w, 1.0); }
 "#
 
 /// Behind everything: the same air that far things fade into, so the horizon has no line.
-const SKY: str = r#"
+priv const SKY: str = r#"
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let q = vec2f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0); return Out(vec4f(q, 1.0, 1.0), q); }
 fn behind(i: Out) -> vec4f { return vec4f(air(normalize(F.ahead.xyz + F.side.xyz * i.at.x + F.up.xyz * i.at.y)), 1.0); }
 "#
 
-const LIT: str = r#"
+priv const LIT: str = r#"
 @group(0) @binding(1) var shadow: texture_depth_2d_array;
 @group(0) @binding(2) var nearer: sampler_comparison;
 @group(0) @binding(3) var smooth_: sampler;
@@ -73,7 +73,7 @@ fn lit(i: Out) -> Lit {
 }
 "#
 
-const FILM: str = r#"
+priv const FILM: str = r#"
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let x = max(picture(p.xy) * 0.95, vec3f(0.0)); let c = saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));
@@ -83,29 +83,29 @@ const FILM: str = r#"
 
 /// The two ways a shape's normals reach the pixels. What a corner hands on is the main cost of small shapes, so turn, normal, part and id travel
 /// packed: a: turn, turn, normal, part and id. Flat: the whole face takes the first corner's normal.
-const FLAT: str = r#"
+priv const FLAT: str = r#"
 struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f/*fade*/ }
 fn keep(i: In, o: ptr<function, Out>) {}
 fn normal(i: Out) -> vec3f { return unfold(unpack2x16snorm(i.a.z)); }
 "#
 /// Round: the normal changes smoothly from corner to corner. Part and id still come from the first.
-const ROUND: str = r#"
+priv const ROUND: str = r#"
 struct Out { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) lp: vec3f, @location(2) @interpolate(flat, first) a: vec4u, @location(3) @interpolate(flat, first) own: vec4f, @location(4) ln: vec3f/*fade*/ }
 fn keep(i: In, o: ptr<function, Out>) { (*o).ln = i.n.xyz; }
 fn normal(i: Out) -> vec3f { return normalize(i.ln + vec3f(1e-9)); }
 "#
 
 /// A copy that never changes level is always whole.
-const WHOLE: str = r#"
+priv const WHOLE: str = r#"
 @vertex fn vs(i: In) -> Out { return hand(i); }
 fn give_way(i: Out) {}
 "#
 /// A copy that is changing level is drawn at both for a moment, and each pixel belongs to one of them: never a hole, never a double. fade above 0:
 /// arriving, keeps that share of the pixels. Below 0: leaving, keeps the rest. 0: whole.
-const FADES_IN: str = r#"
+priv const FADES_IN: str = r#"
 @vertex fn vs(i: In, @location(5) fade: f32) -> Out { var o = hand(i); o.fade = fade; return o; }
 "#
-const FADES: str = r#"
+priv const FADES: str = r#"
 fn give_way(i: Out) {
     if (i.fade == 0.0) { return; }
     let q = fract(52.9829189 * fract(dot(floor(i.clip.xy), vec2f(0.06711056, 0.00583715))));
@@ -114,31 +114,31 @@ fn give_way(i: Out) {
 "#
 
 /// How the pieces above end, without and with corners.
-const SKY_ONE: str = r#"@fragment fn fs(i: Out) -> @location(0) vec4f { return behind(i); }"#
-const SKY_TWO: str = r#"
+priv const SKY_ONE: str = r#"@fragment fn fs(i: Out) -> @location(0) vec4f { return behind(i); }"#
+priv const SKY_TWO: str = r#"
 struct Two { @location(0) all: vec4f, @location(1) soft: vec4f }
 @fragment fn fs(i: Out) -> Two { return Two(behind(i), vec4f(0.0)); }"#
-const LIT_ONE: str = r#"
+priv const LIT_ONE: str = r#"
 @fragment fn fs(i: Out) -> @location(0) vec4f { give_way(i); return vec4f(lit(i).all, 1.0); }
 "#
-const LIT_TWO: str = r#"
+priv const LIT_TWO: str = r#"
 struct Two { @location(0) all: vec4f, @location(1) soft: vec4f }
 @fragment fn fs(i: Out) -> Two { give_way(i); let k = lit(i); return Two(vec4f(k.all, 1.0), vec4f(k.soft, 1.0)); }
 "#
-const FILM_ONE: str = r#"
+priv const FILM_ONE: str = r#"
 @group(0) @binding(0) var seen: texture_2d<f32>;
 fn picture(p: vec2f) -> vec3f { return textureLoad(seen, vec2i(p), 0).rgb; }
 "#
 
 /// Distance ahead of the camera, from the depth picture.
-const DEEP: str = r#"
+priv const DEEP: str = r#"
 @group(0) @binding(1) var deep: texture_depth_multisampled_2d;
 fn ahead_at(p: vec2i) -> f32 { return F.side.w / (F.up.w - textureLoad(deep, clamp(p, vec2i(0), vec2i(textureDimensions(deep)) - 1), 0)); }
 "#
 
 /// Takes the corners' share out of the soft light. The corner picture is half size and speckled in a four by four pattern: the mean of any four by four
 /// patch is clean, and looks at another distance count for little, so nothing bleeds round an edge.
-const FILM_TWO: str = r#"
+priv const FILM_TWO: str = r#"
 @group(0) @binding(2) var seen: texture_2d<f32>;
 @group(0) @binding(3) var soft: texture_2d<f32>;
 @group(0) @binding(4) var corner: texture_2d<f32>;
@@ -153,7 +153,7 @@ fn picture(p: vec2f) -> vec3f {
 
 /// How much of the sky each spot sees, from the depth picture alone: along two lines through the spot, how high does what stands nearby rise on either
 /// side? The open angle between them, weighed by the surface's own slope, is the answer (Jimenez and others, 2016, "ground truth ambient occlusion").
-const CORNER: str = r#"
+priv const CORNER: str = r#"
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
 const STEPS = 4;
 fn spot(p: vec2i, size: vec2f) -> vec3f { let q = (vec2f(p) + 0.5) / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0); return vec3f(q.x * length(F.side.xyz), q.y * length(F.up.xyz), 1.0) * ahead_at(p); }

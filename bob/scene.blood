@@ -5,68 +5,68 @@ namespace bob
 /// 32 bytes. part (0 to 255) and id (up to 16 million) are free for a material to use; a triangle's three corners must agree on them.
 @repr(C)
 @derive(Copy)
-pub struct Vertex { x: f32, y: f32, z: f32, part: f32, nx: f32, ny: f32, nz: f32, id: f32 }
+pub struct Vertex { pub x: f32, pub y: f32, pub z: f32, pub part: f32, pub nx: f32, pub ny: f32, pub nz: f32, pub id: f32 }
 
 /// One copy of a mesh, 48 bytes: place, size, turn, and four numbers its material may read as it likes.
 @repr(C)
 @derive(Copy)
-pub struct Inst { x: f32, y: f32, z: f32, scale: f32, turn: Turn, a: f32, b: f32, c: f32, d: f32 }
+pub struct Inst { pub x: f32, pub y: f32, pub z: f32, pub scale: f32, pub turn: Turn, pub a: f32, pub b: f32, pub c: f32, pub d: f32 }
 
 /// A shape. order: its triangles, three corners each. A face takes its part and id from its first corner alone, so faces share corners freely.
 /// round: some face has corners with different normals, so normals are smoothed across faces. Otherwise faces are flat and the first corner gives the
 /// normal too: a box then has 8 corners, not 24. radius: from its own origin to its farthest point.
-pub struct Mesh { verts: Vec<Vertex>, order: Vec<u32>, round: bool, radius: f32, sent: bool }
+pub struct Mesh { pub verts: Vec<Vertex>, pub order: Vec<u32>, pub round: bool, pub radius: f32, pub sent: bool }
 
 /// How a surface looks: a WGSL function `fn surface(s: Spot) -> Skin` and whatever it reads. See shaders.blood for Spot and Skin.
 /// numbers: arrays the shader reads. files: packed texture files, each giving three texture arrays.
-pub struct Material { wgsl: str, numbers: Vec<Vec<f32>>, pictures: Vec<Picture>, sent: bool }
+pub struct Material { pub wgsl: str, pub numbers: Vec<Vec<f32>>, pub pictures: Vec<Picture>, pub sent: bool }
 
 /// Layers of one packed file: format as WebGPU names it, size, layers and smaller copies.
-pub struct Picture { file: str, format: str, size: u32, layers: u32, mips: u32, at: u64 }
+pub struct Picture { pub file: str, pub format: str, pub size: u32, pub layers: u32, pub mips: u32, pub at: u64 }
 
 /// Many copies of one mesh in one material: one draw. room: the most there can be. list: its copies,
 /// unless it is one level of a kind, `kind`: then `Kind.sorted` says which of its copies are drawn. body: which moving body.
-pub struct Crowd { mesh: u64, material: u64, look: u64, room: u64, list: Vec<Inst>, still: bool, shades: bool, sent: bool, mid: V3, radius: f32, levelled: bool, body: u32, kind: u64 }
+pub struct Crowd { pub mesh: u64, pub material: u64, pub look: u64, pub room: u64, pub list: Vec<Inst>, pub still: bool, priv shades: bool, pub sent: bool, pub mid: V3, pub radius: f32, priv levelled: bool, pub body: u32, pub kind: u64 }
 
 /// A copy of a kind drawn at some level. fade: above 0 arriving, below 0 leaving, 0 whole.
 @derive(Copy)
-pub struct Pick { k: u32, fade: f32 }
+pub struct Pick { priv k: u32, pub fade: f32 }
 
 /// A material on flat or on round shapes, with or without levels: the graphics card wants a program for each that is used.
 @derive(Copy)
-pub struct Look { material: u64, round: bool, levelled: bool, body: u32 }
+pub struct Look { pub material: u64, pub round: bool, priv levelled: bool, pub body: u32 }
 
 /// One level of detail. error: how far, in metres, it strays from the finest one.
 @derive(Copy)
-pub struct Level { mesh: u64, material: u64, error: f32 }
+pub struct Level { pub mesh: u64, pub material: u64, pub error: f32 }
 
 /// A thing with levels of detail, finest first, and its copies. Move a copy by writing to `copies`. Each frame every copy uses the coarsest level whose
 /// error looks smaller than `Detail.pixels`. sorted: ten lists a level, which copies are drawn at it this frame, by where they are seen. moves: what each copy of a moving body is doing, see body.blood.
-pub struct Kind { crowds: Vec<u64>, errors: Vec<f32>, radius: f32, copies: Vec<Inst>, swaps: Vec<Swap>, moves: Vec<Move>, sorted: Vec<Vec<Pick>> }
+pub struct Kind { pub crowds: Vec<u64>, pub errors: Vec<f32>, pub radius: f32, pub copies: Vec<Inst>, priv swaps: Vec<Swap>, pub moves: Vec<Move>, pub sorted: Vec<Vec<Pick>> }
 
 /// Which level a copy is on, which one it is leaving, and how far along the change is, 0 to 1.
 @derive(Copy)
-pub struct Swap { on: u32, was: u32, t: f32 }
+pub struct Swap { pub on: u32, pub was: u32, pub t: f32 }
 
 /// pixels: how wrong a level may look. seconds: how long a change takes. slack: how much farther than needed a copy must be before it goes coarser, so
 /// that one on the border does not flip back and forth.
 @derive(Copy)
-pub struct Detail { pixels: f32, seconds: f32, slack: f32 }
+pub struct Detail { pub pixels: f32, pub seconds: f32, pub slack: f32 }
 
 /// For measuring: every copy at `level`, stopped at `fade` (0 to 1) of a change from `leaving`. 1 is `level` alone.
 @derive(Copy)
-pub struct Hold { level: u32, leaving: u32, fade: f32 }
+pub struct Hold { pub level: u32, pub leaving: u32, pub fade: f32 }
 
 @derive(Copy)
-pub struct Camera { eye: V3, ahead: V3, fov: f32, near: f32, far: f32 }
+pub struct Camera { pub eye: V3, pub ahead: V3, pub fov: f32, pub near: f32, pub far: f32 }
 
 /// from: towards the sun. reach: half the width of the square that gets shadows, centred ahead of the camera.
 @derive(Copy)
-pub struct Sun { from: V3, colour: V3, reach: f32 }
+pub struct Sun { pub from: V3, pub colour: V3, pub reach: f32 }
 
 /// Light from above and below, and the smoke in the air. thick: how much is lost per metre.
 @derive(Copy)
-pub struct Air { sky: V3, ground: V3, low: V3, high: V3, thick: f32, exposure: f32 }
+pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thick: f32, pub exposure: f32 }
 
 /// tall: height of the picture in pixels, for choosing levels; web/bob.js keeps it right through `<app>_size`. fading, triangles: how many copies are
 /// changing level, and how many triangles are in view, for the last frame.
@@ -78,7 +78,7 @@ pub struct Air { sky: V3, ground: V3, low: V3, high: V3, thick: f32, exposure: f
 /// bounce: size in metres of the finest cells that bounced light is worked out in, or 0 for none; choose before start(). See bounce.blood. The boxes of
 /// cells reach 32, 64, 128, 256 and 512 cells from side to side, half that in height; past them the sky's and ground's plain light takes over.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { camera: Camera, sun: Sun, air: Air, meshes: Vec<Mesh>, materials: Vec<Material>, crowds: Vec<Crowd>, looks: Vec<Look>, drawn: u64, waiting: u64, groups: Vec<Vec<u32>>, corners: f32, kinds: Vec<Kind>, detail: Detail, hold: Option<Hold>, tall: f32, time: f32, fading: u64, triangles: u64, bounce: f32, boxes: [V3; 5], turns: u64, near: Vec<u32>, shadows: f32, squares: [V3; 4], sun_was: V3, shots: u64, weather: Weather, battle: Battle, bodies: Vec<Body>, tied: Vec<Tied> }
+pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub battle: Battle, priv bodies: Vec<Body>, pub tied: Vec<Tied> }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -162,7 +162,7 @@ pub fn Scene.material(mut s: Scene, move m: Material) -> u64 {
     s.materials.push(move m)
     s.materials.len() - 1
 }
-const NONE: u32 = 0xffff_ffff
+priv const NONE: u32 = 0xffff_ffff
 // adding nothing turns -0 into 0, which would otherwise count as another place
 priv fn spot_key(v: Vertex) -> str { "${(v.x + 0.0).to_bits()},${(v.y + 0.0).to_bits()},${(v.z + 0.0).to_bits()}" }
 priv fn corner_key(v: Vertex, round: bool) -> str {
@@ -172,8 +172,13 @@ priv fn corner_key(v: Vertex, round: bool) -> str {
 priv fn first_at(heads: Map<str, u32>, place: str) -> u32 { if heads.get_view(place) is .Some(v) { v } else { NONE } }
 priv fn same_face(a: Vertex, b: Vertex) -> bool { a.nx == b.nx && a.ny == b.ny && a.nz == b.nz && a.part == b.part && a.id == b.id }
 
-/// still: the copies never change after the first frame that draws them. They are sent once and drawn all or not at all, so give each district its own crowd.
-pub fn Scene.crowd(mut s: Scene, mesh: u64, material: u64, room: u64, still: bool, shades: bool) -> u64 { s.add_crowd(mesh, material, room, still, shades, false, NONE) }
+/// Still: the copies never change after the first frame that draws them. They are sent once and drawn all or not at all, so give each district its own
+/// crowd. Moving: they are looked at and sent every frame.
+@derive(Copy, Eq)
+pub enum Motion { Still, Moving }
+
+/// Room for many copies of one shape in one material. shades: they throw shadows.
+pub fn Scene.crowd(mut s: Scene, mesh: u64, material: u64, room: u64, motion: Motion, shades: bool) -> u64 { s.add_crowd(mesh, material, room, motion == .Still, shades, false, NONE) }
 
 priv fn Scene.add_crowd(mut s: Scene, mesh: u64, material: u64, room: u64, still: bool, shades: bool, levelled: bool, body: u32) -> u64 {
     let round = s.meshes[mesh].round
@@ -210,8 +215,7 @@ pub fn Scene.place(mut s: Scene, kind: u64, q: Inst) -> u64 {
 
 /// What a frame can see: four planes round the view, four round the sun's first square and how much wider each square is, all four sums at once, and the
 /// box of cells that is drawn afresh.
-@derive(Copy)
-struct Sight { px: simd<f32, 4>, py: simd<f32, 4>, pz: simd<f32, 4>, sx: simd<f32, 4>, sy: simd<f32, 4>, sz: simd<f32, 4>, sw: [simd<f32, 4>; 4], tiny: [f32; 4], count: u64, heart: V3, half: V3, eye: V3 }
+priv struct Sight { px: simd<f32, 4>, py: simd<f32, 4>, pz: simd<f32, 4>, sx: simd<f32, 4>, sy: simd<f32, 4>, sz: simd<f32, 4>, sw: [simd<f32, 4>; 4], tiny: [f32; 4], count: u64, heart: V3, half: V3, eye: V3 }
 
 /// Is a ball in view, and which is the first shadow square it falls in? `count` if none.
 @inline
@@ -256,7 +260,10 @@ priv fn Scene.choose(mut s: Scene, time: f32, see: Sight) {
         let copies = std.mem.take(mut s.kinds[k].copies)
         let swaps = std.mem.take(mut s.kinds[k].swaps)
         let sorted = std.mem.take(mut s.kinds[k].sorted)
-        while sorted.len() < n * 10 { sorted.push([]) }
+        if sorted.len() < n * 10 {
+            sorted.reserve(n * 10 - sorted.len())
+            while sorted.len() < n * 10 { sorted.push([]) }
+        }
         for g in 0..n * 10 { sorted[g].clear() }
         let hold = s.hold
         let slack = 1.0 + s.detail.slack
@@ -312,7 +319,7 @@ priv fn Scene.choose(mut s: Scene, time: f32, see: Sight) {
 /// The two arrays of a frame. cmd holds commands, data the numbers they send to the graphics card.
 /// 1 WRITE buffer, byte offset there, start in data, count of numbers. 2 PASS n. 3 PIPE n. 4 BIND slot, group. 5 VERTS slot, buffer, byte offset. 6 DRAW corners, copies, first copy. 7 END. 8 MESH buffer: draw its corners in order. 9 FILL corners, with no buffers. 10 COMPUTE n: a pass that only works things out. 11 SPREAD x, y, z. 12 CLEAR buffer, byte offset, bytes. 13 COPY volume, volume, y there. 14 SQUARE n, 1 for the first of the frame plus 2 for the last: a pass that draws one shadow square. 15 LISTED buffer, byte offset: draws as many as the graphics card counted. 16 INTO first and last time mark plus one (0 none), count of pictures, and for each its number, layer, level and 0 clear, 1 fill with ones, 2 keep.
 @derive(Copy)
-pub struct Cursor { c: u64, d: u64 }
+pub struct Cursor { pub c: u64, pub d: u64 }
 
 @inline
 priv fn op(mut cmd: [u32], mut at: Cursor, words: [u32]) {
@@ -899,7 +906,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         }
     }
     if war {
-        for code in battle_shaders(open.clone(), soft, close, s.battle.shields) {
+        for code in battle_shaders(open, soft, close, s.battle.shields) {
             o.push_str(",")
             std.json.push_str(mut o, code)
         }

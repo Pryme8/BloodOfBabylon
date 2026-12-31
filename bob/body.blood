@@ -6,28 +6,28 @@ namespace bob
 
 /// Where something is and which way it is turned.
 @derive(Copy)
-pub struct Pose { turn: Turn, at: V3 }
+pub struct Pose { pub turn: Turn, pub at: V3 }
 
 /// parent: number of the bone it hangs on, which must come before it, or its own number if it hangs on nothing. turn, at: how it sits there at rest.
 @derive(Copy)
-pub struct Bone { parent: u64, turn: Turn, at: V3 }
+pub struct Bone { pub parent: u64, pub turn: Turn, pub at: V3 }
 
 /// One move: a run of frames evenly spread over its seconds. One that loops ends on the frame it began with.
 @derive(Copy)
-pub struct Clip { first: u32, frames: u32, seconds: f32, loops: bool }
+pub struct Clip { pub first: u32, priv frames: u32, pub seconds: f32, pub loops: bool }
 
 /// rest: every bone at rest, in the shape's own space. rows: eight numbers a bone a frame. fresh: clips that pose() changed since the last frame. far: how much farther out than at rest any bone gets.
-pub struct Body { bones: Vec<Bone>, rest: Vec<Pose>, clips: Vec<Clip>, rows: Vec<f32>, far: f32, sent: bool, fresh: Vec<u32> }
+pub struct Body { pub bones: Vec<Bone>, pub rest: Vec<Pose>, pub clips: Vec<Clip>, pub rows: Vec<f32>, pub far: f32, pub sent: bool, pub fresh: Vec<u32> }
 
 /// Which four bones a corner follows, and how much, a byte each.
 @derive(Copy)
-pub struct Tie { bones: u32, shares: u32 }
-pub struct Tied { mesh: u64, list: Vec<Tie>, sent: bool }
+pub struct Tie { pub bones: u32, pub shares: u32 }
+pub struct Tied { pub mesh: u64, pub list: Vec<Tie>, pub sent: bool }
 
 /// What a copy is doing: a clip since when and how fast, and the one it is coming from, which fades out over `blend` seconds.
 @derive(Copy)
-pub struct Move { clip: u32, start: f32, rate: f32, was: u32, was_start: f32, was_rate: f32, since: f32, blend: f32 }
-const STAND: Move = Move { clip: 0, start: 0.0, rate: 1.0, was: 0, was_start: 0.0, was_rate: 1.0, since: 0.0, blend: 0.0 }
+pub struct Move { pub clip: u32, pub start: f32, pub rate: f32, pub was: u32, pub was_start: f32, pub was_rate: f32, pub since: f32, pub blend: f32 }
+priv const STAND: Move = Move { clip: 0, start: 0.0, rate: 1.0, was: 0, was_start: 0.0, was_rate: 1.0, since: 0.0, blend: 0.0 }
 
 /// First b, then a.
 @inline
@@ -188,7 +188,7 @@ pub fn Scene.row_buffer(s: Scene, body: u64) -> u64 { 1 + 2 * s.meshes.len() + 2
 pub fn Scene.move_buffer(s: Scene, crowd: u64) -> u64 { s.row_buffer(s.bodies.len()) + crowd }
 
 /// What a shader needs to bend a corner. moves: as move_of() gives them.
-const BONES: str = r#"
+priv const BONES: str = r#"
 @group(0) @binding(24) var<storage, read> rows: array<vec4f>;
 struct Tied { @location(6) bones: vec4u, @location(7) shares: vec4f, @location(8) moves: vec4f }
 struct Bent { r: vec4f, d: vec4f }
@@ -208,7 +208,7 @@ fn bend(t: Tied) -> Bent {
 fn bent(b: Bent, p: vec3f) -> vec3f { return spin(b.r, p) + 2.0 * (b.r.w * b.d.xyz - b.d.w * b.r.xyz + cross(b.r.xyz, b.d.xyz)); }
 "#
 
-const SHADE_BODIES: str = r#"
+priv const SHADE_BODIES: str = r#"
 @group(0) @binding(1) var<uniform> which: vec4u;
 @vertex fn vs(i: In, t: Tied) -> @builtin(position) vec4f {
     var j = i; j.p = vec4f(bent(bend(t), i.p.xyz), i.p.w); let q = F.shade * vec4f(place(j), 1.0); let c = F.square[which.x]; return vec4f(q.xy * c.z + c.xy, q.z + c.w, 1.0);
@@ -216,17 +216,17 @@ const SHADE_BODIES: str = r#"
 "#
 
 /// How a pixel gets from the shape's own space to the world. On a stone that is the copy's one turn. On a body it changes from corner to corner.
-const TURNED: str = r#"
+priv const TURNED: str = r#"
 alias Way = vec4f;
 fn way(i: Out) -> Way { return normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); }
 fn wend(q: Way, v: vec3f) -> vec3f { return spin(q, v); }
 "#
-const BENT: str = r#"
+priv const BENT: str = r#"
 struct Way { x: vec3f, y: vec3f, z: vec3f }
 fn way(i: Out) -> Way { let x = normalize(i.bx); let z = normalize(cross(x, i.by)); return Way(x, cross(z, x), z); }
 fn wend(q: Way, v: vec3f) -> vec3f { return q.x * v.x + q.y * v.y + q.z * v.z; }
 "#
-const BODY_FADES: str = r#"
+priv const BODY_FADES: str = r#"
 @vertex fn vs(i: In, @location(5) fade: f32, t: Tied) -> Out {
     let b = bend(t); var j = i; j.p = vec4f(bent(b, i.p.xyz), i.p.w); var o = hand(j); o.lp = i.p.xyz * i.at.w; o.fade = fade;
     o.bx = spin(i.turn, spin(b.r, vec3f(1.0, 0.0, 0.0))); o.by = spin(i.turn, spin(b.r, vec3f(0.0, 1.0, 0.0))); return o;

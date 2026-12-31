@@ -3,37 +3,37 @@
 namespace bob
 
 @derive(std.Json)
-struct GltfNode { name: str = "", children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], mesh: Option<u64>, skin: Option<u64> }
+priv struct GltfNode { name: str = "", children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], mesh: Option<u64>, skin: Option<u64> }
+@derive(Copy, std.Json)
+priv struct GltfPart { attributes: GltfPlaces }
+@derive(Copy, std.Json)
+priv struct GltfPlaces { POSITION: u64, JOINTS_0: Option<u64>, WEIGHTS_0: Option<u64> }
 @derive(std.Json)
-struct GltfPart { attributes: GltfPlaces }
+priv struct GltfMesh { primitives: Vec<GltfPart> }
 @derive(std.Json)
-struct GltfPlaces { POSITION: u64, JOINTS_0: Option<u64>, WEIGHTS_0: Option<u64> }
+priv struct GltfSkin { joints: Vec<u64> }
+@derive(Copy, std.Json)
+priv struct GltfList { bufferView: u64 = 0, byteOffset: u64 = 0, componentType: u32, count: u64 }
+@derive(Copy, std.Json)
+priv struct GltfView { byteOffset: u64 = 0, byteStride: u64 = 0 }
 @derive(std.Json)
-struct GltfMesh { primitives: Vec<GltfPart> }
+priv struct GltfTarget { node: Option<u64>, path: str }
 @derive(std.Json)
-struct GltfSkin { joints: Vec<u64> }
+priv struct GltfChannel { sampler: u64, target: GltfTarget }
+@derive(Copy, std.Json)
+priv struct GltfSampler { input: u64, output: u64 }
 @derive(std.Json)
-struct GltfList { bufferView: u64 = 0, byteOffset: u64 = 0, componentType: u32, count: u64 }
+priv struct GltfMove { channels: Vec<GltfChannel>, samplers: Vec<GltfSampler> }
 @derive(std.Json)
-struct GltfView { byteOffset: u64 = 0, byteStride: u64 = 0 }
+priv struct GltfScene { nodes: Vec<u64> = [] }
 @derive(std.Json)
-struct GltfTarget { node: Option<u64>, path: str }
-@derive(std.Json)
-struct GltfChannel { sampler: u64, target: GltfTarget }
-@derive(std.Json)
-struct GltfSampler { input: u64, output: u64 }
-@derive(std.Json)
-struct GltfMove { channels: Vec<GltfChannel>, samplers: Vec<GltfSampler> }
-@derive(std.Json)
-struct GltfScene { nodes: Vec<u64> = [] }
-@derive(std.Json)
-struct GltfFile { scenes: Vec<GltfScene>, nodes: Vec<GltfNode>, meshes: Vec<GltfMesh> = [], skins: Vec<GltfSkin> = [], accessors: Vec<GltfList> = [], bufferViews: Vec<GltfView> = [], animations: Vec<GltfMove> = [] }
+priv struct GltfFile { scenes: Vec<GltfScene>, nodes: Vec<GltfNode>, meshes: Vec<GltfMesh> = [], skins: Vec<GltfSkin> = [], accessors: Vec<GltfList> = [], bufferViews: Vec<GltfView> = [], animations: Vec<GltfMove> = [] }
 
 /// bones: the bones found, by the number of their node. names: the same by name, by which moves from other files find them.
 /// Such files look along +z with x to the left; everything read here is turned to this engine's x to the right by mirroring z, unless `keep` was asked for.
-pub struct Gltf { file: GltfFile, bytes: Vec<u8>, data: u64, keep: bool, bones: Vec<Bone>, names: Vec<str>, nodes: Vec<u64>, bone_of: Vec<u64> }
+pub struct Gltf { priv file: GltfFile, pub bytes: Vec<u8>, priv data: u64, pub keep: bool, pub bones: Vec<Bone>, pub names: Vec<str>, priv nodes: Vec<u64>, priv bone_of: Vec<u64> }
 
-const NO_BONE: u64 = 0xffff_ffff
+priv const NO_BONE: u64 = 0xffff_ffff
 
 priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
 

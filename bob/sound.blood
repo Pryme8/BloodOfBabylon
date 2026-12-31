@@ -5,20 +5,19 @@ namespace bob
 
 /// at, long: where in `samples` it lies.
 @derive(Copy)
-struct Take { at: u64, long: u64 }
+priv struct Take { at: u64, long: u64 }
 
 /// place: how far it has been read. wait: samples until it starts. step: how much is read for each sample given out. left, right: gains, on their way to
 /// to_left, to_right. late: samples by which the left ear, or if negative the right one, hears it later. dull: how much of each new sample passes. channel: which
 /// standing sound it is, or NONE. until: where it is cut dead.
-@derive(Copy)
-struct Voice { take: u32, place: f64, wait: f32, step: f32, left: f32, right: f32, to_left: f32, to_right: f32, glide: f32, late: f32, dull: f32, one: [f32; 2], two: [f32; 2], echo: f32, channel: u32, until: f64 }
+priv struct Voice { take: u32, place: f64, wait: f32, step: f32, left: f32, right: f32, to_left: f32, to_right: f32, glide: f32, late: f32, dull: f32, one: [f32; 2], two: [f32; 2], echo: f32, channel: u32, until: f64 }
 
 /// Pushes what stands (or the bass) down for a while.
 @derive(Copy)
-struct Hush { bass: bool, wait: f32, to: f32, down: f32, hold: f32, back: f32 }
+priv struct Hush { bass: bool, wait: f32, to: f32, down: f32, hold: f32, back: f32 }
 
-const VOICES: u64 = 96
-const LINES: u64 = 6
+priv const VOICES: u64 = 96
+priv const LINES: u64 = 6
 /// Numbers in a row.
 pub const SAY: u64 = 10
 /// The first number of a row says what the others are:
@@ -29,8 +28,8 @@ pub struct Mixer {
     rate: f32, samples: Vec<f32>, takes: Vec<Take>, voices: Vec<Voice>, hushes: Vec<Hush>, bed: [f32; 2], low: [f32; 2], held: [Hush; 2], ring: Vec<f32>, lines: [u64; 6], heads: [u64; 6], tame: [f32; 6]
     ahead: Vec<f32>, spot: u64, peak: f32, ease: f32, playing: u64, dropped: u64
 }
-const NO_HUSH: Hush = Hush { bass: false, wait: 0.0, to: 1.0, down: 0.1, hold: 0.0, back: 1.0 }
-const PEEK: u64 = 192
+priv const NO_HUSH: Hush = Hush { bass: false, wait: 0.0, to: 1.0, down: 0.1, hold: 0.0, back: 1.0 }
+priv const PEEK: u64 = 192
 
 pub fn Mixer.new(rate: f32) -> Mixer {
     // echoes off walls between forty and a hundred and fifty metres away
@@ -256,7 +255,7 @@ priv fn Mixer.read(m: Mixer, t: Take, place: f64, loops: bool) -> f32 {
 }
 
 /// Where the listener is. rows: what to hand to Mixer.tell since you last cleared it.
-pub struct Ear { at: V3, right: V3, rows: Vec<f32> }
+pub struct Ear { pub at: V3, pub right: V3, pub rows: Vec<f32> }
 pub fn Ear.new() -> Ear { Ear { at: v3(0.0, 0.0, 0.0), right: v3(1.0, 0.0, 0.0), rows: [] } }
 pub fn Ear.follow(mut e: Ear, eye: V3, ahead: V3) {
     e.at = eye

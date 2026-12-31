@@ -1,6 +1,7 @@
 Package {
     name: "demo"
     version: "0.1.0"
-    deps: [Dep { name: "bob", source: .Path { path: "../bob" } }]
+    caps: []
+    deps: [Dep { name: "bob" }]
     ffi: Ffi { symbols: ["demo_*"] }
 }

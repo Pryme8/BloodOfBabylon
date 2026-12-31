@@ -1,6 +1,6 @@
 namespace bob
 
-const HZ: f32 = 48000.0
+priv const HZ: f32 = 48000.0
 priv fn click() -> Mixer {
     let m = Mixer.new(HZ)
     let c: Vec<f32> = Vec.filled(4800, 0.0)

@@ -4,10 +4,10 @@ namespace bob
 
 /// A rectangle whose top runs straight from `low` at x0 to `high` at x1: a ramp, a quay, a deck. Where the ground is higher the ground counts.
 @derive(Copy)
-pub struct Deck { x0: f32, z0: f32, x1: f32, z1: f32, low: f32, high: f32 }
+pub struct Deck { pub x0: f32, pub z0: f32, pub x1: f32, pub z1: f32, pub low: f32, pub high: f32 }
 
 /// heights: `wide` to a row, rows along x, the first at x, z, `step` metres apart. Beyond its edges the ground goes on as it is at the edge.
-pub struct Land { x: f32, z: f32, step: f32, wide: u64, deep: u64, heights: Vec<f32>, decks: Vec<Deck>, top: f32 }
+pub struct Land { pub x: f32, pub z: f32, pub step: f32, pub wide: u64, pub deep: u64, pub heights: Vec<f32>, pub decks: Vec<Deck>, priv top: f32 }
 
 /// Flat ground at height 0.
 pub fn Land.flat() -> Land { Land { x: 0.0, z: 0.0, step: 1.0, wide: 0, deep: 0, heights: [], decks: [], top: 0.0 } }

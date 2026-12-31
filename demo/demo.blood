@@ -30,7 +30,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
     let floor = s.mesh(bob.block(4000.0, 0.2, 4000.0))
-    let ground = s.crowd(floor, plain, 1, true, false)
+    let ground = s.crowd(floor, plain, 1, .Still, false)
     put(mut s, ground, 0.0, -0.1, 0.0, [0.16, 0.14, 0.11, 0.9])
     if kind == 18 {
         let g = besiege(mut s, count)
@@ -83,7 +83,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
         let ball = bob.ball(0.8, 24)
         if kind == 2 { bob.smooth(mut ball, 0.0) }
         let mesh = s.mesh(ball)
-        let balls = s.crowd(mesh, plain, count, false, true)
+        let balls = s.crowd(mesh, plain, count, .Moving, true)
         for i in 0..count {
             let turn = i.to_f32() * 2.399_963
             let out = 1.1 * i.to_f32().sqrt()
@@ -96,7 +96,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
     if kind >= 9 {
         let tall: Vec<u64> = []
         // a crowd has one size for all three ways, so towers are a few meshes of different shapes
-        for h in [1.0f32, 1.8, 3.2, 6.0] { tall.push(s.crowd(s.mesh(bob.block(1.0, h, 1.0)), plain, 4000, true, true)) }
+        for h in [1.0f32, 1.8, 3.2, 6.0] { tall.push(s.crowd(s.mesh(bob.block(1.0, h, 1.0)), plain, 4000, .Still, true)) }
         for x in 0u32..56 {
             for z in 0u32..56 {
                 let a = ((x * 73 + z * 179 + x * z * 31) % 97).to_f32() / 97.0
@@ -136,7 +136,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
         let paint = if kind >= 7 { matte } else { plain }
         if kind >= 7 {
             s.crowds[ground].list.clear()
-            let bare = s.crowd(floor, matte, 1, true, false)
+            let bare = s.crowd(floor, matte, 1, .Still, false)
             put(mut s, bare, 0.0, -0.1, 0.0, [0.45, 0.42, 0.36, 0.9])
             s.air.thick = 0.0
         } else {
@@ -152,7 +152,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
             [-2.2, 0.6, -1.0, 1.2, 1.2, 1.2, 0.60, 0.60, 0.60], [2.4, 0.9, 0.4, 1.8, 1.8, 1.8, 0.60, 0.60, 0.60]]
         for p in parts {
             let mesh = s.mesh(bob.block(p[3], p[4], p[5]))
-            let crowd = s.crowd(mesh, paint, 1, true, true)
+            let crowd = s.crowd(mesh, paint, 1, .Still, true)
             s.crowds[crowd].list.push(bob.Inst { x: p[0], y: p[1], z: p[2], scale: 1.0, turn: bob.NO_TURN, a: p[6], b: p[7], c: p[8], d: 0.8 })
         }
         s.sun.from = bob.v3(0.45, 0.75, -0.5).unit()
@@ -168,7 +168,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
             // the sculpted one has edges to find; the rest know their own normals
             if flat { bob.smooth(mut c, 0.0) } else if i == 3 { bob.smooth(mut c, 1.0) }
             let mesh = s.mesh(c)
-            let crowd = s.crowd(mesh, plain, 1, true, true)
+            let crowd = s.crowd(mesh, plain, 1, .Still, true)
             put(mut s, crowd, i.to_f32() * 2.9 - (if flat { 5.0 } else { 3.7 }), 1.02, if flat { -1.6 } else { 2.4 }, colours[i])
         }
     }

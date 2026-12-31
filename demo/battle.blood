@@ -25,7 +25,7 @@ fn muster(mut s: bob.Scene, plain: u64, count: u64) -> Field {
     f.weapons = [s.weapon(bob.Weapon.laser()), s.weapon(bob.Weapon.tracer()), s.weapon(bob.Weapon.shell()), s.weapon(bob.Weapon.plasma()), s.weapon(bob.Weapon.lance()), s.weapon(bob.Weapon.rocket())]
     // men stand in companies, a crowd each, so that those out of view are not drawn
     let crowds: Vec<u64> = []
-    for _ in 0u64..52 { crowds.push(s.crowd(man, plain, count / 26 + 64, true, true)) }
+    for _ in 0u64..52 { crowds.push(s.crowd(man, plain, count / 26 + 64, .Still, true)) }
     for i in 0..count {
         let side: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
         let company = i / 2 % 26
@@ -36,7 +36,7 @@ fn muster(mut s: bob.Scene, plain: u64, count: u64) -> Field {
         let list = s.crowds[crowds[company * 2 + i % 2]].list.len()
         if list < count / 26 + 64 { s.crowds[crowds[company * 2 + i % 2]].list.push(bob.Inst { x, y: 0.87, z, scale: 1.0, turn: bob.yaw(1.57 + (f.dice() - 0.5) * 0.6), a: if side < 0.0 { 0.17 + g } else { 0.12 + g }, b: if side < 0.0 { 0.16 + g } else { 0.15 + g }, c: if side < 0.0 { 0.13 + g } else { 0.06 + g }, d: 0.7 }) }
     }
-    let tall = s.crowd(block, plain, 64, true, true)
+    let tall = s.crowd(block, plain, 64, .Still, true)
     for g in [[-210.0f32, -90.0, 30.0], [-150.0, 120.0, 21.0], [-190.0, -330.0, 21.0], [-260.0, 340.0, 30.0], [-80.0, 10.0, 12.0], [220.0, 60.0, 24.0], [180.0, -190.0, 18.0], [120.0, 240.0, 12.0], [260.0, -430.0, 18.0], [90.0, -60.0, 12.0]] {
         s.crowds[tall].list.push(bob.Inst { x: g[0], y: g[2] * 0.5, z: g[1], scale: g[2], turn: bob.yaw(1.57), a: 0.20, b: 0.18, c: 0.15, d: 0.35 })
         f.giants.push([g[0], g[1], g[2], f.dice() * 2.0])

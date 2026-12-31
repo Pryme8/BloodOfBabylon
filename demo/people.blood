@@ -72,7 +72,6 @@ fn reach(a: bob.V3, b: bob.V3, first: f32, second: f32, out: bob.V3) -> (bob.Pos
 
 /// One moment of a move. chest, head: turned from what they sit on. gun: held in front of the chest. feet: ankles, and how far each tips toe down.
 /// hold: 1 both hands on the weapon, 0 arms flung out.
-@derive(Copy)
 struct Moment { hips: bob.Pose, chest: bob.Turn, head: bob.Turn, gun: bob.Pose, right: bob.V3, left: bob.V3, tip: [f32; 2], hold: f32, knees: bob.V3 }
 
 const ACROSS: bob.V3 = bob.V3 { x: 1.0, y: 0.0, z: 0.0 }

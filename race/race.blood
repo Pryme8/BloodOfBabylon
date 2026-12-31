@@ -28,8 +28,8 @@ pub fn Race.new(count: u64) -> Race {
     let box = s.mesh(box_mesh(1.6, 1.4, 2.6))
     let floor = s.mesh(box_mesh(2000.0, 0.02, 2000.0))
     let plain = s.material(bob.plain())
-    let _ = s.crowd(box, plain, count, false, true)
-    let ground = s.crowd(floor, plain, 1, true, false)
+    let _ = s.crowd(box, plain, count, .Moving, true)
+    let ground = s.crowd(floor, plain, 1, .Still, false)
     s.crowds[ground].list.push(bob.Inst { x: 0.0, y: -0.02, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.16, b: 0.14, c: 0.11, d: 0.9 })
     let r = Race { scene: s, count, hx: [], hz: [], start: [], speed: [] }
     // a multiple of four, so that they can all be moved four at a time

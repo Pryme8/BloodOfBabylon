@@ -4,14 +4,14 @@ namespace bob
 
 /// reach_most: how far down the funnel comes, 1 the ground; less is one that fails.
 @derive(Copy)
-pub struct Spout { on: bool, born: f32, wait: f32, x: f32, z: f32, to_x: f32, to_z: f32, seed: f32, reach_most: f32, girth: f32, form: f32, life: f32 }
+pub struct Spout { pub on: bool, priv born: f32, pub wait: f32, pub x: f32, pub z: f32, priv to_x: f32, priv to_z: f32, pub seed: f32, pub reach_most: f32, priv girth: f32, pub form: f32, priv life: f32 }
 
 pub fn Spout.none() -> Spout { Spout { on: false, born: 0.0, wait: 0.0, x: 0.0, z: 0.0, to_x: 1.0, to_z: 0.0, seed: 0.0, reach_most: 1.0, girth: 1.0, form: 20.0, life: 60.0 } }
 
 /// How long a vortex brews before its funnel shows, how long it takes to die, and how near one may ever be, in kilometres.
-const BREW: f32 = 10.0
-const DYING: f32 = 22.0
-const KEEP_OFF: f32 = 4.2
+priv const BREW: f32 = 10.0
+priv const DYING: f32 = 22.0
+priv const KEEP_OFF: f32 = 4.2
 
 priv fn ease(a: f32, b: f32, x: f32) -> f32 {
     let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
@@ -86,7 +86,7 @@ pub fn Weather.spout_at(mut w: Weather, x: f32, z: f32, reach: f32, girth: f32, 
 }
 
 /// The funnel itself. VORT stands for the numbers as they are this instant.
-const SPOUT: str = r#"
+priv const SPOUT: str = r#"
 fn axis_at(i: i32, y: f32) -> vec2f { let a = VORT[i]; let b = VORT[i + 1]; let c = VORT[i + 2]; let amp = 0.025 + 0.24 * b.z; let free = smoothstep(2.0, 0.9, y);
     return a.xy + c.xy * (0.10 + 0.42 * b.z) * (min(y, 2.0) - 1.6) + vec2f(sin(y * 3.1 + c.z + c.w * 0.31) + 0.4 * sin(y * 7.3 - c.w * 0.5), cos(y * 2.6 + c.z * 1.7 - c.w * 0.24) + 0.4 * cos(y * 6.1 + c.w * 0.43)) * amp * free; }
 fn girth_at(i: i32, y: f32) -> f32 { let b = VORT[i + 1]; let h = min(max(y, 0.0) / 1.5, 1.12); let tip = 1.6 * (1.0 - b.x); return b.y * (0.050 + 0.055 * h + 0.17 * h * h * h * h * (1.0 - 0.6 * b.z)) * mix(0.22, 1.0, smoothstep(tip - 0.05, tip + 0.75, y + 0.75 * step(1.0, b.x))); }

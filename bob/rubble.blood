@@ -4,18 +4,18 @@
 namespace bob
 
 /// One flat side: its corners in order, the way it faces, and the part and id its corners carry. A part below 0 is never drawn: a joint between solids.
-pub struct Face { corners: Vec<V3>, out: V3, part: f32, id: f32 }
+pub struct Face { pub corners: Vec<V3>, pub out: V3, pub part: f32, pub id: f32 }
 /// Anything without a dent, closed all round. inside: the part of the sides where it breaks.
-pub struct Solid { faces: Vec<Face>, inside: f32 }
+pub struct Solid { pub faces: Vec<Face>, pub inside: f32 }
 
 /// A piece is what one chunk got of one solid.
 @derive(Copy)
-pub struct Piece { chunk: u32, first: u32, count: u32, mid: V3, reach: f32, low: V3, high: V3 }
+pub struct Piece { priv chunk: u32, pub first: u32, pub count: u32, pub mid: V3, pub reach: f32, pub low: V3, pub high: V3 }
 /// planes: for each piece the planes round it. mids, sizes, bulks: the middle of each chunk, half its width, and its cubic metres. links: chunks that touch.
-pub struct Shards { corners: Vec<Vertex>, ties: Vec<Tie>, pieces: Vec<Piece>, planes: Vec<[f32; 4]>, mids: Vec<V3>, sizes: Vec<f32>, bulks: Vec<f32>, stands: Vec<bool>, links: Vec<Vec<u32>>, low: V3, high: V3 }
+pub struct Shards { pub corners: Vec<Vertex>, pub ties: Vec<Tie>, priv pieces: Vec<Piece>, pub planes: Vec<[f32; 4]>, pub mids: Vec<V3>, pub sizes: Vec<f32>, pub bulks: Vec<f32>, priv stands: Vec<bool>, pub links: Vec<Vec<u32>>, pub low: V3, pub high: V3 }
 
 /// What is left where n . p <= d.
-fn Solid.cut(s: Solid, n: V3, d: f32) -> Solid {
+priv fn Solid.cut(s: Solid, n: V3, d: f32) -> Solid {
     let faces: Vec<Face> = []
     let rim: Vec<V3> = []
     for f in s.faces {
@@ -115,25 +115,22 @@ pub fn shatter(solids: Vec<Solid>, points: Vec<V3>) -> Shards requires points.le
         for i in 0..many {
             let mine = Solid { faces: [], inside: s.inside }
             let whole = true
-            let empty = false
-            for j in 0..many {
+            let empty = for j in 0..many {
                 if i == j { continue }
                 let way = points[j].sub(points[i])
                 let u = way.unit()
                 let d = u.dot(points[i].add(points[j]).mul(0.5))
                 let side = u.dot(mid) - d
                 if side > far {
-                    empty = true
-                    break
+                    break true
                 }
                 if side < 0.0 - far { continue }
                 mine = if whole { s.cut(u, d) } else { mine.cut(u, d) }
                 whole = false
                 if mine.faces.len() < 4 {
-                    empty = true
-                    break
+                    break true
                 }
-            }
+            } else { false }
             if !empty { o.add(if whole { s } else { mine }, i.to_u32()) }
         }
     }
@@ -207,18 +204,17 @@ priv fn Shards.add(mut o: Shards, s: Solid, chunk: u32) {
     o.pieces.push(Piece { chunk, first, count: o.planes.len().to_u32() - first, mid, reach, low, high })
 }
 
-const HOLDS: u8 = 0
-const SLIPS: u8 = 1
-const FELL: u8 = 2
+priv const HOLDS: u8 = 0
+priv const SLIPS: u8 = 1
+priv const FELL: u8 = 2
 /// copy: its number among the broken ones, NONE while it is whole. left: what each chunk can still take.
-pub struct Wall { at: Inst, copy: u32, left: Vec<f32>, state: Vec<u8> }
+pub struct Wall { pub at: Inst, pub copy: u32, pub left: Vec<f32>, pub state: Vec<u8> }
 /// A chunk on its way down, in its wall's own space. wait: seconds until it lets go.
-@derive(Copy)
-pub struct Loose { wall: u32, chunk: u32, at: V3, vel: V3, turn: Turn, spin: V3, wait: f32, slow: f32, lies: bool, landed: bool }
+pub struct Loose { pub wall: u32, priv chunk: u32, pub at: V3, priv vel: V3, pub turn: Turn, pub spin: V3, pub wait: f32, pub slow: f32, pub lies: bool, priv landed: bool }
 
 /// strong: what a chunk of one cubic metre takes before it breaks out. reach: how far to the side stone holds without anything under it, metres.
 /// thuds: where chunks landed hard since the caller last emptied it, and how big they are: for dust and noise.
-pub struct Rubble { shards: Shards, crowd: u64, kind: u64, body: u64, walls: Vec<Wall>, loose: Vec<Loose>, strong: f32, reach: f32, room: u64, open: u64, near: Cells, lying: Targets, heap: Vec<f32>, thuds: Vec<(V3, f32)>, seed: u32 }
+pub struct Rubble { pub shards: Shards, pub crowd: u64, pub kind: u64, pub body: u64, priv walls: Vec<Wall>, priv loose: Vec<Loose>, pub strong: f32, pub reach: f32, pub room: u64, pub open: u64, pub near: Cells, pub lying: Targets, pub heap: Vec<f32>, pub thuds: Vec<(V3, f32)>, pub seed: u32 }
 
 priv const HEAP: i32 = 1024
 priv const HEAP_CELL: f32 = 0.5
@@ -299,7 +295,7 @@ pub fn Rubble.first(r: Rubble, from: V3, way: V3, far: f32) -> Met {
 }
 
 /// In the shape's own space: how far along the line enters a chunk that still holds, which chunk, and which way the side it enters faces.
-fn Shards.enter(s: Shards, state: Vec<u8>, from: V3, way: V3, far: f32) -> (f32, u32, V3) {
+priv fn Shards.enter(s: Shards, state: Vec<u8>, from: V3, way: V3, far: f32) -> (f32, u32, V3) {
     let best = far
     let chunk: u32 = NONE
     let out = way.mul(-1.0)
@@ -521,8 +517,8 @@ pub fn Rubble.step(mut r: Rubble, mut s: Scene, dt: f32) {
                 } }
             }
         }
-        r.loose[i] = l
         s.pose(r.body, r.walls[wall].copy, chunk, l.turn, l.at.sub(l.turn.rot(r.shards.mids[chunk])))
+        r.loose[i] = move l
     }
 }
 

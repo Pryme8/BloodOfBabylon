@@ -2,7 +2,7 @@
 namespace bob
 
 @derive(Copy)
-pub struct V3 { x: f32, y: f32, z: f32 }
+pub struct V3 { pub x: f32, pub y: f32, pub z: f32 }
 
 @inline
 pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
@@ -23,7 +23,7 @@ pub fn V3.unit(a: V3) -> V3 { a.mul(1.0 / a.size()) }
 
 /// A turn (quaternion).
 @derive(Copy)
-pub struct Turn { x: f32, y: f32, z: f32, w: f32 }
+pub struct Turn { pub x: f32, pub y: f32, pub z: f32, pub w: f32 }
 pub const NO_TURN: Turn = Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
 
 /// A turn about the upright axis, to the right.
@@ -40,7 +40,7 @@ pub fn Turn.rot(q: Turn, p: V3) -> V3 {
 }
 
 @derive(Copy)
-pub struct Mat4 { m: [f32; 16] }
+pub struct Mat4 { pub m: [f32; 16] }
 
 pub fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 {
     let o: [f32; 16] = [0.0; 16]

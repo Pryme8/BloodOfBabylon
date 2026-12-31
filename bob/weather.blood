@@ -6,9 +6,9 @@
 namespace bob
 
 /// Frames a turn takes, and width of the sky's picture.
-const TURN: u32 = 16
-const DOME: u32 = 2048
-const SPRINGS: u32 = 24
+priv const TURN: u32 = 16
+priv const DOME: u32 = 2048
+priv const SPRINGS: u32 = 24
 
 /// mood: the clouds and what comes out of them, see Mood. haze: 1 clean air, 5 thick. dust: colour of the haze. wind: metres a second. speed: how much faster than life.
 /// strange: 0 weather as on Earth, 1 rivers of wind, corkscrew storms and mother-of-pearl edges. pale: how
@@ -17,8 +17,7 @@ const SPRINGS: u32 = 24
 /// of the round calm, building, storm, clearing, calm, dust, storm, clearing, so fronts roll through. start: the point the sky begins at, 0 to 8.
 /// close: draws the air round the camera every frame, for dust storms and rain on the ground and for flying; false saves its memory. flying: set it while the
 /// camera is up among the clouds. The rest is where the simulation stands.
-@derive(Copy)
-pub struct Weather { on: bool, mood: Mood, haze: f32, dust: V3, wind: V3, speed: f32, strange: f32, volatile: f32, start: f32, pale: V3, frame: u32, cur: u32, next: u32, at: f32, dt: f32, began: f32, warm: u32, turns: u32, strike: u32, struck: f32, bolt: V3, bolt_to: V3, kind: u32, seed: f32, close: bool, flying: bool, spouts: [Spout; 3], still: [[f32; 12]; 3], clock: f32, tries: u32, dusty: f32, was: [V3; 4], seen: [V3; 4], had: bool }
+pub struct Weather { pub on: bool, pub mood: Mood, pub haze: f32, pub dust: V3, pub wind: V3, pub speed: f32, pub strange: f32, pub volatile: f32, pub start: f32, pub pale: V3, pub frame: u32, priv cur: u32, pub next: u32, pub at: f32, priv dt: f32, pub began: f32, pub warm: u32, priv turns: u32, pub strike: u32, pub struck: f32, priv bolt: V3, priv bolt_to: V3, pub kind: u32, pub seed: f32, pub close: bool, pub flying: bool, priv spouts: [Spout; 3], pub still: [[f32; 12]; 3], pub clock: f32, priv tries: u32, pub dusty: f32, pub was: [V3; 4], pub seen: [V3; 4], priv had: bool }
 
 pub fn Weather.new() -> Weather {
     Weather { on: false, mood: mood_of([0.4, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.5], [0.0, 0.2, 0.0, 0.0]), haze: 1.5, dust: v3(1.0, 1.0, 1.0), wind: v3(9.0, 0.0, 4.0), speed: 3.0, strange: 0.0, volatile: 0.0, start: 0.0, pale: v3(0.0058, 0.0135, 0.0331), frame: 0, cur: 0, next: 2, at: 0.0, dt: 1.6, began: 0.0, warm: 0, turns: 0, strike: 0, struck: 0.0, bolt: v3(0.0, 4.0, 10.0), bolt_to: v3(0.0, 0.0, 10.0), kind: 0, seed: 0.0, close: true, flying: false, spouts: [Spout.none(); 3], still: [[0.0; 12]; 3], clock: 0.0, tries: 0, dusty: -100.0, was: [v3(0.0, 0.0, 0.0); 4], seen: [v3(0.0, 0.0, 0.0); 4], had: false }
@@ -29,7 +28,7 @@ pub fn Weather.new() -> Weather {
 /// alto, a grey sheet (altostratus); fleece, small heaps in rows (altocumulus). High, of ice: ripple, tiny grains (cirrocumulus); veil, milky with a ring round
 /// the sun (cirrostratus); cirrus, long threads.
 @derive(Copy)
-pub struct Mood { cover: f32, storm: f32, dust: f32, rain: f32, stratus: f32, lumpy: f32, nimbo: f32, cirrus: f32, alto: f32, fleece: f32, ripple: f32, veil: f32 }
+pub struct Mood { pub cover: f32, pub storm: f32, pub dust: f32, pub rain: f32, pub stratus: f32, pub lumpy: f32, pub nimbo: f32, pub cirrus: f32, pub alto: f32, pub fleece: f32, pub ripple: f32, pub veil: f32 }
 
 priv fn mood_of(a: [f32; 4], b: [f32; 4], c: [f32; 4]) -> Mood {
     Mood { cover: a[0], storm: a[1], dust: a[2], rain: a[3], stratus: b[0], lumpy: b[1], nimbo: b[2], cirrus: b[3], alto: c[0], fleece: c[1], ripple: c[2], veil: c[3] }
@@ -74,9 +73,9 @@ pub fn Weather.over(w: Weather, x: f32, z: f32, at: f32) -> Mood {
     Mood { cover: part(a.cover, b.cover, t), storm: part(a.storm, b.storm, t), dust: part(a.dust, b.dust, t), rain: part(a.rain, b.rain, t), stratus: part(a.stratus, b.stratus, t), lumpy: part(a.lumpy, b.lumpy, t), nimbo: part(a.nimbo, b.nimbo, t), cirrus: part(a.cirrus, b.cirrus, t), alto: part(a.alto, b.alto, t), fleece: part(a.fleece, b.fleece, t), ripple: part(a.ripple, b.ripple, t), veil: part(a.veil, b.veil, t) }
 }
 /// Frames at the start in which the weather runs ahead, 24 steps of 1.6 seconds in each.
-const WARM: u32 = 16
+priv const WARM: u32 = 16
 
-const AIR: str = r#"
+priv const AIR: str = r#"
 struct Air { step: vec4f, more: vec4f, sun: vec4f, light: vec4f, shape: vec4f, flow: vec4f, wind: vec4f, eye: vec4f, dust: vec4f, pale: vec4f, now: vec4f, clock: vec4f, still: array<vec4f, 9>, live: array<vec4f, 9>, bolt: vec4f, bolt_to: vec4f, front: vec4f, mood: array<vec4f, 24>, great: array<vec4f, 2>, river: array<vec4f, 6>, spring: array<vec4f, 24> }
 @group(0) @binding(0) var<uniform> u: Air;
 const BOX = vec3f(24.0, 12.0, 24.0);
@@ -89,14 +88,14 @@ fn dome_way(uv: vec2f) -> vec3f { let c = uv * 2.0 - 1.0; let q = vec2f(c.x + c.
 "#
 
 /// The weather over a place, in the order of Mood, four to a column.
-const MOODS: str = r#"
+priv const MOODS: str = r#"
 fn moods(q: vec2f) -> mat3x4f { let k = 0.2617994; let f = u.front; let g = f.x + 0.75 * (sin(k * q.x + f.y) + 0.7 * sin(k * q.y - f.z) + 0.4 * sin(2.0 * k * (q.x + q.y) + f.y * 1.7)); let h = g - floor(g / 8.0) * 8.0; let i = (u32(h) % 8u) * 3u; let j = (i + 3u) % 24u; let t = smoothstep(0.25, 0.75, fract(h));
     return mat3x4f(mix(u.mood[i], u.mood[j], t), mix(u.mood[i + 1u], u.mood[j + 1u], t), mix(u.mood[i + 2u], u.mood[j + 2u], t)); }
 "#
 
 /// What shapes the air besides warmth. wind: where it is pushed. core: inside a river, swept clear. rim: along its edge, where cloud rolls up.
 /// shelf: the ledges that wind up round a great storm.
-const SHAPES: str = r#"
+priv const SHAPES: str = r#"
 struct Push { wind: vec3f, hold: f32, core: f32, rim: f32, shelf: f32 }
 fn near_side(d: f32) -> f32 { return d - round(d / 24.0) * 24.0; }
 fn push_at(p: vec3f) -> Push {
@@ -121,7 +120,7 @@ fn push_at(p: vec3f) -> Push {
 "#
 
 /// The simulated water gives the columns, rounded noise the lobes on them. Above 0 inside a cloud. Round a tornado the cloud hangs lower and is wound up.
-const CLOUD: str = r#"
+priv const CLOUD: str = r#"
 // which vortices a line passes near enough to be bent by; most pass none
 var<private> bent: u32 = 0u;
 fn bent_by(p: vec3f, d: vec2f, long_: f32, wide: f32) { bent = 0u; for (var i = 0u; i < 3u; i++) { let v = VORT[i * 3u]; if (v.w <= 0.0) { continue; } let r = near2(v.xy - p.xz); let t = clamp(dot(r, d) / max(dot(d, d), 1e-6), 0.0, long_); let e = r - d * t; if (dot(e, e) < wide * wide) { bent |= 1u << i; } } }
@@ -140,29 +139,29 @@ fn body(p: vec3f, e: f32, fine: f32) -> f32 {
     return s - 0.05 - 0.12 * (1.0 - smoothstep(0.25, 0.7, p.y));
 }
 "#
-const CLOUD_IN: str = r#"
+priv const CLOUD_IN: str = r#"
 @group(0) @binding(1) var wrap: sampler; @group(0) @binding(2) var water: texture_3d<f32>; @group(0) @binding(3) var noise: texture_3d<f32>; @group(0) @binding(4) var tile: sampler;
 "#
-const WATER_ONE: str = "fn water4(p: vec3f) -> vec4f { return textureSampleLevel(water, wrap, uvw(wound(p)), 0.0); }"
-const DEEP_ONE: str = "fn deep_at(p: vec3f) -> vec2f { return textureSampleLevel(depth_, wrap, uvw(p), 0.0).xy; }\n"
+priv const WATER_ONE: str = "fn water4(p: vec3f) -> vec4f { return textureSampleLevel(water, wrap, uvw(wound(p)), 0.0); }"
+priv const DEEP_ONE: str = "fn deep_at(p: vec3f) -> vec2f { return textureSampleLevel(depth_, wrap, uvw(p), 0.0).xy; }\n"
 /// Between one turn and the next, so that a camera inside a cloud sees it flow and not jump.
-const WATER_TWO: str = "fn water4(p: vec3f) -> vec4f { let q = uvw(wound(p)); return mix(textureSampleLevel(water, wrap, q, 0.0), textureSampleLevel(water2, wrap, q, 0.0), u.now.z); }"
-const DEEP_TWO: str = "fn deep_at(p: vec3f) -> vec2f { let q = uvw(p); return mix(textureSampleLevel(depth_, wrap, q, 0.0).xy, textureSampleLevel(depth2, wrap, q, 0.0).xy, u.clock.z); }\n"
+priv const WATER_TWO: str = "fn water4(p: vec3f) -> vec4f { let q = uvw(wound(p)); return mix(textureSampleLevel(water, wrap, q, 0.0), textureSampleLevel(water2, wrap, q, 0.0), u.now.z); }"
+priv const DEEP_TWO: str = "fn deep_at(p: vec3f) -> vec2f { let q = uvw(p); return mix(textureSampleLevel(depth_, wrap, q, 0.0).xy, textureSampleLevel(depth2, wrap, q, 0.0).xy, u.clock.z); }\n"
 
-const NOISE_PARTS: str = r#"
+priv const NOISE_PARTS: str = r#"
 @group(0) @binding(0) var dst: texture_storage_3d<rgba8unorm, write>;
 fn hash(c: vec3i, n: i32, s: u32) -> vec3f { let w = vec3u(((c % n) + n) % n); var h = (w.x * 73856093u) ^ (w.y * 19349663u) ^ (w.z * 83492791u) ^ (s * 2654435761u); var o = vec3f(0.0);
     for (var i = 0; i < 3; i++) { h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u; o[i] = f32(h & 0xffffffu) / 16777215.0; h += 0x9e3779b9u; } return o; }
 fn billow(p: vec3f, n: i32, s: u32) -> f32 { let q = p * f32(n); let c = vec3i(floor(q)); var m = 9.0; for (var i = 0; i < 27; i++) { let g = c + vec3i(i % 3, (i / 3) % 3, i / 9) - 1; let d = vec3f(g) + 0.12 + 0.76 * hash(g, n, s) - q; m = min(m, dot(d, d)); } return saturate(1.0 - m * 1.15); }
 fn value(p: vec3f, n: i32, s: u32) -> f32 { let q = p * f32(n); let c = vec3i(floor(q)); let f = fract(q); let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); var r = 0.0; for (var i = 0; i < 8; i++) { let o = vec3i(i & 1, (i >> 1) & 1, (i >> 2) & 1); let k = mix(1.0 - w, w, vec3f(o)); r += k.x * k.y * k.z * hash(c + o, n, s).x; } return r; }
 "#
-const NOISE: str = r#"
+priv const NOISE: str = r#"
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let p = (vec3f(id) + 0.5) / 128.0;
     let r = billow(p, 4, 1u) * 0.62 + billow(p, 8, 2u) * 0.26 + billow(p, 16, 3u) * 0.12; let g = billow(p, 7, 4u) * 0.6 + billow(p, 14, 5u) * 0.4;
     let b = value(p, 4, 6u) * 0.65 + value(p, 9, 7u) * 0.35; let a = value(p, 4, 8u) * 0.65 + value(p, 9, 9u) * 0.35; textureStore(dst, id, vec4f(r, g, b, a)); }
 "#
 
-const FLOW: str = r#"
+priv const FLOW: str = r#"
 @group(0) @binding(1) var wrap: sampler; @group(0) @binding(2) var vel: texture_3d<f32>; @group(0) @binding(3) var water: texture_3d<f32>; @group(0) @binding(4) var noise: texture_3d<f32>; @group(0) @binding(5) var tile: sampler; @group(0) @binding(6) var dst: texture_storage_3d<rgba16float, write>;
 fn swirl(p: vec3f) -> vec3f { let a = textureSampleLevel(noise, tile, p, 0.0).ba; let b = textureSampleLevel(noise, tile, p.yzx + 0.37, 0.0).b; return vec3f(a, b); }
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -179,25 +178,25 @@ fn swirl(p: vec3f) -> vec3f { let a = textureSampleLevel(noise, tile, p, 0.0).ba
 }
 "#
 
-const NEXT_TO: str = r#"
+priv const NEXT_TO: str = r#"
 fn at(c: vec3i) -> vec3i { return vec3i((c.x + 96) % 96, clamp(c.y, 0, 47), (c.z + 96) % 96); }
 const X = vec3i(1, 0, 0); const Y = vec3i(0, 1, 0); const Z = vec3i(0, 0, 1); const H = 0.25;
 "#
-const PILE: str = r#"
+priv const PILE: str = r#"
 @group(0) @binding(0) var vel: texture_3d<f32>; @group(0) @binding(1) var dst: texture_storage_3d<r32float, write>;
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let c = vec3i(id); let d = textureLoad(vel, at(c + X), 0).x - textureLoad(vel, at(c - X), 0).x + textureLoad(vel, at(c + Y), 0).y - textureLoad(vel, at(c - Y), 0).y + textureLoad(vel, at(c + Z), 0).z - textureLoad(vel, at(c - Z), 0).z; textureStore(dst, id, vec4f(d / (2.0 * H))); }
 "#
-const PRESS: str = r#"
+priv const PRESS: str = r#"
 @group(0) @binding(0) var p: texture_3d<f32>; @group(0) @binding(1) var pile: texture_3d<f32>; @group(0) @binding(2) var dst: texture_storage_3d<r32float, write>;
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let c = vec3i(id); let s = textureLoad(p, at(c + X), 0).x + textureLoad(p, at(c - X), 0).x + textureLoad(p, at(c + Y), 0).x + textureLoad(p, at(c - Y), 0).x + textureLoad(p, at(c + Z), 0).x + textureLoad(p, at(c - Z), 0).x; textureStore(dst, id, vec4f((s - H * H * textureLoad(pile, c, 0).x) / 6.0)); }
 "#
-const SETTLE: str = r#"
+priv const SETTLE: str = r#"
 @group(0) @binding(0) var p: texture_3d<f32>; @group(0) @binding(1) var vel: texture_3d<f32>; @group(0) @binding(2) var dst: texture_storage_3d<rgba16float, write>;
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let c = vec3i(id); let g = vec3f(textureLoad(p, at(c + X), 0).x - textureLoad(p, at(c - X), 0).x, textureLoad(p, at(c + Y), 0).x - textureLoad(p, at(c - Y), 0).x, textureLoad(p, at(c + Z), 0).x - textureLoad(p, at(c - Z), 0).x) / (2.0 * H); var v = textureLoad(vel, c, 0).xyz - g; if (c.y == 0 || c.y == 47) { v.y = 0.0; } textureStore(dst, id, vec4f(v, 0.0)); }
 "#
 
 /// r: water, g: warmth. Both ride on the air. Springs feed them from below, and with much cover a whole layer forms by itself.
-const WATER: str = r#"
+priv const WATER: str = r#"
 @group(0) @binding(1) var wrap: sampler; @group(0) @binding(2) var vel: texture_3d<f32>; @group(0) @binding(3) var water: texture_3d<f32>; @group(0) @binding(4) var noise: texture_3d<f32>; @group(0) @binding(5) var tile: sampler; @group(0) @binding(6) var dst: texture_storage_3d<rgba16float, write>;
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) {
     let dt = u.step.x; let uv = (vec3f(id) + 0.5) / vec3f(192.0, 96.0, 192.0); let v = textureSampleLevel(vel, wrap, uv, 0.0).xyz; let old = textureSampleLevel(water, wrap, uv - v * dt / BOX, 0.0); var q = old.rg;
@@ -229,7 +228,7 @@ const WATER: str = r#"
 "#
 
 /// How much cloud lies between each place and the sun (r), and straight above it (g), as optical depth.
-const DEPTH: str = r#"
+priv const DEPTH: str = r#"
 @group(0) @binding(5) var dst: texture_storage_3d<rgba16float, write>;
 fn dense(p: vec3f) -> f32 { if (p.y > BOX.y) { return 0.0; } let w = water4(p); let thin = smoothstep(0.22, 0.62, w.b) * 2.2 + w.a * 0.3; if (w.r < 0.04) { return thin; } return thin + smoothstep(0.0, 0.16, body(p, w.r, 0.0)) * u.shape.z; }
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id0: vec3u) {
@@ -242,7 +241,7 @@ fn dense(p: vec3f) -> f32 { if (p.y > BOX.y) { return 0.0; } let w = water4(p); 
 "#
 
 /// The clear sky: light scattered once by air and haze, and a plain guess for what was scattered more often.
-const CLEAR: str = r#"
+priv const CLEAR: str = r#"
 @group(0) @binding(1) var dst: texture_storage_2d<rgba16float, write>;
 fn stuff(h: f32) -> vec2f { return vec2f(exp(-h / 8.0), exp(-h / 1.2) * u.light.w); }
 fn dims(s: vec2f, h: f32) -> vec3f { return u.pale.rgb * s.x + 0.0055 * s.y + vec3f(0.00065, 0.00188, 0.00009) * max(0.0, 1.0 - abs(h - 25.0) / 15.0); }
@@ -259,7 +258,7 @@ fn through(h0: f32, d: vec3f) -> vec3f { var a = vec3f(0.0); var t = 0.0; for (v
 "#
 
 /// What a strike would light up from four places along it in the clouds, worked out before it strikes, so that the flash itself can flicker as fast as it likes.
-const FLASH: str = r#"
+priv const FLASH: str = r#"
 @group(0) @binding(8) var dst: texture_storage_2d<rgba16float, write>;
 fn along(d: vec3f, h: f32) -> f32 { return max(6371.0 * (-d.y + sqrt(d.y * d.y + 2.0 * max(h, 0.0) / 6371.0)), 0.0); }
 fn thick(p: vec3f) -> f32 { let e = water_at(p); if (e < 0.05) { return 0.0; } return smoothstep(0.0, 0.16, body(p, e, 0.0)) * u.shape.z; }
@@ -274,7 +273,7 @@ fn thick(p: vec3f) -> f32 { let e = water_at(p); if (e < 0.05) { return 0.0; } r
 "#
 
 /// A small, soft copy of the sky as shown now: what far things fade into.
-const SOFTEN: str = r#"
+priv const SOFTEN: str = r#"
 @group(0) @binding(1) var one: texture_2d<f32>; @group(0) @binding(2) var two: texture_2d<f32>; @group(0) @binding(3) var edge_: sampler; @group(0) @binding(4) var dst: texture_storage_2d<rgba16float, write>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
     var o = vec4f(0.0); for (var i = 0; i < 64; i++) { let q = (vec2f(id.xy) + (vec2f(vec2i(i & 7, i >> 3)) + 0.5) - 3.5) / 64.0; o += mix(textureSampleLevel(one, edge_, q, 0.0), textureSampleLevel(two, edge_, q, 0.0), u.more.w); }
@@ -283,7 +282,7 @@ const SOFTEN: str = r#"
 "#
 
 /// Light on the ground under the clouds, for the whole box, following slowly.
-const UNDER: str = r#"
+priv const UNDER: str = r#"
 @group(0) @binding(1) var depth_: texture_3d<f32>; @group(0) @binding(2) var wrap: sampler; @group(0) @binding(3) var was: texture_2d<f32>; @group(0) @binding(4) var dst: texture_storage_2d<rgba16float, write>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
     let uv = (vec2f(id.xy) + 0.5) / 256.0; let a = exp(-0.45 * textureSampleLevel(depth_, wrap, vec3f(uv.x, 0.06, uv.y), 0.0).x); let over_ = moods((uv - 0.5) * 24.0)[2]; let b = textureLoad(was, id.xy, 0).x; textureStore(dst, id.xy, vec4f(mix(b, a * exp(-1.3 * over_.x - 0.25 * over_.y - 0.12 * over_.w), u.more.z)));
@@ -291,7 +290,7 @@ const UNDER: str = r#"
 "#
 
 /// The light of the whole sky and of the ground below it as a slope and a mean for each colour.
-const SUM_UP: str = r#"
+priv const SUM_UP: str = r#"
 @group(0) @binding(1) var soft_: texture_2d<f32>; @group(0) @binding(2) var under_: texture_2d<f32>; @group(0) @binding(3) var<storage, read_write> sum: array<vec4f, 3>;
 var<workgroup> part: array<mat3x4f, 64>;
 var<workgroup> open_: array<f32, 64>;
@@ -309,11 +308,11 @@ var<workgroup> open_: array<f32, 64>;
 
 /// What stands behind everything: the picture of the sky with tornadoes drawn afresh into it, and the sun itself where clouds let it through. To a flying
 /// camera only the clear sky and the ground, since its clouds are laid over afterwards.
-const SKY_IN: str = r#"
+priv const SKY_IN: str = r#"
 @group(0) @binding(1) var one: texture_2d<f32>; @group(0) @binding(2) var two: texture_2d<f32>; @group(0) @binding(3) var edge_: sampler; @group(0) @binding(4) var flash_: texture_2d<f32>;
 @group(0) @binding(6) var clear_: texture_2d<f32>; @group(0) @binding(7) var noise: texture_3d<f32>; @group(0) @binding(8) var tile: sampler; @group(0) @binding(9) var before: texture_2d<f32>; @group(0) @binding(10) var depth_: texture_3d<f32>; @group(0) @binding(11) var wrap: sampler; @group(0) @binding(12) var water: texture_3d<f32>;
 "#
-const SKY_SHOWN: str = r#"
+priv const SKY_SHOWN: str = r#"
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let q = vec2f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0); return Out(vec4f(q, 1.0, 1.0), q); }
 fn dice(x: f32) -> f32 { return fract(sin(x * 91.7 + F.clouds.z * 13.1) * 43758.5); }
@@ -351,7 +350,7 @@ fn behind(i: Out) -> vec4f {
 "#
 
 /// Light from all round, and the haze, where the sky is only two colours.
-const OPEN_PLAIN: str = r#"
+priv const OPEN_PLAIN: str = r#"
 fn air(d: vec3f) -> vec3f { return mix(F.low.rgb, F.high.rgb, smoothstep(-0.05, 0.35, d.y)); }
 fn open_from(n: vec3f) -> vec3f { return mix(F.ground.rgb, F.sky.rgb, n.y * 0.5 + 0.5); }
 fn open_shine(d: vec3f, r: f32) -> vec3f { return mix(F.ground.rgb, F.sky.rgb, smoothstep(-0.06 - 0.7 * r, 0.05 + 0.4 * r, d.y)) * 1.35; }
@@ -362,7 +361,7 @@ fn open_air(far: f32, p: vec3f) -> f32 { return exp(-far * F.sky.w); }
 "#
 
 /// The same from the simulated sky.
-const OPEN_SKY: str = r#"
+priv const OPEN_SKY: str = r#"
 @group(0) @binding(15) var haze_map: texture_2d<f32>;
 @group(0) @binding(16) var cloud_map: texture_2d<f32>;
 @group(0) @binding(17) var<uniform> open_sum: array<vec4f, 3>;
@@ -574,7 +573,7 @@ pub fn Weather.closes_in(w: Weather, time: f32) -> bool { w.on && w.close && w.w
 
 /// The weather's textures: 0, 1 velocity, 2, 3 pressure, 4 what piles up, 5, 6 water, 7, 8 depth of cloud, 9 noise, 10 to 12 the sky, 13 clear sky,
 /// 14 the soft sky, 15 light under the clouds, 16 the same being made, 17 what a flash lights, 18 what stands before a tornado.
-const WEATHER_VOLUMES: str = "[96,48,96],[96,48,96],[96,48,96,\"r32float\"],[96,48,96,\"r32float\"],[96,48,96,\"r32float\"],[192,96,192],[192,96,192],[128,64,128],[128,64,128],[128,128,128,\"rgba8unorm\"],[$DOME,$DOME,0],[$DOME,$DOME,0],[$DOME,$DOME,0],[128,128,0],[64,64,0],[256,256,0],[256,256,0],[512,512,0],[512,512,0]"
+priv const WEATHER_VOLUMES: str = "[96,48,96],[96,48,96],[96,48,96,\"r32float\"],[96,48,96,\"r32float\"],[96,48,96,\"r32float\"],[192,96,192],[192,96,192],[128,64,128],[128,64,128],[128,128,128,\"rgba8unorm\"],[$DOME,$DOME,0],[$DOME,$DOME,0],[$DOME,$DOME,0],[128,128,0],[64,64,0],[256,256,0],[256,256,0],[512,512,0],[512,512,0]"
 
 /// The vortices as they were when this picture of the sky was begun, or as they are now.
 priv fn begun(code: str) -> str { std.text.replace(code, "VORT[", "u.still[") }

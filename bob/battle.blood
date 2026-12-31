@@ -9,14 +9,13 @@ namespace bob
 /// sparks: how many there at most. smoke: how long it hangs, or 0. light_reach: how far the blast's light goes. wobble: how unsteadily it flies.
 /// trail: how long what it leaves in the air hangs, or 0. beam: above 0, a line that is there at once, for so long. heat: 0 the fire keeps the bolt's
 /// colour, 1 it burns orange, below 0 nothing burns and what hangs in the air has the colour of the bolt: dust, spray (strength 0 leaves out the flash as well). speed: metres a second. arc: how high the middle of the path rises, as a share of its length.
-@derive(Copy)
-pub struct Weapon { colour: V3, strength: f32, long: f32, thick: f32, flash: f32, flash_reach: f32, blast: f32, sparks: f32, smoke: f32, light_reach: f32, wobble: f32, trail: f32, beam: f32, heat: f32, speed: f32, arc: f32 }
+pub struct Weapon { pub colour: V3, pub strength: f32, pub long: f32, pub thick: f32, pub flash: f32, pub flash_reach: f32, pub blast: f32, pub sparks: f32, pub smoke: f32, pub light_reach: f32, pub wobble: f32, pub trail: f32, pub beam: f32, pub heat: f32, pub speed: f32, pub arc: f32 }
 
 /// on: choose before start(); it also turns on glare round everything bright. weapons: up to 32, see Scene.weapon. reach: half the width of the fine
 /// light map; the wide one is eight times that. room: how many small shots are remembered, a multiple of 64; big ones have a sixteenth of that for
 /// themselves, so a burst of rifles never pushes out a shell. glare: how strongly bright things bleed. wind: metres a second, used when there is no weather.
 /// fired: shots so far.
-pub struct Battle { on: bool, weapons: Vec<Weapon>, reach: f32, room: u32, glare: f32, wind: V3, fired: u64, fresh: [Vec<f32>; 2], head: [u64; 2], quiet: f32, still: bool, sent: u64, shields: bool, domes: Vec<Dome> }
+pub struct Battle { pub on: bool, pub weapons: Vec<Weapon>, pub reach: f32, pub room: u32, pub glare: f32, pub wind: V3, pub fired: u64, pub fresh: [Vec<f32>; 2], pub head: [u64; 2], pub quiet: f32, pub still: bool, pub sent: u64, pub shields: bool, pub domes: Vec<Dome> }
 
 pub fn Battle.new() -> Battle {
     Battle { on: false, weapons: [], reach: 128.0, room: 32768, glare: 0.085, wind: v3(0.9, 0.0, 0.5), fired: 0, fresh: [[], []], head: [0, 0], quiet: 0.0, still: false, sent: 0, shields: false, domes: [] }
@@ -25,8 +24,7 @@ pub fn Battle.new() -> Battle {
 /// A bubble of force. at: where it stands. wide: how far it reaches to each side; tall: how far up. colour: its own. rim: how much of it shows when nothing
 /// strikes it. flash: how brightly all of it lights up just now. hits: where from the middle it was struck last (one long), and when.
 /// Set `battle.shields` before start(), then change `battle.domes` as you like; at most 16 show.
-@derive(Copy)
-pub struct Dome { at: V3, wide: f32, tall: f32, colour: V3, rim: f32, flash: f32, hits: [(V3, f32, f32); 8], next: u32 }
+pub struct Dome { pub at: V3, pub wide: f32, pub tall: f32, pub colour: V3, pub rim: f32, pub flash: f32, pub hits: [(V3, f32, f32); 8], pub next: u32 }
 pub const DOMES: u64 = 16
 pub fn Dome.new(at: V3, wide: f32, tall: f32, colour: V3) -> Dome { Dome { at, wide, tall, colour, rim: 0.12, flash: 0.0, hits: [(v3(0.0, 1.0, 0.0), -100.0, 0.0); 8], next: 0 } }
 /// Something strikes it at a place in the world. big: 1 a rifle, 10 a great gun.
@@ -55,18 +53,17 @@ pub fn Weapon.plasma() -> Weapon { Weapon { colour: v3(0.10, 0.42, 1.0), strengt
 pub fn Weapon.lance() -> Weapon { Weapon { colour: v3(1.0, 0.12, 0.03), strength: 20.0, long: 0.0, thick: 0.34, flash: 4.5, flash_reach: 42.0, blast: 6.0, sparks: 40.0, smoke: 6.0, light_reach: 46.0, wobble: 0.0, trail: 0.0, beam: 0.55, heat: 0.8, speed: 0.0, arc: 0.0 } }
 pub fn Weapon.rocket() -> Weapon { Weapon { colour: v3(1.0, 0.40, 0.09), strength: 11.0, long: 2.2, thick: 0.13, flash: 1.0, flash_reach: 6.5, blast: 2.7, sparks: 22.0, smoke: 4.0, light_reach: 20.0, wobble: 1.5, trail: 2.4, beam: 0.0, heat: 1.0, speed: 95.0, arc: 0.05 } }
 
-const WEAPONS: u64 = 32
+priv const WEAPONS: u64 = 32
 /// Bytes of the numbers every program of this file reads: wind, size, two maps, then the weapons.
-const WAR_BYTES: u64 = 64 + 64 * WEAPONS
-const LAMP_MAP: u32 = 1024
-const LAMP_LEVELS: u64 = 6
-const GLARE_LEVELS: u64 = 6
+priv const WAR_BYTES: u64 = 64 + 64 * WEAPONS
+priv const LAMP_MAP: u32 = 1024
+priv const LAMP_LEVELS: u64 = 6
 
 priv fn Battle.big_room(b: Battle) -> u64 { (b.room / 16).to_u64() }
 
 /// Adds a weapon and returns its number for shoot(). At most 32.
-pub fn Scene.weapon(mut s: Scene, w: Weapon) -> u64 requires s.battle.weapons.len() < WEAPONS {
-    s.battle.weapons.push(w)
+pub fn Scene.weapon(mut s: Scene, move w: Weapon) -> u64 requires s.battle.weapons.len() < WEAPONS {
+    s.battle.weapons.push(move w)
     s.battle.weapons.len() - 1
 }
 
@@ -92,7 +89,7 @@ pub fn Scene.shoot_ago(mut s: Scene, weapon: u64, from: V3, to: V3, big: f32, ag
 
 /// Where the battle's programs, groups, buffers and pictures begin in the lists start() makes.
 @derive(Copy)
-pub struct Start { pipe: u32, group: u32, buffer: u32, screen: u32, volume: u32 }
+pub struct Start { priv pipe: u32, priv group: u32, priv buffer: u32, priv screen: u32, priv volume: u32 }
 
 pub fn Scene.battle_start(s: Scene) -> Start {
     let looks = s.looks.len()
@@ -224,7 +221,7 @@ priv fn battle_buffers(b: Battle) -> str {
     let all = small + b.big_room()
     ",[$WAR_BYTES,\"uniform\"],[${all * 48},\"storage\"],[64,\"storage+indirect\"],[${small * 144},\"storage\"],[${small * 36},\"storage\"],[${small * 36},\"storage\"],[${small * 48},\"storage\"]${if b.shields { ",[2816,\"storage\"]" } else { "" }}"
 }
-const BATTLE_SCREENS: str = ",[\"with-alpha\",1024,1,2,6],[\"with-alpha\",1024,1,2],[\"with-alpha\",-1,1],[\"r8unorm\",-1,1],[\"rgba16float\",-1,1],[\"rgba16float\",0,1],[\"rgba16float\",-1,1],[\"rgba16float\",-2,1],[\"rgba16float\",-3,1],[\"rgba16float\",-4,1],[\"rgba16float\",-5,1],[\"rgba16float\",-6,1]"
+priv const BATTLE_SCREENS: str = ",[\"with-alpha\",1024,1,2,6],[\"with-alpha\",1024,1,2],[\"with-alpha\",-1,1],[\"r8unorm\",-1,1],[\"rgba16float\",-1,1],[\"rgba16float\",0,1],[\"rgba16float\",-1,1],[\"rgba16float\",-2,1],[\"rgba16float\",-3,1],[\"rgba16float\",-4,1],[\"rgba16float\",-5,1],[\"rgba16float\",-6,1]"
 priv fn battle_roles(close: bool, shields: bool) -> str { ",\"compute\",\"compute\",\"lamps\",\"lamps\",\"blend\",\"add\",\"add\",\"puff\",\"glow\",\"glow\",\"glow\",\"rise\",\"film\"${if close { ",\"glow\"" } else { "" }}${if shields { ",\"add\"" } else { "" }}" }
 
 priv fn battle_shaders(open: str, soft: bool, close: bool, shields: bool) -> Vec<str> {
@@ -262,7 +259,7 @@ priv fn battle_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, c
 }
 
 /// What every program of this file may read.
-const WAR: str = r#"
+priv const WAR: str = r#"
 struct Kind { colour: vec4f, bolt: vec4f, hit: vec4f, more: vec4f }
 // wind and glare. size.x: pixels for one metre at one metre. map: corner, width, one over width, for the fine and the wide square
 struct War { wind: vec4f, size: vec4f, map: array<vec4f, 2>, kinds: array<Kind, 32> }
@@ -279,13 +276,13 @@ fn tame(g: vec3f, most: f32) -> vec3f { return g / (1.0 + max(g.r, max(g.g, g.b)
 "#
 
 /// Noise that repeats, in four sizes of lump, twice.
-const WOOL: str = r#"
+priv const WOOL: str = r#"
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id: vec3u) { let p = (vec3f(id) + 0.5) / 64.0; var a = 0.0; var b = 0.0; var n = 4; var k = 0.5;
     for (var i = 0u; i < 4u; i++) { a += value(p, n, 11u + i) * k; b += value(p, n, 21u + i) * k; n *= 2; k *= 0.55; } textureStore(dst, id, vec4f(saturate((vec2f(a, b) / 1.01 - 0.5) * 1.7 + 0.5), 0.0, 1.0)); }
 "#
 
 /// Which shots show, and as what.
-const SHOW: str = r#"
+priv const SHOW: str = r#"
 struct Shot { a: vec4f, b: vec4f, c: vec4f }   // from and when, to and seconds of flight, weapon, seed, height of the arc, size
 @group(0) @binding(2) var<storage, read> shots: array<Shot>;
 @group(0) @binding(3) var<storage, read_write> count: array<atomic<u32>, 16>;
@@ -356,7 +353,7 @@ fn way(s: Shot, k: Kind, t: f32) -> vec3f {
 
 /// Every lamp drawn from above, as if it hung at the height of whatever it lights: the light itself, and where it comes from (offset, height, reach, each
 /// times the light's strength), so that a surface can put the height back in.
-const LAMPS_IN: str = r#"
+priv const LAMPS_IN: str = r#"
 @group(0) @binding(2) var<storage, read> lamps: array<Lamp>;
 struct Out { @builtin(position) p: vec4f, @location(0) w: vec2f, @location(1) @interpolate(flat) i: u32 }
 fn wide(l: Lamp) -> f32 { return max(l.a.w, U.map[WHICH].z / 1024.0 * 1.7); }
@@ -371,26 +368,26 @@ struct Two { @location(0) light: vec4f, @location(1) whence: vec4f }
 }
 "#
 
-const FULL: str = r#"
+priv const FULL: str = r#"
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
 "#
-const FOUR: str = r#"
+priv const FOUR: str = r#"
 @group(0) @binding(0) var a: texture_2d<f32>; @group(0) @binding(1) var edge_: sampler;
 fn four(u: vec2f, r: f32) -> vec4f { let e = r / vec2f(textureDimensions(a)); return (textureSampleLevel(a, edge_, u - e, 0.0) + textureSampleLevel(a, edge_, u + e * vec2f(1.0, -1.0), 0.0) + textureSampleLevel(a, edge_, u + e * vec2f(-1.0, 1.0), 0.0) + textureSampleLevel(a, edge_, u + e, 0.0)) * 0.25; }
 "#
-const SMALLER: str = r#"
+priv const SMALLER: str = r#"
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { let u = p.xy * 2.0 / vec2f(textureDimensions(a)); return four(u, 1.0) * 0.6 + four(u, 2.0) * 0.4; }
 "#
-const LARGER: str = r#"
+priv const LARGER: str = r#"
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { let u = p.xy * 0.5 / vec2f(textureDimensions(a)); return four(u, 1.0) * 0.5 + four(u, 0.5) * 0.5; }
 "#
-const BRIGHT: str = r#"
+priv const BRIGHT: str = r#"
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { let x = min(four(p.xy * 2.0 / vec2f(textureDimensions(a)), 1.0).rgb, vec3f(40.0)); return vec4f(x * smoothstep(0.7, 2.2, max(x.r, max(x.g, x.b))), 1.0); }
 "#
 
 /// Bolts, beams and sparks: ribbons that face the camera. Never thinner than a pixel and a half: what a far one gains in width it loses in strength, so far
 /// fire does not flicker.
-const STREAKS: str = r#"
+priv const STREAKS: str = r#"
 @group(0) @binding(2) var<storage, read> streaks: array<Streak>;
 struct Out { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) c: vec4f, @location(2) @interpolate(flat) k: vec2f }
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
@@ -408,7 +405,7 @@ struct Out { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1)
 "#
 
 /// Flashes.
-const FLARES: str = r#"
+priv const FLARES: str = r#"
 @group(0) @binding(2) var<storage, read> flares: array<Puff>;
 struct Out { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) c: vec4f, @location(2) @interpolate(flat) b: vec4f }
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
@@ -421,7 +418,7 @@ struct Out { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1)
 "#
 
 /// Bubbles of force: 32 rows of 64 squares each, in one strip. Hardly there until something strikes, then waves run out over it.
-const BUBBLES: str = r#"
+priv const BUBBLES: str = r#"
 struct Dome { at: vec4f, tint: vec4f, how: vec4f, hits: array<vec4f, 8> }
 @group(0) @binding(2) var<storage, read> domes: array<Dome>;
 struct Out { @builtin(position) clip: vec4f, @location(0) w: vec3f, @location(1) n: vec3f, @location(2) u: vec3f, @location(3) @interpolate(flat) i: u32 }
@@ -453,7 +450,7 @@ fn oil(x: f32) -> vec3f { return 0.5 + 0.5 * cos(6.2831853 * (x + vec3f(0.0, 0.3
 "#
 
 /// What the lamps give a place. For surfaces, smoke and haze.
-const LAMPS_AT: str = r#"
+priv const LAMPS_AT: str = r#"
 @group(0) @binding(21) var lamp_map: texture_2d_array<f32>;
 @group(0) @binding(22) var lamp_whence: texture_2d_array<f32>;
 @group(0) @binding(23) var lamp_soft: sampler;
@@ -472,11 +469,11 @@ fn fired_at(p: vec3f) -> Fired {
 "#
 
 /// The hook in every surface: without a battle, nothing.
-const NO_LAMPS: str = r#"
+priv const NO_LAMPS: str = r#"
 fn lamps_on(p: vec3f, n: vec3f, e: vec3f, body: vec3f, f0: vec3f, r: f32) -> vec3f { return vec3f(0.0); }
 fn lamps_haze(p: vec3f) -> vec3f { return vec3f(0.0); }
 "#
-const LAMPS_ON: str = r#"
+priv const LAMPS_ON: str = r#"
 fn lamps_on(p: vec3f, n: vec3f, e: vec3f, body: vec3f, f0: vec3f, r: f32) -> vec3f {
     let q = fired_at(p); let g = tame(q.light + q.glow * 0.18, 7.0); if (max(g.r, max(g.g, g.b)) < 1e-4) { return vec3f(0.0); }
     let nl = saturate(dot(n, q.way)); let h = normalize(e + q.way); let nh = saturate(dot(n, h)); let wide = max(r, 0.22); let a2 = wide * wide * wide * wide; let d = nh * nh * (a2 - 1.0) + 1.0;
@@ -487,7 +484,7 @@ fn lamps_haze(p: vec3f) -> vec3f { return tame(fired_at(p).glow, 2.0) * 0.05 * F
 "#
 
 /// Fire and smoke, half size and in no order: each adds its colour times a weight that falls with distance, and the sum is divided by the weights.
-const PUFFS: str = r#"
+priv const PUFFS: str = r#"
 @group(0) @binding(2) var<storage, read> puffs: array<Puff>;
 @group(0) @binding(3) var noise: texture_3d<f32>;
 @group(0) @binding(4) var tile: sampler;
@@ -511,7 +508,7 @@ struct Three { @location(0) sum: vec4f, @location(1) left: f32, @location(2) glo
 "#
 
 /// Lays the smoke over the picture. Beside an edge it takes from whichever small pixels lie as far away as this one.
-const SMOKED: str = r#"
+priv const SMOKED: str = r#"
 @group(0) @binding(7) var smoke_sum: texture_2d<f32>; @group(0) @binding(8) var smoke_left: texture_2d<f32>; @group(0) @binding(9) var smoke_glow: texture_2d<f32>;
 // flames pile up; what is thin stays deep orange, and only the heart goes towards white
 fn warm(g: vec3f) -> vec3f { let m = max(g.r, max(g.g, g.b)); if (m < 1e-4) { return g; } let c = g / m; return mix(mix(c * c, c * vec3f(1.0, 0.34, 0.10) / max(c.r, 0.05), 0.75), c, smoothstep(0.5, 4.5, m)) * m * (m / (m + 0.9)) / (1.0 + m * 0.18); }
@@ -521,12 +518,12 @@ fn picture(p: vec2f) -> vec3f {
     left /= all; return mix(sum.rgb / max(sum.a, 1e-6), clean(p), left) + warm(glow / all);
 }
 "#
-const PICTURED: str = r#"
+priv const PICTURED: str = r#"
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(picture(p.xy), 1.0); }
 "#
 
 /// The last picture: glare added, and what is very bright turned towards white.
-const GLARED: str = r#"
+priv const GLARED: str = r#"
 @group(0) @binding(0) var seen: texture_2d<f32>; @group(0) @binding(1) var glare: texture_2d<f32>; @group(0) @binding(2) var edge_: sampler;
 fn picture(p: vec2f) -> vec3f { let x = textureLoad(seen, vec2i(p), 0).rgb + textureSampleLevel(glare, edge_, p / vec2f(textureDimensions(seen)), 0.0).rgb * U.wind.w; let top = max(x.r, max(x.g, x.b)); return mix(x, vec3f(top), 0.45 * smoothstep(6.0, 60.0, top)); }
 "#

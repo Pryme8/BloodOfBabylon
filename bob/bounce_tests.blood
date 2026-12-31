@@ -5,7 +5,7 @@ priv fn yard(cell: f32) -> Scene {
     s.bounce = cell
     let p = s.material(plain())
     let b = s.mesh(block(1.0, 1.0, 1.0))
-    let c = s.crowd(b, p, 8, false, true)
+    let c = s.crowd(b, p, 8, .Moving, true)
     // one ahead in the sun, one far behind the camera, one off to the side beyond every box
     for at in [[0.0f32, 6.0], [0.0, -9.0], [4000.0, 0.0]] { s.crowds[c].list.push(Inst { x: at[0], y: 0.0, z: at[1], scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 }) }
     s.camera = Camera { eye: v3(0.3, 1.7, 0.0), ahead: v3(0.0, 0.0, 1.0), fov: 1.0, near: 0.1, far: 500.0 }

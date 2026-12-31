@@ -9,7 +9,7 @@ priv fn stand() -> (Scene, Rubble) {
     let s = Scene.new()
     let m = s.material(Material { wgsl: "", numbers: [], pictures: [], sent: false })
     let box_ = s.mesh(block(6.0, 4.0, 1.0))
-    let crowd = s.crowd(box_, m, 4, false, true)
+    let crowd = s.crowd(box_, m, 4, .Moving, true)
     let r = Rubble.new(mut s, wall_shards(), crowd, m, 2, true)
     r.wall(mut s, Inst { x: 10.0, y: 0.0, z: 0.0, scale: 1.0, turn: yaw(std.f32.HALF_PI), a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
     (s, r)

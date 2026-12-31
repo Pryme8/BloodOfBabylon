@@ -10,7 +10,7 @@ pub const GROUND: u32 = 3
 /// Where a line ended. who: the number given to stand(), or which wall. piece: which chunk of it. far: how many metres along. out: the way the side
 /// that was struck faces.
 @derive(Copy)
-pub struct Met { what: u32, who: u32, piece: u32, far: f32, out: V3 }
+pub struct Met { pub what: u32, pub who: u32, pub piece: u32, pub far: f32, pub out: V3 }
 
 /// Squares of ground, `size` metres each. The table is 256 squares each way and then begins again; whoever asks measures anyway.
 struct Cells { size: f32, heads: Vec<u32>, next: Vec<u32>, item: Vec<u32> }
@@ -66,8 +66,8 @@ fn Walk.on(mut w: Walk) {
 
 /// Someone who can be hit: a post standing at x, y, z, `wide` across the middle to its side and `tall`.
 @derive(Copy)
-pub struct Post { x: f32, y: f32, z: f32, wide: f32, tall: f32, who: u32 }
-pub struct Targets { cells: Cells, posts: Vec<Post> }
+pub struct Post { pub x: f32, pub y: f32, pub z: f32, pub wide: f32, pub tall: f32, pub who: u32 }
+pub struct Targets { priv cells: Cells, pub posts: Vec<Post> }
 /// size: of the squares, about twice as wide as the widest post is good.
 pub fn Targets.new(size: f32) -> Targets { Targets { cells: Cells.new(size), posts: [] } }
 /// Everyone stands down. Call it, then stand() for each, once a frame.

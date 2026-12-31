@@ -3,8 +3,7 @@
 namespace bob
 
 /// half: from its middle to each side. knock: how hard it struck the ground since you last set it to 0, metres a second. still: seconds it has hardly moved.
-@derive(Copy)
-pub struct Block { at: V3, turn: Turn, speed: V3, spin: V3, half: V3, knock: f32, still: f32, rests: bool }
+pub struct Block { pub at: V3, pub turn: Turn, pub speed: V3, pub spin: V3, pub half: V3, pub knock: f32, pub still: f32, pub rests: bool }
 
 pub fn Block.new(at: V3, turn: Turn, half: V3, speed: V3, spin: V3) -> Block { Block { at, turn, speed, spin, half, knock: 0.0, still: 0.0, rests: false } }
 

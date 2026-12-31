@@ -22,7 +22,7 @@ test "a scene keeps shared corners once and draws only what is in view" {
     assert s.meshes[m].verts.len() == 4
     assert s.meshes[m].order.len() == 6
     let p = s.material(plain())
-    let c = s.crowd(m, p, 8, false, true)
+    let c = s.crowd(m, p, 8, .Moving, true)
     // ahead, behind and near, behind and far beyond any shadow
     for z in [30.0f32, -20.0, -900.0] { s.crowds[c].list.push(Inst { x: 0.0, y: 0.0, z, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 }) }
     let cmd: Vec<u32> = Vec.filled(4096, 0)

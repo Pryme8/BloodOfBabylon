@@ -33,7 +33,7 @@ pub fn besiege(mut s: bob.Scene, count: u64) -> Siege {
     g.on = true
     s.battle.on = true
     s.battle.reach = 64.0
-    for w in [bob.Weapon.shell(), bob.Weapon.rocket(), bob.Weapon.lance(), bob.Weapon.tracer()] { let _ = s.weapon(w) }
+    for w in [bob.Weapon.shell(), bob.Weapon.rocket(), bob.Weapon.lance(), bob.Weapon.tracer()] { let _ = s.weapon(w.clone()) }
     // dust where stones come down
     let dust = bob.Weapon.shell()
     dust.strength = 0.0
@@ -57,7 +57,7 @@ pub fn besiege(mut s: bob.Scene, count: u64) -> Siege {
     }
     let stone = s.material(bob.Material { wgsl: STONE.clone(), numbers: [], pictures: [], sent: false })
     let mesh = s.mesh(bob.skin(solids))
-    let whole = s.crowd(mesh, stone, count, false, true)
+    let whole = s.crowd(mesh, stone, count, .Moving, true)
     g.rubble = bob.Rubble.new(mut s, bob.shatter(solids, points), whole, stone, std.num.min(count, 200), true)
     g.rubble.strong = 1.6
     g.rows = std.num.max(1, count / 6)

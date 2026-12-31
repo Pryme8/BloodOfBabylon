@@ -3,7 +3,7 @@
 namespace bob
 
 /// The way one line of sight goes through the sky, from any height. The picture of the sky and the flying view share it.
-const LOOK: str = r#"
+priv const LOOK: str = r#"
 var<private> E: vec3f; var<private> sky: vec3f; var<private> top: vec3f; var<private> under: vec3f; var<private> glow: vec4f; var<private> m: f32; var<private> dull: f32;
 var<private> col: vec3f; var<private> a: f32; var<private> far_sum: f32; var<private> far_all: f32;
 fn lobe(m: f32, g: f32) -> f32 { return 0.25 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * m, 1.5); }
@@ -79,18 +79,18 @@ fn high(d: vec3f, grain: f32, stop: f32) {
 "#
 
 /// How finely the picture of the sky is stepped through, and how finely the flying view.
-const FAR_STEPS: str = r#"
+priv const FAR_STEPS: str = r#"
 const FLOOR = 0.35; const NEAREST = 0.15; const JITTER = 0.06; const MOST = 170; const SKIP = 0.09; const PLAIN = vec2f(18.0, 45.0); const LAST = 95.0;
 fn flash_in(p: vec3f) -> vec3f { return vec3f(0.0); }
 "#
-const NEAR_STEPS: str = r#"
+priv const NEAR_STEPS: str = r#"
 const FLOOR = 0.0; const NEAREST = 0.004; const JITTER = 0.03; const MOST = 190; const SKIP = 0.07; const PLAIN = vec2f(7.0, 18.0); const LAST = 60.0;
 // lightning lights the cloud it runs through
 fn flash_in(p: vec3f) -> vec3f { if (F.flash.w <= 0.001) { return vec3f(0.0); } let v = F.flash.xyz + F.eye.xyz * 0.001 - p; let w = (F.flash_to.xyz - F.flash.xyz) * select(0.4, saturate(F.clouds.y * 2.5), F.clouds.w > 1.5) + v; let r = length(w); return vec3f(0.72, 0.80, 1.0) * F.flash.w * 11.0 * exp(-r * 0.9) / (0.9 + r * r); }
 "#
 
 /// The picture of the whole sky, a band a frame. a: how much of what is behind the clouds comes through.
-const PAINT_SKY: str = r#"
+priv const PAINT_SKY: str = r#"
 @group(0) @binding(5) var depth_: texture_3d<f32>; @group(0) @binding(6) var clear_: texture_2d<f32>; @group(0) @binding(7) var edge_: sampler; @group(0) @binding(8) var dst: texture_storage_2d<rgba16float, write>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id0: vec3u) {
     let id = vec2u(id0.x, id0.y + u32(u.step.w)); let d = dome_way((vec2f(id) + 0.5) / 2048.0); E = u.eye.xyz; begin(d);
@@ -103,7 +103,7 @@ const PAINT_SKY: str = r#"
 "#
 
 /// What stands in front of a tornado, small: its colour, and how much of what is behind it comes through.
-const BEFORE: str = r#"
+priv const BEFORE: str = r#"
 @group(0) @binding(5) var depth_: texture_3d<f32>; @group(0) @binding(6) var clear_: texture_2d<f32>; @group(0) @binding(7) var edge_: sampler; @group(0) @binding(8) var dst: texture_storage_2d<rgba16float, write>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id0: vec3u) {
     let id = vec2u(id0.x, id0.y + u32(u.step.w) / 4u); let d = dome_way((vec2f(id) + 0.5) / 512.0); E = u.eye.xyz; var stop = 1e9; let flat_ = max(length(d.xz), 1e-3);
@@ -114,7 +114,7 @@ const BEFORE: str = r#"
 "#
 
 /// The air as the camera sees it now, half size, and how far off it is.
-const FLY: str = r#"
+priv const FLY: str = r#"
 struct Seen { @location(0) c: vec4f, @location(1) far: vec4f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
 // dust and rain down to the ground: billows, gusts, and close by the sand itself streaming past. light, and how thick
@@ -143,10 +143,10 @@ fn near_air(d: vec3f, grain: f32, stop: f32) {
 }
 "#
 /// Tornadoes inside the flying view: shorter steps wherever one is near.
-const SPUN: str = "var by_spout = false; if (p.y < 2.5) { for (var i = 0; i < 9; i += 3) { if (VORT[i].w <= 0.0) { continue; } let r = near2(VORT[i].xy - p.xz); if (dot(r, r) < 1.4) { let near_ = 0.022 + t * 0.002; wide = min(wide, near_); by_spout = true; let o = spout(i, p); if (o.x + o.y > 0.01) { put(spout_light(i, p, o, t), 1.0 - exp(-(o.x + o.y) * near_), t); } } } }"
+priv const SPUN: str = "var by_spout = false; if (p.y < 2.5) { for (var i = 0; i < 9; i += 3) { if (VORT[i].w <= 0.0) { continue; } let r = near2(VORT[i].xy - p.xz); if (dot(r, r) < 1.4) { let near_ = 0.022 + t * 0.002; wide = min(wide, near_); by_spout = true; let o = spout(i, p); if (o.x + o.y > 0.01) { put(spout_light(i, p, o, t), 1.0 - exp(-(o.x + o.y) * near_), t); } } } }"
 
 /// Smooths the grain away over the last frames, following each bit of cloud to where it was seen before.
-const BLEND: str = r#"
+priv const BLEND: str = r#"
 @group(0) @binding(1) var<uniform> past: Past; @group(0) @binding(2) var now_: texture_2d<f32>; @group(0) @binding(3) var far_: texture_2d<f32>; @group(0) @binding(4) var old: texture_2d<f32>; @group(0) @binding(5) var edge_: sampler;
 struct Past { eye: vec4f, side: vec4f, up: vec4f, ahead: vec4f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
@@ -160,7 +160,7 @@ struct Past { eye: vec4f, side: vec4f, up: vec4f, ahead: vec4f }
 "#
 
 /// Lays the air over the finished picture. Beside an edge it takes only what belongs to its own side.
-const FLOWN: str = r#"
+priv const FLOWN: str = r#"
 @group(0) @binding(5) var air_: texture_2d<f32>; @group(0) @binding(6) var far_: texture_2d<f32>;
 fn toss(v: vec2f) -> vec2f { let q = fract(v.xyx * vec3f(0.1031, 0.1030, 0.0973)); let w = q + dot(q, q.yzx + 33.33); return fract((w.xx + w.yz) * w.zy); }
 // drops falling past, in shells round the camera from 2 to 26 metres
