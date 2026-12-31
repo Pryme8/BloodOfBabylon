@@ -1,0 +1,192 @@
+/// Lamps and spotlights, as many as you like. A frame first throws out the lights that reach nothing in view, then cuts the picture into 32 by 18 tiles and
+/// the way ahead into 64 slices, and notes for each which lights touch it. A pixel looks at the lights its tile and its slice have in common and at no
+/// others, so what a light costs depends on how much of the picture it lights, not on how many there are.
+namespace bob
+
+/// reach: how far its light goes, metres; the less the cheaper. colour: how bright a white wall is that faces it from one metre away. way, narrow, wide:
+/// for a spotlight, where it points and the cosines of the half angles at which it begins to fade and is dark. A lamp has -2 for both.
+@derive(Copy)
+pub struct Light { pub at: V3, pub reach: f32, pub colour: V3, pub way: V3, pub narrow: f32, pub wide: f32 }
+
+/// room: how many may be in view at once, up to 256; choose before start(). 0 leaves lights out of every shader and costs nothing. With more than that
+/// in view, the nearest are drawn. list: every light, free to change each frame. drawn: how many were in view in the last one.
+pub struct Lights { pub room: u64, pub list: Vec<Light>, pub drawn: u64, priv seen: Vec<LightSeen>, priv grid: Vec<u32>, priv sent: bool }
+
+/// One in view: which, how near it begins and how far it ends, and the tiles it touches.
+@derive(Copy)
+priv struct LightSeen { item: u32, near: f32, far: f32, x0: u32, x1: u32, y0: u32, y1: u32 }
+
+pub fn Lights.new() -> Lights { Lights { room: 0, list: [], drawn: 0, seen: [], grid: [], sent: false } }
+
+/// A lamp that shines all round.
+pub fn Light.lamp(at: V3, colour: V3, reach: f32) -> Light { Light { at, reach, colour, way: v3(0.0, -1.0, 0.0), narrow: -2.0, wide: -2.0 } }
+
+/// A spotlight. narrow, wide: the whole angle that is fully lit and the one past which it is dark, radians.
+pub fn Light.spot(at: V3, way: V3, colour: V3, reach: f32, narrow: f32, wide: f32) -> Light requires narrow < wide && wide < std.f32.PI {
+    Light { at, reach, colour, way: way.unit(), narrow: std.f32.cos(narrow * 0.5), wide: std.f32.cos(wide * 0.5) }
+}
+
+/// The smallest ball round all that a light reaches: for a narrow spotlight much smaller than the ball round the lamp itself.
+pub fn Light.ball(l: Light) -> (V3, f32) {
+    if l.wide <= 0.0 { return (l.at, l.reach) }
+    if l.wide * l.wide > 0.5 {
+        let r = l.reach * 0.5 / l.wide
+        return (l.at.add(l.way.mul(r)), r)
+    }
+    (l.at.add(l.way.mul(l.reach * l.wide)), l.reach * (1.0 - l.wide * l.wide).sqrt())
+}
+
+priv const TILES_X: u32 = 32
+priv const TILES_Y: u32 = 18
+priv const SLICES: u32 = 64
+priv const LIGHT_HEAD: u32 = 4
+priv const LIGHTS_MOST: u64 = 256
+/// Numbers in the grid for so many words of lights a tile.
+@inline
+priv fn grid_size(words: u32) -> u64 { (LIGHT_HEAD + SLICES + TILES_X * TILES_Y * words).to_u64() }
+priv fn Lights.most(l: Lights) -> u64 { std.num.min(LIGHTS_MOST, (l.room + 31) / 32 * 32) }
+
+/// Which tiles, from the first to the last of `tiles`, a ball covers along one axis of the picture. side: how far off the axis its middle is, deep: how far
+/// ahead, half: how far off the edge of the picture is at one metre. None when it is wholly outside.
+priv fn tiles_of(side: f32, deep: f32, r: f32, half: f32, tiles: u32) -> Option<(u32, u32)> {
+    let last = tiles.to_f32() - 1.0
+    // the camera is level with the ball or in it: no line past its edge can be trusted
+    if deep <= r { return .Some((0, tiles - 1)) }
+    // the two lines from the eye that just touch it
+    let bend = r * (side * side + deep * deep - r * r).sqrt()
+    let under = deep * deep - r * r
+    let low = (side * deep - bend) / under / half
+    let high = (side * deep + bend) / under / half
+    if low > 1.0 || high < -1.0 { return .None }
+    let a = std.f32.clamp(std.f32.floor((low * 0.5 + 0.5) * tiles.to_f32()), 0.0, last)
+    let b = std.f32.clamp(std.f32.floor((high * 0.5 + 0.5) * tiles.to_f32()), 0.0, last)
+    .Some((a.to_u32(), b.to_u32()))
+}
+
+/// Finds the lights in view, nearest first.
+priv fn Lights.look(mut l: Lights, cam: Camera, wide: f32) {
+    l.seen.clear()
+    let f = cam.ahead.unit()
+    let r = v3(0.0, 1.0, 0.0).cross(f).unit()
+    let u = f.cross(r)
+    let h = std.f32.tan(cam.fov * 0.5)
+    for i in 0..l.list.len() {
+        let (mid, size) = l.list[i].ball()
+        let d = mid.sub(cam.eye)
+        let deep = d.dot(f)
+        if deep + size < cam.near || deep - size > cam.far { continue }
+        if tiles_of(d.dot(r), deep, size, h * wide, TILES_X) is .Some(x) {
+            if tiles_of(d.dot(u), deep, size, h, TILES_Y) is .Some(y) {
+                l.seen.push(LightSeen { item: i.to_u32(), near: deep - size, far: deep + size, x0: x.0, x1: x.1, y0: y.0, y1: y.1 })
+            }
+        }
+    }
+    l.seen.sort_unstable_by({ a, b => if a.near < b.near { .Less } else if a.near > b.near { .Greater } else { .Equal } })
+    l.drawn = std.num.min(l.seen.len(), l.most())
+}
+
+/// Where the two buffers of this file are: after all others.
+priv fn light_place(s: Scene) -> u32 { s.battle_start().buffer + (if s.battle.on { if s.battle.shields { 8u32 } else { 7 } } else { 0 }) }
+
+/// Sends the lights in view and the grid that says which of them touch what.
+pub fn Scene.light_step(mut s: Scene, wide: f32, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    if s.lights.room == 0 { return }
+    s.lights.look(s.camera, wide)
+    let n = s.lights.drawn
+    let buffer = light_place(s)
+    if n == 0 {
+        // the shader stops at the first number, so once is enough
+        if s.lights.sent { return }
+        s.lights.sent = true
+        op(mut cmd, mut at, [1, buffer + 1, 0, at.d.to_u32(), 4])
+        for _ in 0u64..4 { put(mut data, mut at, 0.0) }
+        return
+    }
+    s.lights.sent = false
+    op(mut cmd, mut at, [1, buffer, 0, at.d.to_u32(), (n * 12).to_u32()])
+    for q in s.lights.seen.view_of()[0..n] {
+        let l = s.lights.list[q.item.to_u64()]
+        // the shader's fade is this scale times the cosine, plus this shift; a lamp's is always 1
+        let scale = if l.wide > -1.0 { 1.0 / std.f32.max(0.0001, l.narrow - l.wide) } else { 0.0 }
+        put4(mut data, mut at, l.at, 1.0 / (l.reach * l.reach))
+        put4(mut data, mut at, l.colour, scale)
+        put4(mut data, mut at, l.way, if l.wide > -1.0 { 0.0 - l.wide * scale } else { 1.0 })
+    }
+    let words = ((n + 31) / 32).to_u32()
+    let size = grid_size(words)
+    let from = at.d
+    op(mut cmd, mut at, [1, buffer + 1, 0, from.to_u32(), size.to_u32()])
+    let slope = SLICES.to_f32() / std.f32.log2(s.camera.far / s.camera.near)
+    let shift = 0.0 - std.f32.log2(s.camera.near) * slope
+    put(mut data, mut at, std.f32.from_bits(words))
+    put(mut data, mut at, slope)
+    put(mut data, mut at, shift)
+    put(mut data, mut at, 0.0)
+    let low: [u32; 64] = [0xffff; 64]
+    let high: [u32; 64] = [0; 64]
+    // kept from frame to frame, so that nothing is allocated
+    let grid = std.mem.take(mut s.lights.grid)
+    let many = (TILES_X * TILES_Y * words).to_u64()
+    grid.clear()
+    grid.reserve(many)
+    for _ in 0..many { grid.push(0) }
+    for i in 0..n {
+        let q = s.lights.seen[i]
+        let k = i.to_u32()
+        for b in slice_of(q.near, slope, shift)..slice_of(q.far, slope, shift) + 1 {
+            low[b] = std.num.min(low[b], k)
+            high[b] = std.num.max(high[b], k)
+        }
+        let word = (k / 32).to_u64()
+        let bit = 1u32 << (k % 32)
+        for y in q.y0..q.y1 + 1 {
+            let row = (y * TILES_X * words).to_u64()
+            for x in q.x0..q.x1 + 1 { grid[row + (x * words).to_u64() + word] |= bit }
+        }
+    }
+    for b in 0u64..64 { put(mut data, mut at, std.f32.from_bits(low[b] | (high[b] << 16))) }
+    for i in 0..many { data[at.d + i] = std.f32.from_bits(grid[i]) }
+    at.d += many
+    s.lights.grid = move grid
+}
+/// Slices grow with distance, as things on the picture shrink.
+@inline
+priv fn slice_of(deep: f32, slope: f32, shift: f32) -> u64 {
+    if deep <= 0.0 { return 0 }
+    std.f32.clamp(std.f32.floor(std.f32.log2(deep) * slope + shift), 0.0, SLICES.to_f32() - 1.0).to_u64()
+}
+
+priv fn light_buffers(l: Lights) -> str { ",[${l.most() * 48},\"storage\"],[${grid_size((l.most() / 32).to_u32()) * 4},\"storage\"]" }
+
+/// The hook in every surface: without lights, nothing.
+priv const NO_LIGHTS: str = r#"
+fn lights_on(p: vec3f, n: vec3f, e: vec3f, body: vec3f, f0: vec3f, r: f32) -> vec3f { return vec3f(0.0); }
+"#
+priv const LIGHTS_ON: str = r#"
+struct Light { at: vec4f, colour: vec4f, way: vec4f }
+@group(0) @binding(25) var<storage, read> lights_: array<Light>;
+@group(0) @binding(26) var<storage, read> light_grid: array<u32>;
+fn lights_on(p: vec3f, n: vec3f, e: vec3f, body: vec3f, f0: vec3f, r: f32) -> vec3f {
+    let words = light_grid[0]; if (words == 0u) { return vec3f(0.0); }
+    let q = p - F.eye.xyz; let z = max(dot(q, F.ahead.xyz), 1e-3);
+    let on = vec2f(dot(q, F.side.xyz) / dot(F.side.xyz, F.side.xyz), dot(q, F.up.xyz) / dot(F.up.xyz, F.up.xyz)) / z * 0.5 + 0.5;
+    let t = vec2u(clamp(on * vec2f(32.0, 18.0), vec2f(0.0), vec2f(31.0, 17.0)));
+    let ends = light_grid[4u + u32(clamp(log2(z) * bitcast<f32>(light_grid[1]) + bitcast<f32>(light_grid[2]), 0.0, 63.0))]; let low = ends & 0xffffu; let high = ends >> 16u;
+    if (low > high) { return vec3f(0.0); }
+    let row = 68u + (t.y * 32u + t.x) * words; let nv = max(dot(n, e), 0.03); let a2 = r * r * r * r; let g = (r + 1.0) * (r + 1.0) / 8.0; var sum = vec3f(0.0);
+    for (var w = low >> 5u; w <= high >> 5u; w++) {
+        var bits = light_grid[row + w];
+        while (bits != 0u) {
+            let i = w * 32u + firstTrailingBit(bits); bits &= bits - 1u;
+            let k = lights_[i]; let d = k.at.xyz - p; let d2 = dot(d, d); let near = d2 * k.at.w; if (near >= 1.0) { continue; }
+            let l = d * inverseSqrt(max(d2, 1e-6)); let nl = dot(n, l); if (nl <= 0.0) { continue; }
+            let cone = saturate(k.way.w - dot(k.way.xyz, l) * k.colour.w); if (cone <= 0.0) { continue; }
+            // falls with the square of the distance, and is gone at the end of its reach
+            let edge = 1.0 - near * near; let much = nl * cone * cone * edge * edge / max(d2, 1e-2);
+            let h = normalize(e + l); let nh = saturate(dot(n, h)); let m = nh * nh * (a2 - 1.0) + 1.0; let f = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(e, h)), 5.0);
+            sum += k.colour.rgb * much * (body + f * min(a2 / (m * m) * 0.25 / ((nl * (1.0 - g) + g) * (nv * (1.0 - g) + g)), 120.0));
+        }
+    }
+    return sum;
+}
+"#
