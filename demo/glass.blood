@@ -51,7 +51,7 @@ pub fn glaze(mut s: bob.Scene, plain: u64, count: u64) -> Night {
     }
     let o = bob.Orbit.new(bob.v3(0.0, 0.8, 8.0), 14.0)
     o.tilt = 0.25
-    Night { on: true, orbit: o, last: 0.0 }
+    Night { on: true, orbit: o, last: 0.0, swings: true }
 }
 
 /// Everything at once, for looking whether each shader still works beside all others.
@@ -61,7 +61,8 @@ priv fn crowd_in(mut s: bob.Scene) {
     s.weather.on = true
     s.battle.on = true
     s.lights.room = 64
-    s.lights.list.push(bob.Light.lamp(bob.v3(0.0, 1.6, 6.0), bob.v3(6.0, 3.0, 1.0), 8.0))
+    s.lights.shadows = 6
+    s.lights.list.push(bob.Light { shade: 0.1, ..bob.Light.lamp(bob.v3(0.0, 1.6, 6.0), bob.v3(6.0, 3.0, 1.0), 8.0) })
     let _ = s.weapon(bob.Weapon.tracer())
     let ball = [bob.ball(0.5, 24), bob.ball(0.5, 10)]
     let fine = s.mesh(ball[0])
@@ -98,5 +99,5 @@ pub fn show(mut s: bob.Scene, file: [u8], name: str, count: u64) -> Night {
     s.corners = 0.3
     let o = bob.Orbit.new(bob.v3(0.0, (mid.y - low) * scale, 0.0), 5.5)
     o.tilt = 0.3
-    Night { on: true, orbit: o, last: 0.0 }
+    Night { on: true, orbit: o, last: 0.0, swings: true }
 }

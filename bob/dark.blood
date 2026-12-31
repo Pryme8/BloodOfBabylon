@@ -1,0 +1,435 @@
+/// Shadows of lamps and spotlights. All of them share one picture of `lights.shadows` layers, 512 pixels wide: a spotlight takes one, a lamp six, one for each
+/// side of a box round it. A layer is drawn afresh only when something that throws a shadow into it has moved, come or gone, or the light itself has, so a lamp
+/// among things at rest costs a look at its layer for each pixel it lights and nothing else.
+namespace bob
+
+/// light: whose this layer is. drawn: what stood in it when it was last drawn, all boiled down to one number; 0: never.
+@derive(Copy)
+priv struct DarkSide { light: u32, drawn: u64 }
+/// What of the shadows stays from frame to frame. epoch: grows when a crowd at rest changes. next: which light comes first when not all could be drawn.
+priv struct Dark { sides: Vec<DarkSide>, epoch: u64, next: u64, picks: Vec<Vec<u64>> }
+pub fn Dark.new() -> Dark { Dark { sides: [], epoch: 1, next: 0, picks: [] } }
+
+/// Pixels across a layer, and copies that all layers drawn in one frame may hold together.
+priv const DARK_WIDE: u32 = 512
+priv const DARK_ROOM: u64 = 16384
+
+/// Layers a light's shadows take. Past a hundred degrees a spotlight is drawn like a lamp.
+pub fn Light.sides(l: Light) -> u64 { if l.shade <= 0.0 { 0 } else if l.wide > 0.64 { 1 } else { 6 } }
+
+/// Which way a layer looks, what is right and up in it, and half its width one metre away. A little more than is lit goes in, for the blur at its edge.
+@derive(Copy)
+priv struct DarkView { ahead: V3, right: V3, up: V3, half: f32 }
+priv fn dark_view(l: Light, side: u64) -> DarkView {
+    if l.wide > 0.64 {
+        let right = (if std.f32.abs(l.way.y) > 0.99 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }).cross(l.way).unit()
+        return DarkView { ahead: l.way, right, up: l.way.cross(right), half: (1.0 - l.wide * l.wide).sqrt() / l.wide * 1.02 }
+    }
+    let s: f32 = if side % 2 == 0 { 1.0 } else { -1.0 }
+    if side < 2 { return DarkView { ahead: v3(s, 0.0, 0.0), right: v3(0.0, 0.0, 0.0 - s), up: v3(0.0, 1.0, 0.0), half: 1.02 } }
+    if side < 4 { return DarkView { ahead: v3(0.0, s, 0.0), right: v3(1.0, 0.0, 0.0), up: v3(0.0, 0.0, 0.0 - s), half: 1.02 } }
+    DarkView { ahead: v3(0.0, 0.0, s), right: v3(s, 0.0, 0.0), up: v3(0.0, 1.0, 0.0), half: 1.02 }
+}
+/// Depth in a layer is a less b over the metres ahead.
+priv fn dark_depth(l: Light) -> (f32, f32) {
+    let a = l.reach / std.f32.max(l.reach - l.shade, 0.001)
+    (a, a * l.shade)
+}
+priv fn dark_matrix(l: Light, v: DarkView) -> Mat4 {
+    let (a, b) = dark_depth(l)
+    let r = v.right.mul(1.0 / v.half)
+    let u = v.up.mul(1.0 / v.half)
+    let f = v.ahead
+    Mat4 { m: [r.x, u.x, f.x * a, f.x, r.y, u.y, f.y * a, f.y, r.z, u.z, f.z * a, f.z, 0.0 - r.dot(l.at), 0.0 - u.dot(l.at), 0.0 - f.dot(l.at) * a - b, 0.0 - f.dot(l.at)] }
+}
+/// Does a ball, so far from the light, throw a shadow into a layer that is at least a pixel wide?
+@inline
+priv fn dark_in(v: DarkView, d: V3, r: f32) -> bool {
+    let deep = d.dot(v.ahead)
+    let slack = r * (1.0 + v.half * v.half).sqrt()
+    let edge = deep * v.half + slack
+    deep > 0.0 - r && std.f32.abs(d.dot(v.right)) < edge && std.f32.abs(d.dot(v.up)) < edge && r * DARK_WIDE.to_f32() > deep * v.half
+}
+
+@inline
+priv fn stir(h: u64, a: f32, b: f32) -> u64 {
+    let x = (h ^ (a.to_bits().to_u64() | (b.to_bits().to_u64() << 32))).wrapping_mul(0x9e3779b97f4a7c15)
+    x ^ (x >> 29)
+}
+@inline
+priv fn stir_inst(h: u64, q: Inst) -> u64 { stir(stir(stir(stir(h, q.x, q.y), q.z, q.scale), q.turn.x, q.turn.y), q.turn.z, q.turn.w) }
+
+/// A light that has its layers this frame. first: the first of them.
+priv struct DarkLight { light: Light, first: u64, sides: u64, mid: V3, size: f32 }
+
+/// Hands out layers, nearest light first. A light keeps its own as long as it is in view and wants them.
+priv fn Lights.share_out(mut l: Lights) -> Vec<DarkLight> {
+    let n = l.shadows
+    while l.dark.sides.len() < n {
+        l.dark.sides.push(DarkSide { light: NONE, drawn: 0 })
+        l.dark.picks.push([])
+    }
+    let want: Vec<u32> = []
+    let left = n
+    for q in l.seen.view_of()[0..l.drawn] {
+        let k = l.list[q.item.to_u64()].sides()
+        if k == 0 || k > left { continue }
+        left -= k
+        want.push(q.item)
+    }
+    let places: Vec<u64> = []
+    for item in want {
+        let first = n
+        let many: u64 = 0
+        for i in 0..n { if l.dark.sides[i].light == item { first = std.num.min(first, i); many += 1 } }
+        places.push(if many == l.list[item.to_u64()].sides() { first } else { n })
+    }
+    for i in 0..n {
+        let kept = false
+        for k in 0..want.len() { if want[k] == l.dark.sides[i].light && places[k] < n { kept = true } }
+        if !kept { l.dark.sides[i] = DarkSide { light: NONE, drawn: 0 } }
+    }
+    for k in 0..want.len() {
+        if places[k] < n { continue }
+        let need = l.list[want[k].to_u64()].sides()
+        let run: u64 = 0
+        for i in 0..n {
+            run = if l.dark.sides[i].light == NONE { run + 1 } else { 0 }
+            if run == need { places[k] = i + 1 - need; break }
+        }
+        if places[k] == n {
+            // there is room, but not in one piece: everybody moves up
+            let at: u64 = 0
+            for i in 0..n { l.dark.sides[i] = DarkSide { light: NONE, drawn: 0 } }
+            for j in 0..want.len() {
+                places[j] = at
+                for i in at..at + l.list[want[j].to_u64()].sides() { l.dark.sides[i].light = want[j] }
+                at += l.list[want[j].to_u64()].sides()
+            }
+            break
+        }
+        for i in places[k]..places[k] + need { l.dark.sides[i].light = want[k] }
+    }
+    let o: Vec<DarkLight> = []
+    for k in 0..want.len() {
+        let q = l.list[want[k].to_u64()]
+        let (mid, size) = q.ball()
+        o.push(DarkLight { light: q, first: places[k], sides: q.sides(), mid, size })
+    }
+    o
+}
+
+/// What the shader is told of a light's shadows: its first layer or -1, one over half its width (below 0 for a lamp), and the two numbers of its depth.
+pub fn Lights.dark_words(l: Lights, item: u32) -> [f32; 4] {
+    let q = l.list[item.to_u64()]
+    let first = NONE
+    for i in 0..l.dark.sides.len() {
+        if l.dark.sides[i].light != item { continue }
+        if l.dark.sides[i].drawn == 0 { return [-1.0, 0.0, 0.0, 0.0] }
+        if first == NONE { first = i.to_u32() }
+    }
+    if first == NONE { return [-1.0, 0.0, 0.0, 0.0] }
+    let (a, b) = dark_depth(q)
+    let k = 1.0 / dark_view(q, 0).half
+    [first.to_f32(), if q.sides() == 1 { k } else { 0.0 - k }, a, b]
+}
+
+/// Which copies throw shadows into which layers, and the draws for every layer where that is no longer what it was.
+pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let lights = s.lights.share_out()
+    if lights.len() == 0 { return }
+    let sides: Vec<DarkSide> = std.mem.take(mut s.lights.dark.sides)
+    let picks = std.mem.take(mut s.lights.dark.picks)
+    let views: Vec<DarkView> = []
+    let now: Vec<u64> = []
+    for i in 0..sides.len() {
+        picks[i].clear()
+        views.push(DarkView { ahead: v3(0.0, 0.0, 1.0), right: v3(1.0, 0.0, 0.0), up: v3(0.0, 1.0, 0.0), half: 1.0 })
+        now.push(0)
+    }
+    for q in lights {
+        let l = q.light
+        let h = stir(stir(stir(s.lights.dark.epoch, l.at.x, l.at.y), l.at.z, l.reach), l.shade, l.wide)
+        // which way a lamp points is nobody's business
+        if l.wide > -1.0 { h = stir(stir(h, l.way.x, l.way.y), l.way.z, 0.0) }
+        for i in 0..q.sides {
+            views[q.first + i] = dark_view(l, i)
+            now[q.first + i] = stir(h, i.to_f32(), 1.0)
+        }
+    }
+    // the balls the lights fill, four side by side; what is left over lies where nothing is
+    let fours: Vec<[simd<f32, 4>; 4]> = []
+    for g in 0..(lights.len() + 3) / 4 {
+        let x: [f32; 4] = [1.0e15; 4]
+        let y: [f32; 4] = [0.0; 4]
+        let z: [f32; 4] = [0.0; 4]
+        let r: [f32; 4] = [0.0; 4]
+        for k in 0u64..4 {
+            if g * 4 + k >= lights.len() { continue }
+            let q = lights[g * 4 + k]
+            x[k] = q.mid.x
+            y[k] = q.mid.y
+            z[k] = q.mid.z
+            r[k] = q.size
+        }
+        fours.push([std.simd.f32x4.from_array(x), std.simd.f32x4.from_array(y), std.simd.f32x4.from_array(z), std.simd.f32x4.from_array(r)])
+    }
+    let any_body = false
+    for i in 0..s.crowds.len() {
+        if s.crowds[i].still || s.crowds[i].levelled || !s.crowds[i].shades || s.sheer[s.crowds[i].material].how == .Glass { continue }
+        let r0 = s.meshes[s.crowds[i].mesh].radius
+        let list = s.crowds[i].list.view_of()
+        for k in 0..list.len() {
+            let q = list[k]
+            let r = r0 * q.scale
+            for g in 0..fours.len() {
+                if !reaches(fours[g], q, r) { continue }
+                for j in g * 4..std.num.min(g * 4 + 4, lights.len()) {
+                    let w = lights[j]
+                    let d = v3(q.x, q.y, q.z).sub(w.light.at)
+                    for e in w.first..w.first + w.sides {
+                        if !dark_in(views[e], d, r) { continue }
+                        now[e] = stir_inst(now[e] + i, q)
+                        picks[e].push((i << 32) | k)
+                    }
+                }
+            }
+        }
+    }
+    for c in 0..s.kinds.len() {
+        let first = s.kinds[c].crowds[0]
+        if !s.crowds[first].shades { continue }
+        let list = s.kinds[c].copies.view_of()
+        let errors = s.kinds[c].errors.view_of()
+        let r0 = s.kinds[c].radius
+        let body = s.crowds[first].body
+        for k in 0..list.len() {
+            let q = list[k]
+            let r = r0 * q.scale
+            for g in 0..fours.len() {
+                if !reaches(fours[g], q, r) { continue }
+                for j in g * 4..std.num.min(g * 4 + 4, lights.len()) {
+                    let w = lights[j]
+                    let d = v3(q.x, q.y, q.z).sub(w.light.at)
+                    // the coarsest level that is wrong by less than a pixel of the layer
+                    let fine = std.f32.max(d.size() - r, 0.05) * 2.0 * views[w.first].half / DARK_WIDE.to_f32()
+                    let level: u64 = 0
+                    for e in 1..errors.len() { if errors[e] * q.scale < fine { level = e } }
+                    let i = first + level
+                    if s.sheer[s.crowds[i].material].how == .Glass { continue }
+                    for e in w.first..w.first + w.sides {
+                        if !dark_in(views[e], d, r) { continue }
+                        now[e] = stir_inst(now[e] + i, q)
+                        if body != NONE {
+                            // whole frames only, so a figure's shadow is drawn as often as its moves have frames
+                            let m: [f32; 4] = s.kinds[c].moves[k].now(s.bodies[body.to_u64()].clips, s.time, 0.0, true).to_array()
+                            now[e] = stir(stir(now[e], m[0], m[1]), m[2], 0.0)
+                            any_body = true
+                        }
+                        picks[e].push((i << 32) | k)
+                    }
+                }
+            }
+        }
+    }
+    // things at rest are looked through only for lights that have a layer to draw
+    let start = s.lights.dark.next % lights.len()
+    s.lights.dark.next = 0
+    let chosen: Vec<[u64; 3]> = []
+    let total: u64 = 0
+    let words = at.c
+    for n in 0..lights.len() {
+        let w = lights[(start + n) % lights.len()]
+        let stale = false
+        for e in w.first..w.first + w.sides { if now[e] != sides[e].drawn { stale = true } }
+        if !stale { continue }
+        for i in 0..s.crowds.len() {
+            if !s.crowds[i].still || !s.crowds[i].shades || s.sheer[s.crowds[i].material].how == .Glass || s.crowds[i].list.len() == 0 { continue }
+            if s.crowds[i].mid.sub(w.mid).size() > s.crowds[i].radius + w.size { continue }
+            let r0 = s.meshes[s.crowds[i].mesh].radius
+            let list = s.crowds[i].list.view_of()
+            for k in 0..list.len() {
+                let q = list[k]
+                let r = r0 * q.scale
+                let d = v3(q.x, q.y, q.z)
+                if d.sub(w.mid).size() > r + w.size { continue }
+                for e in w.first..w.first + w.sides { if now[e] != sides[e].drawn && dark_in(views[e], d.sub(w.light.at), r) { picks[e].push((i << 32) | k) } }
+            }
+        }
+        for e in w.first..w.first + w.sides {
+            if now[e] == sides[e].drawn { continue }
+            picks[e].sort_unstable()
+            let runs: u64 = 0
+            let last: u64 = u64.MAX
+            for p in picks[e].view_of() { if p >> 32 != last { last = p >> 32; runs += 1 } }
+            // half the numbers and commands stay free for the picture itself
+            let many = std.num.min(picks[e].len(), DARK_ROOM)
+            let fits = total + many <= DARK_ROOM && at.d + (total + many) * 16 + chosen.len() * 16 + 16 + data.len() / 4 <= data.len() && words + runs * 40 + 16 + cmd.len() / 2 <= cmd.len()
+            if !fits {
+                if s.lights.dark.next == 0 { s.lights.dark.next = (start + n) % lights.len() }
+                continue
+            }
+            words += runs * 40 + 8
+            chosen.push([e, total, many])
+            total += many
+            sides[e].drawn = now[e]
+        }
+    }
+    s.lights.redrawn = chosen.len()
+    if chosen.len() > 0 {
+        let base = s.dark_base()
+        for q in lights {
+            for e in q.first..q.first + q.sides {
+                let drawn = false
+                for c in chosen { if c[0] == e { drawn = true } }
+                if !drawn { continue }
+                op(mut cmd, mut at, [1, base.buffer + e.to_u32(), 0, at.d.to_u32(), 16])
+                for v in dark_matrix(q.light, views[e]).m { put(mut data, mut at, v) }
+            }
+        }
+        let from = at.d
+        let motion = from + total * 12
+        for c in chosen {
+            for p in picks[c[0]].view_of()[0..c[2]] {
+                let i = p >> 32
+                let k = p & 0xffffffff
+                if s.crowds[i].levelled {
+                    let kind = s.crowds[i].kind
+                    let q = s.kinds[kind].copies[k]
+                    if s.crowds[i].body != NONE {
+                        let b = s.crowds[i].body.to_u64()
+                        std.simd.f32x4.store_slice(s.kinds[kind].moves[k].now(s.bodies[b].clips, s.time, s.bodies[b].bones.len().to_f32(), true), mut data, motion + (at.d - from) / 3)
+                    }
+                    put_inst(mut data, mut at, q)
+                } else { put_inst(mut data, mut at, s.crowds[i].list[k]) }
+            }
+        }
+        let copies = base.buffer + s.lights.shadows.to_u32()
+        if total > 0 { op(mut cmd, mut at, [1, copies, 0, from.to_u32(), (total * 12).to_u32()]) }
+        if any_body && total > 0 {
+            op(mut cmd, mut at, [1, copies + 1, 0, motion.to_u32(), (total * 4).to_u32()])
+            at.d = motion + total * 4
+        }
+        for c in chosen {
+            op(mut cmd, mut at, [17, base.screen, c[0].to_u32()])
+            let list = picks[c[0]].view_of()[0..c[2]]
+            let k: u64 = 0
+            while k < list.len() {
+                let i = list[k] >> 32
+                let end = k
+                while end < list.len() && list[end] >> 32 == i { end += 1 }
+                s.dark_draw(base, i, c[0].to_u32(), (c[1] + k).to_u32(), (end - k).to_u32(), mut cmd, mut at)
+                k = end
+            }
+            op(mut cmd, mut at, [7])
+        }
+    }
+    s.lights.dark.sides = move sides
+    s.lights.dark.picks = move picks
+}
+@inline
+priv fn reaches(f: [simd<f32, 4>; 4], q: Inst, r: f32) -> bool {
+    let x = f[0].sub(std.simd.f32x4.splat(q.x))
+    let y = f[1].sub(std.simd.f32x4.splat(q.y))
+    let z = f[2].sub(std.simd.f32x4.splat(q.z))
+    let l = f[3].add(std.simd.f32x4.splat(r))
+    l.mul(l).sub(x.mul(x)).sub(y.mul(y)).sub(z.mul(z)).reduce_max() > 0.0
+}
+
+/// Draws some copies of one crowd into a layer. They stand in the shadows' own buffer from `first` on.
+pub fn Scene.dark_draw(s: Scene, base: Start, i: u64, side: u32, first: u32, many: u32, mut cmd: [u32], mut at: Cursor) {
+    let m = s.crowds[i].material
+    let mesh = s.mesh_buffer(s.crowds[i].mesh).to_u32()
+    let n = s.lights.shadows.to_u32()
+    let bodies = s.bodies.len().to_u32()
+    let copies = base.buffer + n
+    let own = s.sheer[m].own_shade()
+    if own {
+        let j: u32 = 0
+        for k in 0..s.crowds[i].look { if s.sheer[s.looks[k].material].own_shade() { j += 1 } }
+        let group = base.group + n * (1 + bodies) + j * (n + 1)
+        op(mut cmd, mut at, [3, base.pipe + 1 + (if bodies > 0 { 1u32 } else { 0 }) + j, 4, 0, group + side])
+        if s.sheer[m].how == .Cut && s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, group + n]) }
+    } else if s.crowds[i].body != NONE { op(mut cmd, mut at, [3, base.pipe + 1, 4, 0, base.group + n * (1 + s.crowds[i].body) + side]) } else { op(mut cmd, mut at, [3, base.pipe, 4, 0, base.group + side]) }
+    op(mut cmd, mut at, [5, 0, mesh, 0, 8, mesh + 1, 5, 1, copies, 0])
+    if s.crowds[i].body != NONE { op(mut cmd, mut at, [5, 3, s.tie_buffer(s.crowds[i].mesh).to_u32(), 0, 5, 4, copies + 1, 0]) }
+    if own { s.take_wraps(i, mut cmd, mut at) }
+    op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), many, first])
+}
+
+/// Where the programs, groups, buffers and the picture of this file begin: after everybody else's.
+/// Programs: solid things, bodies if there are any, then one for each look with holes or two sides. Groups: one a layer for each of them, and for the last kind
+/// one more with what the material reads. Buffers: a matrix a layer, the copies, what bodies are doing.
+pub fn Scene.dark_base(s: Scene) -> Start {
+    let h = s.holes_from()
+    let own: u32 = 0
+    for q in s.looks { if s.sheer[q.material].own_shade() { own += 1 } }
+    let soft: u32 = if s.corners > 0.0 { 3 } else { 0 }
+    let bounce: u32 = if s.bounce > 0.0 { 1 } else { 0 }
+    let close: u32 = if s.weather.on && s.weather.close { 4 } else { 0 }
+    let war: u32 = if s.battle.on { 12 } else { 0 }
+    Start { pipe: h[0] + own, group: h[1] + own * (s.square_count().to_u32() + 1), buffer: light_place(s) + 2, screen: 4 + soft + bounce + close + war, volume: 0 }
+}
+
+priv fn dark_buffers(s: Scene) -> str {
+    let o = ""
+    for _ in 0..s.lights.shadows { o.push(",[64,\"uniform\"]") }
+    "$o,[${DARK_ROOM * 48},\"vertex\"],[${if s.bodies.len() > 0 { DARK_ROOM * 16 } else { 16u64 }},\"vertex\"]"
+}
+priv fn dark_groups(s: Scene, mut o: std.bytes.Bytes) {
+    let b = s.dark_base()
+    let n = s.lights.shadows
+    for k in 0..n { o.push_str(",[${b.pipe},0,[[\"buffer\",${b.buffer.to_u64() + k},1]]]") }
+    for q in 0..s.bodies.len() {
+        for k in 0..n { o.push_str(",[${b.pipe + 1},0,[[\"buffer\",${b.buffer.to_u64() + k},1],[\"buffer\",${s.row_buffer(q)},24]]]") }
+    }
+    let pipe = b.pipe.to_u64() + 1 + (if s.bodies.len() > 0 { 1u64 } else { 0 })
+    for q in s.looks {
+        if !s.sheer[q.material].own_shade() { continue }
+        let cut = s.sheer[q.material].how == .Cut
+        let bones = if q.body != NONE { ",[\"buffer\",${s.row_buffer(q.body.to_u64())},24]" } else { "" }
+        let pictured = if cut && s.materials[q.material].pictures.len() > 0 { ",[\"smooth\",0,3]" } else { "" }
+        for k in 0..n { o.push_str(",[$pipe,0,[[\"buffer\",0]$pictured,[\"buffer\",${b.buffer.to_u64() + k},9]$bones]]") }
+        o.push_str(",")
+        if cut { s.material_group(mut o, pipe, q.material) } else { o.push_str("[$pipe,1,[]]") }
+        pipe += 1
+    }
+}
+
+priv const SHADE_DARK: str = r#"
+@group(0) @binding(1) var<uniform> side_: mat4x4f;
+@vertex fn vs(i: In) -> @builtin(position) vec4f { return side_ * vec4f(place(i), 1.0); }
+"#
+priv const SHADE_DARK_BODIES: str = r#"
+@group(0) @binding(1) var<uniform> side_: mat4x4f;
+@vertex fn vs(i: In, t: Tied) -> @builtin(position) vec4f { var j = i; j.p = vec4f(bent(bend(t), i.p.xyz), i.p.w); return side_ * vec4f(place(j), 1.0); }
+"#
+/// In place of SUN_CLIP.
+priv const DARK_CLIP: str = r#"
+@group(0) @binding(9) var<uniform> side_: mat4x4f;
+fn sun_clip(p: vec3f) -> vec4f { return side_ * vec4f(p, 1.0); }
+"#
+
+/// LIGHTS_ON for lights that may throw shadows.
+priv fn lights_dark() -> str {
+    let a = std.text.replace(LIGHTS_ON, "way: vec4f }", "way: vec4f, dark: vec4f }")
+    std.text.replace("$DARK_ON$a", "* cone * cone * edge * edge /", "* cone * cone * edge * edge * unshaded(k, p, n) /")
+}
+priv const DARK_ON: str = r#"
+@group(0) @binding(29) var dark_: texture_depth_2d_array;
+// where a place is in a light's layers: right, up and ahead of it, and which layer
+fn dark_at(k: Light, o: vec3f) -> vec4f {
+    if (k.dark.y > 0.0) { let a = k.way.xyz; let r = normalize(cross(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(a.y) > 0.99), a)); return vec4f(dot(o, r), dot(o, cross(a, r)), dot(o, a), k.dark.x); }
+    let b = abs(o);
+    if (b.x >= b.y && b.x >= b.z) { return vec4f(-sign(o.x) * o.z, o.y, b.x, k.dark.x + select(0.0, 1.0, o.x < 0.0)); }
+    if (b.y >= b.z) { return vec4f(o.x, -sign(o.y) * o.z, b.y, k.dark.x + select(2.0, 3.0, o.y < 0.0)); }
+    return vec4f(sign(o.z) * o.x, o.y, b.z, k.dark.x + select(4.0, 5.0, o.z < 0.0));
+}
+fn unshaded(k: Light, p: vec3f, n: vec3f) -> f32 {
+    if (k.dark.x < 0.0) { return 1.0; }
+    // a step of one and a half pixels off the surface, as for the sun
+    let o = p - k.at.xyz; let wide = abs(k.dark.y); let one = dark_at(k, o).z * 2.0 / (wide * 512.0);
+    let q = dark_at(k, o + n * one * 1.5); let deep = max(q.z - one * 0.5, 1e-3); let uv = vec2f(q.x, -q.y) * (wide * 0.5 / max(q.z, 1e-3)) + 0.5; let z = k.dark.z - k.dark.w / deep; let j = i32(q.w); let e = 0.5 / 512.0;
+    return 0.25 * (textureSampleCompareLevel(dark_, nearer, uv + vec2f(-e, -e), j, z) + textureSampleCompareLevel(dark_, nearer, uv + vec2f(e, -e), j, z) + textureSampleCompareLevel(dark_, nearer, uv + vec2f(-e, e), j, z) + textureSampleCompareLevel(dark_, nearer, uv + vec2f(e, e), j, z));
+}
+"#

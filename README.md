@@ -10,7 +10,7 @@ endorsed by the Babylon.js team.
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
 What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, glass and cut-outs, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
-shadows of lamps, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
+morph targets, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
@@ -221,9 +221,22 @@ The list may be as long as you like and change every frame. Blood throws out wha
 
 **Cost:** 4,000 lights in the list, the nearest 1,024 of those in view drawn, a third of them spotlights that turn: 0.52 ms for the whole picture on the graphics card and 0.8 ms in Blood, at 1280 x 720 on our one test machine with other programs running. Without `room` nothing is added to any shader.
 
-**Limits:** they throw no shadows and give no bounced light. When more are in view than there is room for, the farthest go dark.
+### Their shadows
 
-See `?lights=night&n=4000`.
+```blood
+scene.lights.shadows = 64                                     // layers, before start(): one a spotlight, six a lamp; 0 for none
+scene.lights.list.push(bob.Light { shade: 0.1, ..bob.Light.lamp(at, colour, 8.0) })   // things throw them from 0.1 metres off the light on
+```
+
+The nearest lights that want shadows get the layers, 512 pixels wide each. A layer is drawn afresh only when something in it has moved, come or gone, or its light has: bodies count as moved when their clip reaches its next frame. Each layer holds
+only the copies it can see, at the coarsest level that is wrong by less than one of its pixels. Holes in cut-outs let the light through.
+
+**Cost**, at 1920 x 1080 with nine lamps and four spotlights over a yard, 58 layers: with 35 figures that move and spotlights that swing 0.46 ms for the whole picture on the graphics card, 0.33 without the lamps' shadows, and 0.1 ms in Blood. While nothing
+moves no layer is drawn.
+
+**Limits:** lamps give no bounced light. When more lights are in view than there is room for, the farthest go dark; those that get no layers shine without shadows. All layers drawn in one frame hold 16,384 copies together; what does not fit waits for the next.
+
+See `?lights=night&n=4000`, `?lights=dark`, `?lights=still` and `?lights=bare`.
 
 ## Looking round, and what lies under the pointer
 

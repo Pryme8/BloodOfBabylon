@@ -325,7 +325,7 @@ priv fn Scene.choose(mut s: Scene, time: f32, see: Sight) {
 }
 
 /// The two arrays of a frame. cmd holds commands, data the numbers they send to the graphics card.
-/// 1 WRITE buffer, byte offset there, start in data, count of numbers. 2 PASS n. 3 PIPE n. 4 BIND slot, group. 5 VERTS slot, buffer, byte offset. 6 DRAW corners, copies, first copy. 7 END. 8 MESH buffer: draw its corners in order. 9 FILL corners, with no buffers. 10 COMPUTE n: a pass that only works things out. 11 SPREAD x, y, z. 12 CLEAR buffer, byte offset, bytes. 13 COPY volume, volume, y there. 14 SQUARE n, 1 for the first of the frame plus 2 for the last: a pass that draws one shadow square. 15 LISTED buffer, byte offset: draws as many as the graphics card counted. 16 INTO first and last time mark plus one (0 none), count of pictures, and for each its number, layer, level and 0 clear, 1 fill with ones, 2 keep.
+/// 1 WRITE buffer, byte offset there, start in data, count of numbers. 2 PASS n. 3 PIPE n. 4 BIND slot, group. 5 VERTS slot, buffer, byte offset. 6 DRAW corners, copies, first copy. 7 END. 8 MESH buffer: draw its corners in order. 9 FILL corners, with no buffers. 10 COMPUTE n: a pass that only works things out. 11 SPREAD x, y, z. 12 CLEAR buffer, byte offset, bytes. 13 COPY volume, volume, y there. 14 SQUARE n, 1 for the first of the frame plus 2 for the last: a pass that draws one shadow square. 15 LISTED buffer, byte offset: draws as many as the graphics card counted. 16 INTO first and last time mark plus one (0 none), count of pictures, and for each its number, layer, level and 0 clear, 1 fill with ones, 2 keep. 17 LAYER picture, layer: a pass that draws depth into it.
 @derive(Copy)
 pub struct Cursor { pub c: u64, pub d: u64 }
 
@@ -351,7 +351,7 @@ priv fn put4(mut data: [f32], mut at: Cursor, v: V3, w: f32) {
 }
 
 // Buffers, in the order start() lists them: 0 the frame's numbers, then two per mesh (corners, order), one per crowd, one more per crowd for changes of level, then those of moving bodies (body.blood), then each material's arrays, then for bounced light the cells, their bits, their light and three small ones that say which way to look, then four that say which shadow square is drawn, then the weather's numbers and the light of its sky.
-priv fn Scene.mesh_buffer(_s: Scene, i: u64) -> u64 { 1 + 2 * i }
+pub fn Scene.mesh_buffer(_s: Scene, i: u64) -> u64 { 1 + 2 * i }
 priv fn Scene.crowd_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + i }
 priv fn Scene.fade_buffer(s: Scene, i: u64) -> u64 { 1 + 2 * s.meshes.len() + s.crowds.len() + i }
 priv fn crowd_place(s: Scene, i: u64) -> u64 { s.crowd_buffer(i) }
@@ -581,6 +581,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
                 s.crowds[i].mid = mid
                 s.crowds[i].radius = far
                 s.crowds[i].sent = true
+                s.lights.dark.epoch += 1
                 op(mut cmd, mut at, [1, s.crowd_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()])
             }
             let m = s.crowds[i].mid
@@ -739,7 +740,7 @@ priv fn Scene.take_up(s: Scene, i: u64, mut cmd: [u32], mut at: Cursor) {
     s.take_wraps(i, mut cmd, mut at)
 }
 @inline
-priv fn Scene.take_wraps(s: Scene, i: u64, mut cmd: [u32], mut at: Cursor) {
+pub fn Scene.take_wraps(s: Scene, i: u64, mut cmd: [u32], mut at: Cursor) {
     let mesh = s.crowds[i].mesh
     if s.looks[s.crowds[i].look].wrapped { op(mut cmd, mut at, [5, 5, s.mesh_buffer(mesh).to_u32(), (s.meshes[mesh].verts.len() * 32).to_u32()]) }
 }
@@ -768,7 +769,7 @@ priv fn Scene.shade_holes(s: Scene, k: u64, cast: Vec<[u32; 4]>, mut cmd: [u32],
     }
 }
 /// The first program and the first group of those: after everything else.
-priv fn Scene.holes_from(s: Scene) -> [u32; 2] {
+pub fn Scene.holes_from(s: Scene) -> [u32; 2] {
     let b = s.last_ones()
     [b[0] + (if s.bodies.len() > 0 { 1u32 } else { 0 }), b[1] + (s.bodies.len() * s.square_count()).to_u32()]
 }
@@ -903,6 +904,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if war { o.push_str(battle_buffers(s.battle)) }
     let lamps = s.lights.room > 0
     if lamps { o.push_str(light_buffers(s.lights)) }
+    let dark = lamps && s.lights.shadows > 0
+    if dark { o.push_str(dark_buffers(s)) }
     let soft = s.corners > 0.0
     // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
     // 6 the corners, half size
@@ -914,6 +917,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let air = 4 + (if soft { 3u64 } else { 0 }) + (if bounce { 1u64 } else { 0 })
     if close { for _ in 0u64..4 { o.push_str(",[\"with-alpha\",-1,1]") } }
     if war { o.push_str(BATTLE_SCREENS) }
+    if dark { o.push_str(",[\"depth32float\",$DARK_WIDE,1,${s.lights.shadows}]") }
     o.push_str("],\"battle\":${if war { base.screen } else { 0 }},\"air\":${if close { air } else { 0 }},\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
     if bounce { o.push_str("[16,40,16],[16,40,16],[16,40,16],[16,40,16],[16,8,16],[16,8,16],[16,8,16],[16,8,16]") }
     if sky { o.push_str("${if bounce { "," } else { "" }}$WEATHER_VOLUMES") }
@@ -930,16 +934,24 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if war { o.push_str(battle_roles(close, s.battle.shields)) }
     if s.bodies.len() > 0 { o.push_str(",\"bodies\"") }
     for k in s.looks { if s.sheer[k.material].own_shade() { o.push_str(",\"holes\"") } }
+    if dark {
+        o.push_str(",\"shade\"${if s.bodies.len() > 0 { ",\"bodies\"" } else { "" }}")
+        for k in s.looks { if s.sheer[k.material].own_shade() { o.push_str(",\"holes\"") } }
+    }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${if s.looks[i].body != NONE { 2u32 } else if s.looks[i].levelled { 1u32 } else { 0u32 }}") }
     o.push_str("],\"sheer\":[")
     for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${s.sheer[s.looks[i].material].bits() + (if s.looks[i].wrapped { 8u32 } else { 0 })}") }
     o.push_str("],\"holes\":[")
     let some = false
-    for i in 0..s.looks.len() {
-        if !s.sheer[s.looks[i].material].own_shade() { continue }
-        o.push_str("${if some { "," } else { "" }}$i")
-        some = true
+    for round in 0u64..(if dark { 2 } else { 1 }) {
+        // the lamps' own come after two programs of another sort, or one
+        if some && round == 1 { o.push_str(if s.bodies.len() > 0 { ",0,0" } else { ",0" }) }
+        for i in 0..s.looks.len() {
+            if !s.sheer[s.looks[i].material].own_shade() { continue }
+            o.push_str("${if some { "," } else { "" }}$i")
+            some = true
+        }
     }
     o.push_str("],\"around\":${if s.weather.on { "null" } else { around_json(s.around) }},\"files\":[")
     let first = true
@@ -955,7 +967,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let above = if pictured_sky { open_around(s.around, true) } else { open.clone() }
     let behind = if sky { sky_shown() } else { SKY.clone() }
     let fire = if war { "$WAR$LAMPS_AT$LAMPS_ON" } else { NO_LAMPS.clone() }
-    let near_by = if lamps { LIGHTS_ON } else { NO_LIGHTS }
+    let near_by = if dark { lights_dark() } else if lamps { LIGHTS_ON.clone() } else { NO_LIGHTS.clone() }
     let squares = "const SQUARES = ${s.square_count()};\n"
     let which = s.number_buffer(s.materials.len(), 0) + (if bounce { 6u64 } else { 0 })
     o.push_str("],\"shaders\":[")
@@ -1019,18 +1031,29 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         o.push_str(",")
         std.json.push_str(mut o, "$COMMON$BONES$SHADE_BODIES")
     }
-    for k in s.looks {
-        let q = s.sheer[k.material]
-        if !q.own_shade() { continue }
-        let moving = k.body != NONE
-        let shape = "${std.text.replace(if k.round { ROUND } else { FLAT }, "/*fade*/", "${if moving { ", @location(6) bx: vec3f, @location(7) by: vec3f" } else { "" }}${if k.wrapped { wrap_out(s.materials[k.material].wgsl) } else { "" }}")}${if moving { BENT } else { TURNED }}"
-        let ends = if moving { "$BONES$SHADE_CUT_BODY" } else { SHADE_CUT.clone() }
-        let holes = if q.how == .Cut { "${read_all(s.materials[k.material].wgsl, s.materials[k.material].pictures.len() > 0)}$SHADE_HOLES${s.materials[k.material].wgsl}" } else { "" }
-        // without a material the surface that LIT asks for must still be there
-        let none = if q.how == .Cut { "" } else { "fn surface(s: Spot) -> Skin { return Skin(vec3f(0.0), s.ln, 1.0, 0.0, 1.0, 0.0, vec3f(0.0)); }" }
-        o.push_str(",")
-        let code = "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$EVEN$LIT$SUN_CLIP$ends$holes$none"
-        std.json.push_str(mut o, if k.wrapped { wrapped(code, s.materials[k.material].wgsl) } else { code })
+    for round in 0u64..(if dark { 2 } else { 1 }) {
+        let clip = if round == 0 { SUN_CLIP.clone() } else { DARK_CLIP.clone() }
+        if round == 1 {
+            o.push_str(",")
+            std.json.push_str(mut o, "$COMMON$SHADE_DARK")
+            if s.bodies.len() > 0 {
+                o.push_str(",")
+                std.json.push_str(mut o, "$COMMON$BONES$SHADE_DARK_BODIES")
+            }
+        }
+        for k in s.looks {
+            let q = s.sheer[k.material]
+            if !q.own_shade() { continue }
+            let moving = k.body != NONE
+            let shape = "${std.text.replace(if k.round { ROUND } else { FLAT }, "/*fade*/", "${if moving { ", @location(6) bx: vec3f, @location(7) by: vec3f" } else { "" }}${if k.wrapped { wrap_out(s.materials[k.material].wgsl) } else { "" }}")}${if moving { BENT } else { TURNED }}"
+            let ends = if moving { "$BONES$SHADE_CUT_BODY" } else { SHADE_CUT.clone() }
+            let holes = if q.how == .Cut { "${read_all(s.materials[k.material].wgsl, s.materials[k.material].pictures.len() > 0)}$SHADE_HOLES${s.materials[k.material].wgsl}" } else { "" }
+            // without a material the surface that LIT asks for must still be there
+            let none = if q.how == .Cut { "" } else { "fn surface(s: Spot) -> Skin { return Skin(vec3f(0.0), s.ln, 1.0, 0.0, 1.0, 0.0, vec3f(0.0)); }" }
+            o.push_str(",")
+            let code = "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$EVEN$LIT$clip$ends$holes$none"
+            std.json.push_str(mut o, if k.wrapped { wrapped(code, s.materials[k.material].wgsl) } else { code })
+        }
     }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
@@ -1043,7 +1066,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let open_some = if sky { ",[\"volume\",${from + 15},16],[\"buffer\",$sum,17],[\"tile\",0,18]" } else { "" }
     let fired = if war { ",[\"buffer\",${base.buffer},20],[\"shadow\",${base.screen},21],[\"shadow\",${base.screen + 1},22],[\"mips\",0,23]" } else { "" }
     let lamp_at = light_place(s)
-    let shone = if lamps { ",[\"buffer\",$lamp_at,25],[\"buffer\",${lamp_at + 1},26]" } else { "" }
+    let shone = if lamps { ",[\"buffer\",$lamp_at,25],[\"buffer\",${lamp_at + 1},26]${if dark { ",[\"shadow\",${s.dark_base().screen},29]" } else { "" }}" } else { "" }
     // points of light: read by surfaces and by the points themselves
     let points = ",[\"volume\",0,5],[\"volume\",1,6],[\"volume\",2,7],[\"volume\",3,8]"
     for look in 0..s.looks.len() {
@@ -1093,6 +1116,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         if cut { s.material_group(mut o, pipe, m) } else { o.push_str("[$pipe,1,[]]") }
         pipe += 1
     }
+    if dark { dark_groups(s, mut o) }
     o.push_str("]}")
     o
 }
@@ -1106,7 +1130,7 @@ priv fn Scene.last_ones(s: Scene) -> [u32; 2] {
 }
 
 /// What a material's own arrays and pictures are bound to.
-priv fn Scene.material_group(s: Scene, mut o: std.bytes.Bytes, pipe: u64, i: u64) {
+pub fn Scene.material_group(s: Scene, mut o: std.bytes.Bytes, pipe: u64, i: u64) {
     let file: u64 = 0
     for k in 0..i { file += s.materials[k].pictures.len() }
     o.push_str("[$pipe,1,[")

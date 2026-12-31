@@ -27,7 +27,7 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
 /// blocks two kilometres across, with shadows all the way. 10: the same with shadows close by only. 11: the same city under a strange simulated sky. 12: under an earthly one. 13: 11 seen in flight.
 /// 14: `count` men of two armies firing at each other. 15: the same under a storm. 16: the seven moves of a jointed figure. 17: `count` such figures in a battle.
 /// 18: walls that break. 19: `count` lights at night. 20: a yard of `count` panes, glass balls, fences and leaves. 21: the same with everything else bob can do
-/// switched on, and figures of wire and of glass: does every shader still work?
+/// switched on, and figures of wire and of glass: does every shader still work? 22: `count` lamps with shadows over a yard, 23 the same with nobody walking, 24 without the shadows.
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
@@ -41,6 +41,10 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
     if kind == 20 || kind == 21 {
         let n = glaze(mut s, plain, count)
         if kind == 21 { crowd_in(mut s) }
+        return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
+    }
+    if kind >= 22 {
+        let n = shade_yard(mut s, plain, count, if kind == 22 { .Walks } else if kind == 23 { .Still } else { .Bare })
         return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
     }
     if kind == 18 {

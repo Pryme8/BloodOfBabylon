@@ -1,0 +1,42 @@
+/// A yard at night for looking at the shadows of lamps and spotlights and timing them.
+namespace demo
+
+/// Walks: figures walk about and the spotlights swing. Still: nothing moves. Bare: figures, but no shadows of lamps.
+@derive(Copy, Eq)
+pub enum Yard { Walks, Still, Bare }
+
+/// `count` lamps on a grid eight metres wide over crates, fences and figures that walk, and four spotlights from the side.
+pub fn shade_yard(mut s: bob.Scene, plain: u64, count: u64, yard: Yard) -> Night {
+    s.sun.colour = bob.v3(0.02, 0.025, 0.04)
+    s.air = bob.Air { sky: bob.v3(0.012, 0.015, 0.025), ground: bob.v3(0.006, 0.006, 0.008), low: bob.v3(0.01, 0.012, 0.02), high: bob.v3(0.004, 0.005, 0.01), thick: 0.001, exposure: 1.0 }
+    s.corners = 0.6
+    s.sun.reach = 20.0
+    s.lights.room = 256
+    s.lights.shadows = if yard != .Bare { std.num.min(256, count * 6 + 4) } else { 0 }
+    let wire = s.sheer_material(bob.Material { wgsl: WIRE.clone(), numbers: [[1.0, 1.0, 1.0, 1.0]], pictures: [], sent: false }, .Cut, true)
+    let crates = s.crowd(s.mesh(bob.block(1.0, 1.0, 1.0)), plain, count * 4 + 16, .Still, true)
+    let fences = s.crowd(s.mesh(sheet(3.0, 1.6)), wire, count + 4, .Moving, true)
+    let row = std.f32.ceil(count.to_f32().sqrt()).to_u64()
+    for i in 0..count {
+        let x = ((i % row).to_f32() - (row - 1).to_f32() * 0.5) * 8.0
+        let z = (i / row).to_f32() * 8.0 + 3.0
+        let hue = i.to_f32() * 2.4
+        let warm = bob.v3(9.0, 6.0 + 2.0 * std.f32.sin(hue), 3.0 + 3.0 * std.f32.cos(hue))
+        s.lights.list.push(bob.Light { shade: 0.1, ..bob.Light.lamp(bob.v3(x, 3.2, z), warm, 10.0) })
+        for k in 0u64..4 {
+            let a = k.to_f32() * 1.7 + hue
+            let far = 1.8 + 0.5 * k.to_f32()
+            let size = 0.5 + 0.2 * k.to_f32()
+            s.crowds[crates].list.push(bob.Inst { x: x + std.f32.cos(a) * far, y: size * 0.5, z: z + std.f32.sin(a) * far, scale: size, turn: bob.yaw(a), a: 0.45, b: 0.38, c: 0.3, d: 0.8 })
+        }
+        s.crowds[fences].list.push(bob.Inst { x: x + 3.4, y: 0.0, z, scale: 1.0, turn: bob.yaw(1.57), a: 0.55, b: 0.56, c: 0.58, d: 0.0 })
+    }
+    for k in 0u64..4 {
+        let x = k.to_f32() * 5.0 - 7.5
+        s.lights.list.push(bob.Light { shade: 0.1, ..bob.Light.spot(bob.v3(x, 4.5, -5.0), bob.v3(0.1, -0.5, 1.0), bob.v3(18.0, 20.0, 26.0), 22.0, 0.4, 0.55) })
+    }
+    if yard != .Still { let _ = raise(mut s, 35, false, .Solid) }
+    let o = bob.Orbit.new(bob.v3(0.0, 0.8, 5.0), 13.0)
+    o.tilt = 0.45
+    Night { on: true, orbit: o, last: 0.0, swings: yard != .Still }
+}

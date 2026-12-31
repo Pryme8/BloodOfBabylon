@@ -1,0 +1,94 @@
+namespace bob
+
+priv fn room_(layers: u64) -> Scene {
+    let s = Scene.new()
+    let _ = s.crowd(s.mesh(cube()), s.material(plain()), 64, .Moving, true)
+    let _ = s.crowd(s.mesh(cube()), 0, 64, .Still, true)
+    s.camera = Camera { eye: v3(0.0, 0.0, -12.0), ahead: v3(0.0, 0.0, 1.0), fov: 1.0, near: 0.3, far: 1000.0 }
+    s.lights.room = 32
+    s.lights.shadows = layers
+    s
+}
+priv fn box_at(x: f32, y: f32, z: f32) -> Inst { Inst { x, y, z, scale: 0.5, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.0 } }
+priv fn shaded(l: Light) -> Light { Light { shade: 0.05, ..l } }
+priv fn next(mut s: Scene) -> u64 {
+    let cmd: Vec<u32> = Vec.filled(8192, 0)
+    let data: Vec<f32> = Vec.filled(131072, 0.0)
+    let _ = s.frame(0.0, 1.6, mut cmd, mut data)
+    s.lights.redrawn
+}
+
+test "a layer is drawn when something in it changes and at no other time" {
+    let s = room_(8)
+    let white = v3(1.0, 1.0, 1.0)
+    s.lights.list = [shaded(Light.lamp(v3(0.0, 0.0, 0.0), white, 10.0))]
+    s.crowds[0].list = [box_at(3.0, 0.0, 0.0), box_at(0.0, 0.0, 40.0)]
+    s.crowds[1].list = [box_at(0.0, 3.0, 0.0)]
+    assert next(mut s) == 6
+    assert next(mut s) == 0
+    // the one to the right moves: only the right side; the one far off reaches nothing
+    s.crowds[0].list[0].y = 0.2
+    s.crowds[0].list[1].x = 5.0
+    assert next(mut s) == 1
+    // from the right to the left: both
+    s.crowds[0].list[0].x = -3.0
+    assert next(mut s) == 2
+    // a crowd at rest that is sent again
+    s.crowds[1].sent = false
+    assert next(mut s) == 6
+    s.lights.list[0].at.x = 0.5
+    assert next(mut s) == 6
+    s.lights.list[0].way = v3(1.0, 0.0, 0.0)
+    assert next(mut s) == 0
+}
+
+test "the nearest lights get the layers, and those who keep them are not disturbed" {
+    let s = room_(8)
+    let white = v3(1.0, 1.0, 1.0)
+    s.lights.list = [shaded(Light.lamp(v3(0.0, 0.0, 30.0), white, 5.0)), shaded(Light.lamp(v3(0.0, 0.0, 10.0), white, 5.0)), shaded(Light.spot(v3(0.0, 0.0, 50.0), v3(0.0, -1.0, 0.2), white, 5.0, 0.4, 0.6)), Light.lamp(v3(0.0, 0.0, 1.0), white, 5.0)]
+    // the near lamp six, the far one none, the spotlight one
+    assert next(mut s) == 7
+    assert s.lights.dark_words(0)[0] == -1.0 && s.lights.dark_words(1)[0] == 0.0 && s.lights.dark_words(2)[0] == 6.0 && s.lights.dark_words(3)[0] == -1.0
+    // the lamp goes out of view: the other gets its layers, the spotlight stays where it is
+    s.lights.list[1].at.x = 500.0
+    assert next(mut s) == 6
+    assert s.lights.dark_words(0)[0] == 0.0 && s.lights.dark_words(2)[0] == 6.0
+}
+
+test "layers in pieces are put together again" {
+    let s = room_(7)
+    let white = v3(1.0, 1.0, 1.0)
+    let spot = shaded(Light.spot(v3(0.0, 0.0, 5.0), v3(0.0, -1.0, 0.2), white, 5.0, 0.4, 0.6))
+    s.lights.list = [spot, spot, spot, spot]
+    assert next(mut s) == 4
+    // only the third is left, in the middle, and a lamp wants six in a row
+    s.lights.list = [shaded(Light.lamp(v3(0.0, 0.0, 3.0), white, 5.0)), Light.lamp(v3(0.0, 0.0, 3.0), white, 5.0), spot]
+    assert next(mut s) == 7
+    let a = s.lights.dark_words(0)[0]
+    let b = s.lights.dark_words(2)[0]
+    assert a >= 0.0 && b >= 0.0 && (b < a || b >= a + 6.0)
+}
+
+test "the matrix of a layer puts things where the shader looks for them" {
+    let l = shaded(Light.lamp(v3(1.0, 2.0, 3.0), v3(1.0, 1.0, 1.0), 10.0))
+    for side in 0u64..6 {
+        let v = dark_view(l, side)
+        assert close_to(v.right.cross(v.up), v.ahead.mul(1.0)) || close_to(v.up.cross(v.ahead), v.right)
+        let m = dark_matrix(l, v).m
+        let p = l.at.add(v.ahead.mul(4.0)).add(v.right.mul(1.02)).add(v.up.mul(-2.04))
+        let w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15]
+        let z = m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]
+        let (a, b) = dark_depth(l)
+        assert std.f32.abs(w - 4.0) < 0.001 && std.f32.abs((m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12]) / w - 0.25) < 0.001 && std.f32.abs((m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13]) / w + 0.5) < 0.001
+        assert std.f32.abs(z / w - (a - b / 4.0)) < 0.001
+    }
+}
+
+test "without layers no word of shadows, and a long way round is a lamp" {
+    assert !(room_(0).start().to_str() ?? "").contains("dark_")
+    assert (room_(6).start().to_str() ?? "").contains("unshaded(k, p, n)")
+    let white = v3(1.0, 1.0, 1.0)
+    let down = v3(0.0, -1.0, 0.0)
+    assert Light.spot(down, down, white, 5.0, 0.4, 0.6).sides() == 0
+    assert shaded(Light.spot(down, down, white, 5.0, 0.4, 0.6)).sides() == 1 && shaded(Light.spot(down, down, white, 5.0, 2.0, 2.6)).sides() == 6
+}

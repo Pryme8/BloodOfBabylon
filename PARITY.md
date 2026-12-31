@@ -14,10 +14,9 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **Shadows of lamps and spotlights**, in one shared picture, only for lights that ask for one.
-2. **Morph targets, and moves mixed by part of the body.**
-3. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
-4. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
+1. **Morph targets, and moves mixed by part of the body.**
+2. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
+3. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
 
 Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaking walls, weapon fire for tens of thousands. Lite's sound is not on its page; ours is in `bob/sound.blood`.
 
@@ -166,14 +165,14 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | ESM Shadows (Directional) | ✅ | — |  |
-| Shadow Map Size Config | ✅ | — | 2048 always |
+| Shadow Map Size Config | ✅ | — | 2048 for the sun, 512 a side for lamps |
 | Shadow Bias / Darkness | ✅ | ⚡ | the bias sets itself |
 | Frustum Edge Falloff | ✅ | ✅ |  |
-| PCF Shadows | ✅ | ⚡ | the sun only |
+| PCF Shadows | ✅ | ✅ | sun, lamps and spotlights |
 | Cascaded Shadow Maps | ✅ | ✅ | four, the two widest by turns |
-| Point Light Shadows | ✅ | — |  |
-| Spot Light Shadows | ✅ | — |  |
-| Material-Aware Shadow Depth | ✅ | ⚡ | bodies follow their bones; no holes |
+| Point Light Shadows | ✅ | ✅ | six layers a lamp, drawn only when something in them changes |
+| Spot Light Shadows | ✅ | ✅ | one layer each |
+| Material-Aware Shadow Depth | ✅ | ✅ | bones, holes and faces with two sides |
 | Contact Hardening Shadows | — | — |  |
 
 ## Loaders
