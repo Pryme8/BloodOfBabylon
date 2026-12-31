@@ -1,0 +1,35 @@
+namespace bob
+
+test "an orbit looks at its middle, whatever the frame rate" {
+    let ends: Vec<V3> = []
+    for rate in [30u64, 144] {
+        let o = Orbit.new(v3(1.0, 2.0, 3.0), 10.0)
+        let c = Scene.new().camera
+        o.drag(0.8, 0.3)
+        o.zoom(0.5)
+        for _ in 0..rate * 3 { o.step(1.0 / rate.to_f32(), mut c) }
+        assert (c.eye.add(c.ahead.mul(o.far)).sub(o.at)).size() < 0.0001
+        assert (o.turn - 0.8).abs() < 0.001 && o.far < 6.1
+        ends.push(c.eye)
+    }
+    assert ends[0].sub(ends[1]).size() < 0.001
+}
+
+test "a camera fitted to a ball sees all of it" {
+    for wide in [0.5f32, 1.0, 1.8] {
+        let o = Orbit.new(v3(0.0, 0.0, 0.0), 10.0)
+        let c = Scene.new().camera
+        o.fit(v3(4.0, 1.0, 0.0), 2.0, c.fov, wide)
+        o.step(0.1, mut c)
+        // the edge of the picture just passes the ball
+        let way = if wide < 1.0 { c.through(1.0, 0.0, wide) } else { c.through(0.0, 1.0, wide) }
+        let d = v3(4.0, 1.0, 0.0).sub(c.eye)
+        assert (d.sub(way.mul(d.dot(way))).size() - 2.0).abs() < 0.001
+    }
+}
+
+test "the middle of the picture is straight ahead" {
+    let c = Scene.new().camera
+    assert c.through(0.0, 0.0, 1.6).sub(c.ahead).size() < 0.00001
+    assert c.through(1.0, 0.0, 1.6).x > 0.0 && c.through(0.0, 1.0, 1.6).y > 0.0
+}

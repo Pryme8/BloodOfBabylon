@@ -8,7 +8,7 @@ namespace bob
 @derive(Copy)
 pub struct Light { pub at: V3, pub reach: f32, pub colour: V3, pub way: V3, pub narrow: f32, pub wide: f32 }
 
-/// room: how many may be in view at once, up to 256; choose before start(). 0 leaves lights out of every shader and costs nothing. With more than that
+/// room: how many may be in view at once, up to 1024; choose before start(). 0 leaves lights out of every shader and costs nothing. With more than that
 /// in view, the nearest are drawn. list: every light, free to change each frame. drawn: how many were in view in the last one.
 pub struct Lights { pub room: u64, pub list: Vec<Light>, pub drawn: u64, priv seen: Vec<LightSeen>, priv grid: Vec<u32>, priv sent: bool }
 
@@ -40,7 +40,7 @@ priv const TILES_X: u32 = 32
 priv const TILES_Y: u32 = 18
 priv const SLICES: u32 = 64
 priv const LIGHT_HEAD: u32 = 4
-priv const LIGHTS_MOST: u64 = 256
+priv const LIGHTS_MOST: u64 = 1024
 /// Numbers in the grid for so many words of lights a tile.
 @inline
 priv fn grid_size(words: u32) -> u64 { (LIGHT_HEAD + SLICES + TILES_X * TILES_Y * words).to_u64() }

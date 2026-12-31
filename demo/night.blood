@@ -1,0 +1,46 @@
+/// A street at night: thousands of lamps and spotlights, for looking at bob.Lights and timing it.
+namespace demo
+
+/// Dims the sky and stands lights between things of every shape. `count` lights, a third of them spotlights that turn.
+pub fn darken(mut s: bob.Scene, plain: u64, count: u64) -> Night {
+    s.sun.colour = bob.v3(0.02, 0.025, 0.04)
+    s.air = bob.Air { sky: bob.v3(0.006, 0.008, 0.014), ground: bob.v3(0.003, 0.003, 0.004), low: bob.v3(0.010, 0.012, 0.020), high: bob.v3(0.003, 0.004, 0.009), thick: 0.002, exposure: 1.0 }
+    s.sun.reach = 60.0
+    s.lights.room = 1024
+    let bent = [bob.v3(-0.8, 0.0, 0.0), bob.v3(-0.8, 1.0, 0.0), bob.v3(-0.4, 1.6, 0.2), bob.v3(0.4, 1.6, -0.2), bob.v3(0.8, 1.0, 0.0), bob.v3(0.8, 0.0, 0.0)]
+    let shapes = [(bob.torus(0.7, 0.25, 32, 14), 0.25f32), (bob.capsule(0.4, 1.8, 20), 0.9), (bob.pipe(bent, 0.12, 12, false), 0.0), (bob.ball(0.8, 28), 0.8), (bob.block(1.2, 1.2, 1.2), 0.6)]
+    let wide = (count.to_f32() * 9.0).sqrt()
+    let crowds = [(s.crowd(s.mesh(q.0), plain, count, .Still, true), q.1) for q in shapes]
+    for i in 0..count {
+        let a = i.to_f32()
+        let x = (std.f32.sin(a * 12.9898) * 43.7585) 
+        let z = (std.f32.sin(a * 78.233) * 43.7585)
+        let p = bob.v3((x - std.f32.floor(x) - 0.5) * wide, 0.0, (z - std.f32.floor(z)) * wide)
+        let c = crowds[i % 5]
+        put(mut s, c.0, p.x + 1.1, c.1, p.z + 0.7, [0.55, 0.53, 0.50, 0.25 + 0.1 * (i % 6).to_f32()])
+        let hue = std.f32.TAU * a * 0.618034
+        let colour = bob.v3(0.6 + 0.5 * std.f32.cos(hue), 0.6 + 0.5 * std.f32.cos(hue - 2.1), 0.6 + 0.5 * std.f32.cos(hue + 2.1))
+        s.lights.list.push(if i % 3 == 0 { bob.Light.spot(p.add(bob.v3(0.0, 4.5, 0.0)), bob.v3(0.3, -1.0, 0.0), colour.mul(26.0), 9.0, 0.5, 0.9) } else { bob.Light.lamp(p.add(bob.v3(0.0, 1.3, 0.0)), colour.mul(2.2), 5.0) })
+    }
+    s.camera = bob.Camera { eye: bob.v3(0.0, 9.0, -14.0), ahead: bob.v3(0.0, -0.42, 1.0).unit(), fov: 0.9, near: 0.3, far: 1000.0 }
+    let o = bob.Orbit.new(bob.v3(0.0, 0.5, 6.0), 22.0)
+    o.tilt = 0.42
+    Night { on: true, orbit: o, last: 0.0 }
+}
+
+@derive(Copy)
+pub struct Night { pub on: bool, pub orbit: bob.Orbit, priv last: f32 }
+pub fn Night.none() -> Night { Night { on: false, orbit: bob.Orbit.new(bob.v3(0.0, 0.0, 0.0), 1.0), last: 0.0 } }
+
+/// Turns the spotlights and steers the camera.
+pub fn Night.step(mut n: Night, mut s: bob.Scene, t: f32) {
+    if !n.on { return }
+    let i: u64 = 0
+    while i < s.lights.list.len() {
+        let (x, z) = std.f32.sin_cos(t + i.to_f32())
+        s.lights.list[i].way = bob.v3(x * 0.5, -1.0, z * 0.5).unit()
+        i += 3
+    }
+    n.orbit.step(std.f32.clamp(t - n.last, 0.0, 0.1), mut s.camera)
+    n.last = t
+}

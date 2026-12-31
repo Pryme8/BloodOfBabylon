@@ -1,0 +1,61 @@
+/// Ways to steer the camera, and the line of sight through a place in the picture.
+namespace bob
+
+/// A camera that goes round something and always looks at it. turn: the angle round the upright axis; tilt: how high above level, radians. least and most:
+/// how near and how far it may go. glide: how much of its motion is left after a second, 0 to stop at once.
+@derive(Copy)
+pub struct Orbit { pub at: V3, pub turn: f32, pub tilt: f32, pub far: f32, pub least: f32, pub most: f32, pub glide: f32, priv spin: f32, priv lift: f32, priv near: f32 }
+
+pub fn Orbit.new(at: V3, far: f32) -> Orbit { Orbit { at, turn: 0.0, tilt: 0.35, far, least: far * 0.05, most: far * 20.0, glide: 0.02, spin: 0.0, lift: 0.0, near: 0.0 } }
+
+/// Far enough from a ball to see all of it. wide: width over height of the picture.
+pub fn Orbit.fit(mut o: Orbit, middle: V3, radius: f32, fov: f32, wide: f32) {
+    // the narrower of the two angles of view decides
+    let half = std.f32.atan(std.f32.tan(fov * 0.5) * std.f32.min(1.0, wide))
+    o.at = middle
+    o.far = std.f32.clamp(radius / std.f32.sin(half), o.least, o.most)
+}
+
+/// A drag of the pointer, in radians. It goes on gliding by itself.
+pub fn Orbit.drag(mut o: Orbit, turn: f32, tilt: f32) {
+    o.spin += turn
+    o.lift += tilt
+}
+/// Nearer above 0, farther below: 0.1 is a tenth of the way.
+pub fn Orbit.zoom(mut o: Orbit, much: f32) { o.near += much }
+/// Shifts what it looks at, across and up the picture, as parts of the distance.
+pub fn Orbit.pan(mut o: Orbit, across: f32, up: f32) {
+    let f = o.ahead()
+    let r = v3(0.0, 1.0, 0.0).cross(f).unit()
+    o.at = o.at.add(r.mul(across * o.far)).add(f.cross(r).mul(up * o.far))
+}
+
+/// Which way it looks.
+pub fn Orbit.ahead(o: Orbit) -> V3 {
+    let (s, c) = std.f32.sin_cos(o.turn)
+    let (u, f) = std.f32.sin_cos(o.tilt)
+    v3(s * f, 0.0 - u, c * f)
+}
+
+/// One picture further: glides on and puts the camera in its place. The same path whatever the frame rate.
+pub fn Orbit.step(mut o: Orbit, dt: f32, mut c: Camera) {
+    // what is still to come is `spin`; this picture takes its share of it
+    let left = if o.glide > 0.0 { std.f32.pow(o.glide, dt) } else { 0.0 }
+    let share = 1.0 - left
+    o.turn += o.spin * share
+    o.tilt = std.f32.clamp(o.tilt + o.lift * share, -1.55, 1.55)
+    o.far = std.f32.clamp(o.far * std.f32.exp(0.0 - o.near * share), o.least, o.most)
+    o.spin *= left
+    o.lift *= left
+    o.near *= left
+    c.ahead = o.ahead()
+    c.eye = o.at.sub(c.ahead.mul(o.far))
+}
+
+/// The way through a place in the picture: x from -1 at the left to 1, y from -1 at the bottom to 1. wide: width over height.
+pub fn Camera.through(c: Camera, x: f32, y: f32, wide: f32) -> V3 {
+    let f = c.ahead.unit()
+    let r = v3(0.0, 1.0, 0.0).cross(f).unit()
+    let h = std.f32.tan(c.fov * 0.5)
+    f.add(r.mul(x * h * wide)).add(f.cross(r).mul(y * h)).unit()
+}

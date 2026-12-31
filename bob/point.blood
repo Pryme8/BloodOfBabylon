@@ -1,0 +1,72 @@
+/// What lies under the pointer: the first face a line goes into, among all that a scene draws.
+namespace bob
+
+/// crowd: which crowd, or for a thing with levels the first of its kind's. copy: its place in that crowd's list or the kind's copies. face: which triangle
+/// of the mesh. at: where, and `out` the way the face looks.
+@derive(Copy)
+pub struct Found { pub crowd: u64, pub copy: u64, pub face: u64, pub far: f32, pub at: V3, pub out: V3 }
+
+/// The first face seen from its front within `far` metres along `way`, which must be one metre long. Things with levels are asked at their finest. Moving
+/// bodies are left out: `Targets` knows them.
+pub fn Scene.first(s: Scene, from: V3, way: V3, far: f32) -> Option<Found> {
+    let best = Found { crowd: 0, copy: 0, face: 0, far, at: from, out: way }
+    let any = false
+    for i in 0..s.crowds.len() {
+        if s.crowds[i].body != NONE { continue }
+        let kind = s.crowds[i].kind
+        let mesh = s.crowds[i].mesh
+        let levelled = s.crowds[i].levelled
+        if levelled && s.kinds[kind].crowds[0] != i { continue }
+        let list = if levelled { s.kinds[kind].copies.view_of() } else { s.crowds[i].list.view_of() }
+        let r0 = s.meshes[mesh].radius
+        for k in 0..list.len() {
+            let q = list[k]
+            // most copies end here: the line passes their ball by, or only comes to it after something nearer
+            let d = v3(q.x - from.x, q.y - from.y, q.z - from.z)
+            let r = r0 * q.scale
+            let along = d.dot(way)
+            if along + r < 0.0 || along - r > best.far || d.dot(d) - along * along > r * r { continue }
+            if s.meshes[mesh].enter(q, from, way, best.far) is .Some(f) {
+                best = Found { crowd: i, copy: k, face: f.0, far: f.1, at: from.add(way.mul(f.1)), out: f.2 }
+                any = true
+            }
+        }
+    }
+    if any { .Some(best) } else { .None }
+}
+
+/// The nearest face of one copy that the line goes into: which, how far, and which way it looks.
+fn Mesh.enter(m: Mesh, q: Inst, from: V3, way: V3, far: f32) -> Option<(u64, f32, V3)> {
+    // the line is brought to the shape, not the shape to the line
+    let back = q.turn.back()
+    let small = 1.0 / q.scale
+    let p = back.rot(from.sub(v3(q.x, q.y, q.z))).mul(small)
+    let w = back.rot(way).mul(small)
+    let best = far
+    let face = NONE.to_u64()
+    let out = way
+    let order = m.order.view_of()
+    let verts = m.verts.view_of()
+    for t in 0..order.len() / 3 {
+        let a = verts[order[t * 3].to_u64()]
+        let b = verts[order[t * 3 + 1].to_u64()]
+        let c = verts[order[t * 3 + 2].to_u64()]
+        let o = v3(a.x, a.y, a.z)
+        let u = v3(b.x, b.y, b.z).sub(o)
+        let v = v3(c.x, c.y, c.z).sub(o)
+        let n = u.cross(v)
+        let facing = 0.0 - n.dot(w)
+        if facing <= 0.0 { continue }
+        let e = p.sub(o)
+        let at = n.dot(e)
+        if at < 0.0 || at >= best * facing { continue }
+        let side = e.cross(w)
+        let x = v.dot(side)
+        let y = 0.0 - u.dot(side)
+        if x < 0.0 || y < 0.0 || x + y > facing { continue }
+        best = at / facing
+        face = t
+        out = n
+    }
+    if face == NONE.to_u64() { .None } else { .Some((face, best, q.turn.rot(out).unit())) }
+}
