@@ -14,9 +14,7 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **Light:** which lights shine on which things.
-2. **Loose ends:** animation of materials.
-3. **Small gaps** listed below.
+1. **Small gaps** listed below.
 
 Waiting: Gaussian splatting. Not wanted: VR and AR, the `.babylon` format.
 
@@ -88,7 +86,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Point Light | ✅ | ✅ | `Light.lamp` |
 | Spot Light | ✅ | ✅ | `Light.spot` |
 | Multi-Light (N lights) | ✅ | ✅ | up to 1024 in view, by tile and slice, so a pixel pays only for those that reach it |
-| Per-Mesh Light Inclusion | ✅ | — |  |
+| Per-Mesh Light Inclusion | ✅ | ✅ | `Scene.light_group` and `Light.only`: by material, up to 32 groups |
 | Light Intensity / Color | ✅ | ✅ |  |
 | Area Lights | ✅ | ✅ | `Light.panel` |
 
@@ -98,7 +96,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | --- | :-: | :-: | --- |
 | Arc Rotate Camera | ✅ | ✅ | `Orbit` |
 | Auto-Framing (fitToScene) | ✅ | ⚡ | `Orbit.fit` takes a ball |
-| Free Camera | ✅ | ⚡ | the camera is yours to move; no controls |
+| Free Camera | ✅ | ✅ | `Drift`; the page hands it keys and pointer |
 | Geospatial Camera | ✅ | — |  |
 | Orthographic Projection | ✅ | ⚡ | `Camera.flat`: a very long lens, within a degree of flat |
 | Follow Camera | — | ⚡ | in `starter/`, a few lines |
@@ -122,9 +120,9 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Cylinder | ✅ | ✅ | `tube` |
 | Plane | ✅ | ✅ | `plane` |
 | Disc / Ring | ✅ | ✅ | `disc`; no part of a circle |
-| Polyhedra | ✅ | ⚡ | `gem`: 4, 8 or 20 faces |
-| Ribbon / Tube / Extrude | ✅ | ⚡ | `pipe` |
-| CSG / CSG2 (Boolean Ops) | ✅ | — |  |
+| Polyhedra | ✅ | ✅ | `gem`: 4, 8 or 20 faces; `dodeca`, `prism` |
+| Ribbon / Tube / Extrude | ✅ | ✅ | `ribbon`, `pipe`, `extrude`, `sweep`; also `lathe` |
+| CSG / CSG2 (Boolean Ops) | ✅ | ✅ | `join`, `cut`, `common` |
 | Instanced Meshes | 🚫 | 🚫 | crowds instead, as Lite |
 
 ## Skeleton & Animation
@@ -218,7 +216,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | KHR_texture_basisu | ✅ | ✅ |  |
 | KHR_draco_mesh_compression | ✅ | ✅ | made plain once, on loading |
 | KHR_mesh_quantization | ✅ | ✅ |  |
-| KHR_animation_pointer | ✅ | — |  |
+| KHR_animation_pointer | ✅ | ✅ | `Placed.animate`: colour, rough, metal, glow, where pictures lie, visibility |
 | KHR_node_visibility | ✅ | ✅ | `Placed.show`, for each copy |
 | KHR_audio / KHR_audio_emitter | — | — |  |
 | KHR_xmp_json_ld | ✅ | — |  |

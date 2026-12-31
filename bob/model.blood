@@ -44,7 +44,11 @@ priv struct ModelSparse { count: u64, indices: ModelSparseAt, values: ModelSpars
 @derive(std.Json)
 priv struct ModelSkin { joints: Vec<u64>, inverseBindMatrices: Option<u64> }
 @derive(std.Json)
-priv struct ModelAim { node: Option<u64>, path: str }
+priv struct ModelPointer { pointer: str }
+@derive(std.Json)
+priv struct ModelAimMore { KHR_animation_pointer: Option<ModelPointer> }
+@derive(std.Json)
+priv struct ModelAim { node: Option<u64>, path: str, extensions: Option<ModelAimMore> }
 @derive(std.Json)
 priv struct ModelChannel { sampler: u64, target: ModelAim }
 @derive(std.Json)
@@ -60,7 +64,7 @@ priv struct ModelShift { offset: Vec<f32> = [], rotation: f32 = 0.0, scale: Vec<
 @derive(std.Json)
 priv struct ModelPictureMore { KHR_texture_transform: Option<ModelShift> }
 @derive(std.Json)
-priv struct ModelPicture { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0, extensions: Option<ModelPictureMore> }
+priv struct ModelPicture { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0, extensions: Option<ModelPictureMore>, knob: u32 = 0 }
 @derive(std.Json)
 priv struct ModelMetal { baseColorFactor: Vec<f32> = [], baseColorTexture: Option<ModelPicture>, metallicFactor: f32 = 1.0, roughnessFactor: f32 = 1.0, metallicRoughnessTexture: Option<ModelPicture> }
 @derive(Copy, std.Json)
@@ -91,7 +95,7 @@ priv struct ModelThick { thicknessFactor: f32 = 0.0, thicknessTexture: Option<Mo
 @derive(std.Json)
 priv struct ModelPaintMore { KHR_materials_unlit: Option<ModelUnlit>, KHR_materials_emissive_strength: Option<ModelStrong>, KHR_materials_ior: Option<ModelBend>, KHR_materials_specular: Option<ModelShine>, KHR_materials_transmission: Option<ModelThrough>, KHR_materials_clearcoat: Option<ModelCoat>, KHR_materials_sheen: Option<ModelFuzz>, KHR_materials_anisotropy: Option<ModelGrain>, KHR_materials_iridescence: Option<ModelShimmer>, KHR_materials_pbrSpecularGlossiness: Option<ModelOlder>, KHR_materials_volume: Option<ModelThick>, KHR_materials_dispersion: Option<ModelSpread> }
 @derive(std.Json)
-priv struct ModelPaint { pbrMetallicRoughness: Option<ModelMetal>, normalTexture: Option<ModelPicture>, occlusionTexture: Option<ModelPicture>, emissiveTexture: Option<ModelPicture>, emissiveFactor: Vec<f32> = [], alphaMode: str = "OPAQUE", alphaCutoff: f32 = 0.5, doubleSided: bool = false, extensions: Option<ModelPaintMore> }
+priv struct ModelPaint { pbrMetallicRoughness: Option<ModelMetal>, normalTexture: Option<ModelPicture>, occlusionTexture: Option<ModelPicture>, emissiveTexture: Option<ModelPicture>, emissiveFactor: Vec<f32> = [], alphaMode: str = "OPAQUE", alphaCutoff: f32 = 0.5, doubleSided: bool = false, extensions: Option<ModelPaintMore>, knobs: bool = false }
 @derive(Copy, std.Json)
 priv struct ModelWebp { source: u64 }
 @derive(Copy, std.Json)
@@ -127,9 +131,110 @@ pub struct Paint { pub material: Material, pub sheer: Sheer }
 /// What a file holds. low, high: the box round all of it. lights: its lamps and spotlights where they stand in it; put them into `scene.lights.list`
 /// yourself. sun: towards its first directional light, if it has one. variants: names of the looks it comes in, see Model.wear.
 /// left_out: shapes that were not read, for they are packed with Draco or are points or lines.
+/// moves: names of the animations that change its materials, for Placed.animate.
 /// changes: set it before `scene.model` when copies are to change their look or hide parts of themselves later, see Placed.wear and Placed.show. Then every
 /// look has crowds of its own. Left off, nothing is spent on that.
-pub struct Model { pub meshes: Vec<Mesh>, pub paints: Vec<Paint>, pub parts: Vec<ModelPart>, pub lights: Vec<Light>, pub sun: Option<V3>, pub low: V3, pub high: V3, pub left_out: u64, pub variants: Vec<str> = [], pub changes: bool = false, priv limbs: Vec<ModelLimb> = [], priv hangs: Vec<u64> = [], priv worn: Vec<(u64, u64, u64)> = [], priv sources: Vec<Vec<u32>> = [], priv coarser: Vec<Vec<ModelLevel>> = [] }
+pub struct Model { pub meshes: Vec<Mesh>, pub paints: Vec<Paint>, pub parts: Vec<ModelPart>, pub lights: Vec<Light>, pub sun: Option<V3>, pub low: V3, pub high: V3, pub left_out: u64, pub variants: Vec<str> = [], pub changes: bool = false, pub moves: Vec<str> = [], priv tracks: Vec<ModelTrack> = [], priv limbs: Vec<ModelLimb> = [], priv hangs: Vec<u64> = [], priv worn: Vec<(u64, u64, u64)> = [], priv sources: Vec<Vec<u32>> = [], priv coarser: Vec<Vec<ModelLevel>> = [] }
+/// Something of a material, or whether a node shows, that changes over time (KHR_animation_pointer). at: which of the material's knobs; wide: how many of them.
+/// how: 0 jumps, 1 goes straight, 2 in curves, whose keys carry the way in and the way out.
+struct ModelTrack { move_: u64, paint: Option<u64>, node: u64, at: u64, wide: u64, how: u32, times: Vec<f32>, values: Vec<f32> }
+/// Value k at a time.
+pub fn ModelTrack.value(q: ModelTrack, t: f32, k: u64) -> f32 {
+    let n = q.times.len()
+    let each = if q.how == 2 { q.wide * 3 } else { q.wide }
+    let mid = if q.how == 2 { q.wide } else { 0 }
+    let i: u64 = 0
+    while i + 1 < n && q.times[i + 1] <= t { i += 1 }
+    let a = q.values[i * each + mid + k]
+    if q.how == 0 || i + 1 == n || t <= q.times[i] { return a }
+    let long = q.times[i + 1] - q.times[i]
+    let u = (t - q.times[i]) / long
+    let b = q.values[(i + 1) * each + mid + k]
+    if q.how == 1 { return a + (b - a) * u }
+    let (out, into) = (q.values[i * each + q.wide * 2 + k] * long, q.values[(i + 1) * each + k] * long)
+    let (u2, u3) = (u * u, u * u * u)
+    a * (2.0 * u3 - 3.0 * u2 + 1.0) + out * (u3 - 2.0 * u2 + u) + b * (3.0 * u2 - 2.0 * u3) + into * (u3 - u2)
+}
+/// A material's knobs: its colour, then rough and metal, then glow and how strong, then for each of five pictures its shift, scale and turn.
+priv const KNOBS: u64 = 52
+/// Which knob a pointer into a material means, and how many it sets.
+priv fn knob_of(way: str) -> Option<(u64, u64)> {
+    if way.ends_with("/baseColorFactor") { return .Some((0, 4)) }
+    if way.ends_with("/roughnessFactor") && way.contains("pbrMetallicRoughness") { return .Some((4, 1)) }
+    if way.ends_with("/metallicFactor") { return .Some((5, 1)) }
+    if way.ends_with("/emissiveFactor") { return .Some((8, 3)) }
+    if way.ends_with("/emissiveStrength") { return .Some((11, 1)) }
+    if !way.contains("/KHR_texture_transform/") { return .None }
+    let slots = ["/baseColorTexture/", "/metallicRoughnessTexture/", "/normalTexture/", "/occlusionTexture/", "/emissiveTexture/"]
+    for i in 0..5 {
+        if !way.contains(slots[i]) { continue }
+        let at = 12 + i * 8
+        if way.ends_with("/offset") { return .Some((at, 2)) }
+        if way.ends_with("/scale") { return .Some((at + 2, 2)) }
+        if way.ends_with("/rotation") { return .Some((at + 4, 1)) }
+    }
+    .None
+}
+/// Reads what animations do to materials and to whether nodes show; what else a pointer can mean is passed over.
+priv fn Model.add_tracks(mut m: Model, d: ModelFile, b: [u8], data: u64) {
+    for i in 0..d.animations.len() {
+        let some = false
+        for c in d.animations[i].channels {
+            let way = if c.target.extensions is .Some(e) { if e.KHR_animation_pointer is .Some(p) { p.pointer.clone() } else { continue } } else { continue }
+            let part = way.split("/")
+            if part.len() < 4 { continue }
+            let which = std.text.parse_u64(part[2]) ?? continue
+            let q = ModelTrack { move_: m.moves.len(), paint: .None, node: 0, at: 0, wide: 1, how: match d.animations[i].samplers[c.sampler].interpolation { "STEP" => 0u32, "CUBICSPLINE" => 2, _ => 1 }, times: [], values: [] }
+            if part[1] == "materials" && which < d.materials.len() {
+                let k = knob_of(way) ?? continue
+                q.paint = .Some(which)
+                q.at = k.0
+                q.wide = k.1
+            } else if part[1] == "nodes" && which < d.nodes.len() && way.ends_with("/KHR_node_visibility/visible") { q.node = which } else { continue }
+            let times = d.numbers(data, d.animations[i].samplers[c.sampler].input)
+            let values = d.numbers(data, d.animations[i].samplers[c.sampler].output)
+            for k in 0..times.count { q.times.push(times.get(b, k, 0)) }
+            for k in 0..values.count { for j in 0..values.wide { q.values.push(values.get(b, k, j)) } }
+            if q.times.len() == 0 || q.values.len() < q.times.len() * q.wide * (if q.how == 2 { 3u64 } else { 1 }) { continue }
+            m.tracks.push(move q)
+            some = true
+        }
+        if some { m.moves.push(d.animations[i].name.clone()) }
+    }
+}
+/// The same material with its numbers where they can be changed while it runs.
+priv fn ModelPaint.loose(p: ModelPaint) -> ModelPaint {
+    let o = p.clone()
+    o.knobs = true
+    if o.pbrMetallicRoughness is .Some(q) {
+        let q = q.clone()
+        q.baseColorTexture = turned_by(q.baseColorTexture, 3)
+        q.metallicRoughnessTexture = turned_by(q.metallicRoughnessTexture, 5)
+        o.pbrMetallicRoughness = .Some(move q)
+    }
+    o.normalTexture = turned_by(o.normalTexture, 7)
+    o.occlusionTexture = turned_by(o.occlusionTexture, 9)
+    o.emissiveTexture = turned_by(o.emissiveTexture, 11)
+    o
+}
+priv fn turned_by(t: Option<ModelPicture>, knob: u32) -> Option<ModelPicture> {
+    if t is .Some(q) { .Some(ModelPicture { knob, ..q.clone() }) } else { .None }
+}
+priv fn shift_in(mut o: Vec<f32>, t: Option<ModelPicture>) {
+    let v: [f32; 8] = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    if t is .Some(q) { if q.extensions is .Some(e) { if e.KHR_texture_transform is .Some(s) {
+        for i in 0u64..2 {
+            if s.offset.len() == 2 { v[i] = s.offset[i] }
+            if s.scale.len() == 2 { v[2 + i] = s.scale[i] }
+        }
+        v[4] = s.rotation
+    } } }
+    for x in v { o.push(x) }
+}
+priv const KNOBS_IN: str = r#"
+@group(1) @binding(30) var<storage, read> knobs: array<vec4f>;
+fn moved(uv: vec2f, k: u32) -> vec2f { let a = knobs[k]; let c = cos(knobs[k + 1u].x); let s = sin(knobs[k + 1u].x); return mat2x2f(c * a.z, -s * a.z, s * a.w, c * a.w) * uv + a.xy; }
+"#
 priv struct ModelLevel { mesh: Mesh, error: f32 }
 
 /// The three ways a node's own axes point, scaled, and where it stands.
@@ -236,7 +341,11 @@ priv fn Model.read_by(file: [u8], url: str, hidden: bool) -> Model fails { std.j
     if d.extensions is .Some(e) { if e.KHR_materials_variants is .Some(w) { for q in w.variants { m.variants.push(q.name.clone()) } } }
     for q in d.nodes { m.limbs.push(ModelLimb { name: q.name.clone(), above: .None, seen: true }) }
     for i in 0..d.nodes.len() { for c in d.nodes[i].children { m.limbs[c].above = .Some(i) } }
-    for p in d.materials { m.paints.push(paint_of(d, p, url, data)) }
+    m.add_tracks(d, file, data)
+    for i in 0..d.materials.len() {
+        let moves = for q in m.tracks.view_of() { if q.paint == Option<u64>.Some(i) { break true } } else { false }
+        m.paints.push(paint_of(d, if moves { d.materials[i].loose() } else { d.materials[i].clone() }, url, data))
+    }
     let bare = m.paints.len()
     // shapes already read, by their number in the file: the mesh, and its middle, to which it was moved
     let first: Vec<u64> = []
@@ -539,6 +648,7 @@ priv fn uv_of(t: ModelPicture) -> str {
     let shift = if t.extensions is .Some(e) { e.KHR_texture_transform } else { Option<ModelShift>.None }
     if shift is .Some(q) { if q.texCoord is .Some(c) { set = c } }
     let uv = if set == 1 { "s.uv2" } else { "s.uv" }
+    if t.knob > 0 { return "moved($uv, ${t.knob}u)" }
     let q = if shift is .Some(q) { q } else { return uv }
     let (sin, cos) = std.f32.sin_cos(q.rotation)
     let sx = if q.scale.len() == 2 { q.scale[0] } else { 1.0f32 }
@@ -634,10 +744,10 @@ priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
     } }
     let strong = if more.KHR_materials_emissive_strength is .Some(q) { q.emissiveStrength } else { 1.0f32 }
     let how = if p.alphaMode == "MASK" { Cover.Cut } else if p.alphaMode == "BLEND" || through > 0.0 { Cover.Glass } else { Cover.Solid }
-    let o = "fn base_of(s: Spot) -> vec4f { return vec4f(${base[0]}, ${base[1]}, ${base[2]}, ${base[3]}) * s.tint * vec4f(s.own.rgb, 1.0)${if colour is .Some(c) { " * $c" } else { "" }}; }\n"
+    let o = "fn base_of(s: Spot) -> vec4f { return ${if p.knobs { "knobs[0]" } else { "vec4f(${base[0]}, ${base[1]}, ${base[2]}, ${base[3]})" }} * s.tint * vec4f(s.own.rgb, 1.0)${if colour is .Some(c) { " * $c" } else { "" }}; }\n"
     o.push("fn surface(s: Spot) -> Skin {\n    ${if set.contains("base = ") { "var" } else { "let" }} base = base_of(s);")
     if more.KHR_materials_unlit is .Some(_) { o.push(" return Skin(vec3f(0.0), s.ln, 1.0, 0.0, 0.0, 0.0, base.rgb);\n}\n") } else {
-        o.push(" var n = s.ln; var rough = $rough; var metal = $metal; var open_ = 1.0; var glow = vec3f(0.0);\n")
+        o.push(" var n = s.ln; var rough = ${if p.knobs { "knobs[1].x" } else { "$rough" }}; var metal = ${if p.knobs { "knobs[1].y" } else { "$metal" }}; var open_ = 1.0; var glow = vec3f(0.0);\n")
         if both is .Some(c) { o.push("    let both = $c; rough *= both.g; metal *= both.b;\n") }
         if w.look(d, p.normalTexture, url, data, false) is .Some(c) {
             if p.normalTexture is .Some(t) { o.push("    n = normal_from(s, ${uv_of(t)}, ($c.xyz * 2.0 - 1.0) * vec3f(${t.scale}, ${t.scale}, 1.0));\n") }
@@ -646,9 +756,9 @@ priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
             if p.occlusionTexture is .Some(t) { o.push("    open_ = 1.0 + ${t.strength} * ($c.r - 1.0);\n") }
         }
         let e = p.emissiveFactor.view_of()
-        if e.len() == 3 && e[0] + e[1] + e[2] > 0.0 {
+        if p.knobs || (e.len() == 3 && e[0] + e[1] + e[2] > 0.0) {
             let lit = w.look(d, p.emissiveTexture, url, data, true)
-            o.push("    glow = vec3f(${e[0] * strong}, ${e[1] * strong}, ${e[2] * strong})${if lit is .Some(c) { " * $c.rgb" } else { "" }};\n")
+            o.push("    glow = ${if p.knobs { "knobs[2].rgb * knobs[2].w" } else { "vec3f(${e[0] * strong}, ${e[1] * strong}, ${e[2] * strong})" }}${if lit is .Some(c) { " * $c.rgb" } else { "" }};\n")
         }
         o.push(set)
         o.push("    return Skin(base.rgb, n, rough, metal, open_, $shine, glow);\n}\n")
@@ -658,8 +768,19 @@ priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
     let bumps = if o.contains("normal_from(") { NORMAL_FROM } else { "" }
     let reads = if o.contains("laid(") { LAID } else { "" }
     let ways = if o.contains("along_from(") { ALONG_FROM } else { "" }
-    let wgsl = "${w.bindings}$reads$bumps$ways$kept$o"
-    Paint { material: Material { wgsl, numbers: [], pictures: std.mem.take(mut w.pictures), sent: false }, sheer: Sheer { how, both: p.doubleSided } }
+    let knobs: Vec<Vec<f32>> = []
+    if p.knobs {
+        let e = p.emissiveFactor.view_of()
+        let v: Vec<f32> = Vec.with_capacity<f32>(KNOBS)
+        for x in [base[0], base[1], base[2], base[3], rough, metal, 0.0, 0.0] { v.push(x) }
+        for i in 0u64..3 { v.push(if e.len() == 3 { e[i] } else { 0.0 }) }
+        v.push(strong)
+        let (first, second) = if p.pbrMetallicRoughness is .Some(q) { (q.baseColorTexture.clone(), q.metallicRoughnessTexture.clone()) } else { (Option<ModelPicture>.None, Option<ModelPicture>.None) }
+        for t in [first, second, p.normalTexture.clone(), p.occlusionTexture.clone(), p.emissiveTexture.clone()] { shift_in(mut v, t) }
+        knobs.push(move v)
+    }
+    let wgsl = "${w.bindings}${if p.knobs { KNOBS_IN } else { "" }}$reads$bumps$ways$kept$o"
+    Paint { material: Material { wgsl, numbers: move knobs, pictures: std.mem.take(mut w.pictures), sent: false }, sheer: Sheer { how, both: p.doubleSided } }
 }
 
 // ---- in a scene ----
@@ -669,7 +790,7 @@ priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
 pub struct Placed { pub crowds: Vec<u64>, pub kinds: Vec<u64>, priv each: Vec<u64>, priv parts: Vec<PlacedPart>, pub copies: u64, priv free: Vec<u64>, pub variants: Vec<str>,
     // only for one that changes. looks: for each part a bit for every look it belongs to, the first for the look it was read with. Then for each copy: where
     // it stands, which look it wears, which nodes are hidden, and which parts are not to be seen because of either
-    priv changes: bool, priv looks: Vec<u64>, priv limbs: Vec<ModelLimb>, priv hangs: Vec<u64>, priv places: Vec<Inst>, priv worn: Vec<u64>, priv dark: Vec<bool>, priv off: Vec<bool>,
+    pub moves: Vec<str>, priv tracks: Vec<ModelTrack>, priv paints: Vec<u64>, priv changes: bool, priv looks: Vec<u64>, priv limbs: Vec<ModelLimb>, priv hangs: Vec<u64>, priv places: Vec<Inst>, priv worn: Vec<u64>, priv dark: Vec<bool>, priv off: Vec<bool>,
 }
 @derive(Copy)
 priv struct PlacedPart { crowd: u64, nth: u64, at: Inst }
@@ -746,10 +867,10 @@ pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shade
     }
     let paints: Vec<u64> = []
     for i in 0..m.paints.len() {
-        let q = Material { wgsl: if tinted[i] { m.paints[i].material.wgsl.clone() } else { std.text.replace(m.paints[i].material.wgsl, " * s.tint", "") }, numbers: [], pictures: std.mem.take(mut m.paints[i].material.pictures), sent: false }
+        let q = Material { wgsl: if tinted[i] { m.paints[i].material.wgsl.clone() } else { std.text.replace(m.paints[i].material.wgsl, " * s.tint", "") }, numbers: std.mem.take(mut m.paints[i].material.numbers), pictures: std.mem.take(mut m.paints[i].material.pictures), sent: false }
         paints.push(s.sheer_material(move q, m.paints[i].sheer.how, m.paints[i].sheer.both))
     }
-    let p = Placed { crowds: [], kinds: [], each: [], parts: [], copies: 0, free: [], changes: m.changes, looks: move looks, variants: std.mem.take(mut m.variants), limbs: std.mem.take(mut m.limbs), hangs: std.mem.take(mut m.hangs), places: [], worn: [], dark: [], off: [] }
+    let p = Placed { crowds: [], kinds: [], each: [], parts: [], copies: 0, free: [], changes: m.changes, looks: move looks, variants: std.mem.take(mut m.variants), tracks: std.mem.take(mut m.tracks), moves: std.mem.take(mut m.moves), paints: paints.clone(), limbs: std.mem.take(mut m.limbs), hangs: std.mem.take(mut m.hangs), places: [], worn: [], dark: [], off: [] }
     let made: Vec<(u64, u64)> = []
     for n in 0..m.parts.len() {
         let q = m.parts[n]
@@ -827,6 +948,40 @@ pub fn Placed.shift(mut p: Placed, mut s: Scene, copy: u64, q: Inst) requires co
     }
 }
 const NOWHERE_AT_ALL: Inst = Inst { x: 0.0, y: 0.0, z: 0.0, scale: GONE, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 }
+/// Has the model's materials be as they are so many seconds into one of its `moves`, or into all of them with "", over and over: call it every frame. All copies
+/// share their materials and so move together. A material that does not move costs nothing. If the model `changes`, parts come and go as the file says as well.
+pub fn Placed.animate(mut p: Placed, mut s: Scene, name: str, time: f32) {
+    for i in 0..p.moves.len() {
+        if name != "" && p.moves[i] != name { continue }
+        let long: f32 = 0.0
+        for q in p.tracks.view_of() { if q.move_ == i { long = std.f32.max(long, q.times[q.times.len() - 1]) } }
+        let t = if long > 0.0 { time - std.f32.floor(time / long) * long } else { 0.0 }
+        for k in 0..p.tracks.len() {
+            if p.tracks[k].move_ != i { continue }
+            if p.tracks[k].paint is .Some(m) {
+                let at = p.paints[m]
+                for j in 0..p.tracks[k].wide {
+                    let v = p.tracks[k].value(t, j)
+                    let to = p.tracks[k].at + j
+                    if s.materials[at].numbers[0][to] == v { continue }
+                    s.materials[at].numbers[0][to] = v
+                    s.materials[at].sent = false
+                }
+            } else if p.changes {
+                let on = p.tracks[k].value(t, 0) > 0.5
+                for c in 0..p.copies { p.show_node(mut s, c, p.tracks[k].node, on) }
+            }
+        }
+    }
+}
+/// Whether that changed anything.
+priv fn Placed.show_node(mut p: Placed, mut s: Scene, copy: u64, node: u64, on: bool) {
+    let at = copy * p.limbs.len() + node
+    if p.dark[at] != on { return }
+    p.dark[at] = !on
+    p.sort_out(copy)
+    p.shift(mut s, copy, p.places[copy])
+}
 /// Which parts of a copy are to be seen, after its look or what it hides changed.
 priv fn Placed.sort_out(mut p: Placed, copy: u64) {
     let own = copy * p.parts.len()

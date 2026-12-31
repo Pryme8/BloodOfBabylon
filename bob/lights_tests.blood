@@ -106,3 +106,22 @@ test "panels and suns ask for a shader of their own, and only then are sent with
     assert o.len() == 32 && t.lights.drawn == 2 && o[3] == -1.0
     assert o[19] == 2.0 && o[27] == 0.5 && o[16].abs() == 1.0
 }
+
+test "a light shines on the groups it is for, and without groups nothing is asked" {
+    let s = hall(64)
+    assert !(s.start().to_str() ?? "").contains("* words + w]")
+    for i in 0u64..40 { s.lights.list.push(Light { only: if i % 3 == 0 { 2u32 } else if i % 3 == 1 { 1 } else { 0xffff_ffff }, ..Light.lamp(v3(0.0, 0.0, 5.0 + i.to_f32() * 0.1), v3(1.0, 1.0, 1.0), 3.0) }) }
+    let plain = sent_to(mut s, 1).len()
+    s.light_group(0, 1)
+    assert (s.start().to_str() ?? "").contains("576u * words + 1u * words + w]")
+    let g = sent_to(mut s, 1)
+    let words = g[0].to_bits().to_u64()
+    assert words == 2 && g.len() == plain + 4
+    for k in 0..s.lights.drawn {
+        let i = s.lights.seen[k].item % 3
+        for group in 0u64..2 {
+            let on = g[plain + group * words + k / 32].to_bits() >> (k % 32).to_u32() & 1 == 1
+            assert on == (i == 2 || (i == 0) == (group == 1))
+        }
+    }
+}

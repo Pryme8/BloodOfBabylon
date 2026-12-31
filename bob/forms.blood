@@ -1,0 +1,255 @@
+/// Shapes made from points and outlines: ribbons, extrusions, turned profiles, prisms and the twelve-faced solid.
+namespace bob
+
+/// A flat triangle that faces the side from which a, b, c run anticlockwise. One with no area is left out.
+priv fn facet(mut o: Vec<Vertex>, a: V3, b: V3, c: V3) {
+    let f = b.sub(a).cross(c.sub(a))
+    let size = f.size()
+    if size < 0.000_000_1 { return }
+    let n = f.mul(1.0 / size)
+    o.push(corner(a, n))
+    o.push(corner(b, n))
+    o.push(corner(c, n))
+}
+
+/// The triangles between neighbouring rows of `wide` points each, stored one row after another.
+priv fn sheet(mut o: Vec<Vertex>, at: [V3], wide: u64, closed: bool, wrap: bool) {
+    let high = at.len() / wide
+    let along = if closed { wide } else { wide - 1 }
+    for i in 0..(if wrap { high } else { high - 1 }) {
+        let j = (i + 1) % high
+        for k in 0..along {
+            let l = (k + 1) % wide
+            facet(mut o, at[i * wide + k], at[i * wide + l], at[j * wide + l])
+            facet(mut o, at[i * wide + k], at[j * wide + l], at[j * wide + k])
+        }
+    }
+}
+
+/// Edges sharper than this (radians) stay hard.
+priv const FORM_CREASE: f32 = 0.7
+
+/// A surface through rows of points, all of one length. closed: each row's last point joins its first. It has one face: the one seen when the rows run to
+/// the right and the next row is above. Gentle bends are smooth, sharp ones hard.
+pub fn ribbon(rows: [Vec<V3>], closed: bool) -> Vec<Vertex> requires rows.len() >= 2 && rows[0].len() >= 2 {
+    let wide = rows[0].len()
+    let at: Vec<V3> = Vec.with_capacity(rows.len() * wide)
+    for i in 0..rows.len() {
+        assert rows[i].len() == wide
+        for k in 0..wide { at.push(rows[i][k]) }
+    }
+    let o: Vec<Vertex> = Vec.with_capacity(rows.len() * wide * 6)
+    sheet(mut o, at.view_of(), wide, closed, false)
+    smooth(mut o, FORM_CREASE)
+    o
+}
+
+/// A profile turned round the upright axis. profile: (distance from the axis, height), from the bottom up: its face looks away from the axis. Start and end
+/// on the axis for a closed solid, or give a loop that runs anticlockwise for a ring.
+pub fn lathe(profile: [(f32, f32)], around: u64) -> Vec<Vertex> requires profile.len() >= 2 && around >= 3 {
+    let at: Vec<V3> = Vec.with_capacity(profile.len() * around)
+    for i in 0..profile.len() {
+        let (r, y) = profile[i]
+        for k in 0..around { at.push(round_point(r, y, k, around)) }
+    }
+    let o: Vec<Vertex> = Vec.with_capacity(profile.len() * around * 6)
+    sheet(mut o, at.view_of(), around, true, false)
+    smooth(mut o, FORM_CREASE)
+    o
+}
+priv fn round_point(r: f32, y: f32, k: u64, around: u64) -> V3 {
+    // exactly on the axis, so that all corners there are one
+    if r == 0.0 { return v3(0.0, y, 0.0) }
+    let (s, c) = std.f32.sin_cos(std.f32.TAU * k.to_f32() / around.to_f32())
+    v3(c * r, y, 0.0 - s * r)
+}
+
+/// An upright prism with flat faces: 3 sides or more. radius: from the middle to an upright edge.
+pub fn prism(sides: u64, radius: f32, height: f32) -> Vec<Vertex> requires sides >= 3 {
+    let h = height * 0.5
+    let low: Vec<V3> = Vec.with_capacity(sides)
+    let high: Vec<V3> = Vec.with_capacity(sides)
+    for k in 0..sides {
+        low.push(round_point(radius, 0.0 - h, k, sides))
+        high.push(round_point(radius, h, k, sides))
+    }
+    let o: Vec<Vertex> = Vec.with_capacity(sides * 12)
+    for k in 0..sides {
+        let l = (k + 1) % sides
+        facet(mut o, low[k], low[l], high[l])
+        facet(mut o, low[k], high[l], high[k])
+    }
+    for k in 1..sides - 1 {
+        facet(mut o, high[0], high[k], high[k + 1])
+        facet(mut o, low[0], low[k + 1], low[k])
+    }
+    o
+}
+
+/// The regular solid of twelve pentagons. radius: from the middle to a corner.
+pub fn dodeca(radius: f32) -> Vec<Vertex> {
+    let g: f32 = 1.618034
+    let h: f32 = 0.618034
+    let at: Vec<V3> = Vec.with_capacity(20)
+    for a in [-1.0f32, 1.0] {
+        for b in [-1.0f32, 1.0] {
+            for c in [-1.0f32, 1.0] { at.push(v3(a, b, c)) }
+            at.push(v3(0.0, a * h, b * g))
+            at.push(v3(a * h, b * g, 0.0))
+            at.push(v3(a * g, 0.0, b * h))
+        }
+    }
+    let scale = radius / std.f32.sqrt(3.0)
+    let o: Vec<Vertex> = Vec.with_capacity(108)
+    for a in [-1.0f32, 1.0] {
+        for b in [-1.0f32, 1.0] {
+            for way in [v3(0.0, a * g, b), v3(a * g, b, 0.0), v3(a, 0.0, b * g)] {
+                let n = way.unit()
+                // the five corners farthest this way, put in order round it
+                let face: Vec<V3> = Vec.with_capacity(5)
+                for i in 0..at.len() { if at[i].dot(way) > 2.5 { face.push(at[i].mul(scale)) } }
+                let x = face[0].sub(n.mul(face[0].dot(n))).unit()
+                let y = n.cross(x)
+                let turns: Vec<f32> = Vec.with_capacity(5)
+                for i in 0..face.len() { turns.push(std.f32.atan2(face[i].dot(y), face[i].dot(x))) }
+                for i in 1..face.len() {
+                    let k = i
+                    while k > 0 && turns[k] < turns[k - 1] {
+                        let (t, p) = (turns[k], face[k])
+                        turns[k] = turns[k - 1]
+                        face[k] = face[k - 1]
+                        turns[k - 1] = t
+                        face[k - 1] = p
+                        k -= 1
+                    }
+                }
+                for i in 1..face.len() - 1 {
+                    o.push(corner(face[0], n))
+                    o.push(corner(face[i], n))
+                    o.push(corner(face[i + 1], n))
+                }
+            }
+        }
+    }
+    o
+}
+
+/// What happens at the two ends of a path: they join into a loop, they get flat lids, or they stay open.
+@derive(Copy, Eq)
+pub enum Ends { Looped, Capped, Open }
+
+/// An outline carried along a path without twist. outline: (across, up) as seen with the path coming towards you, either way round, the first point not
+/// repeated; it must not cross itself.
+/// A sharp bend in the path thins the outline there: give it more points.
+pub fn extrude(outline: [(f32, f32)], path: [V3], ends: Ends) -> Vec<Vertex> requires outline.len() >= 3 && path.len() >= 2 {
+    let none: Vec<f32> = []
+    sweep(outline, path, none.view_of(), none.view_of(), ends)
+}
+
+/// As extrude, with a size and a turn (radians, anticlockwise) for each point of the path. Either may be empty.
+pub fn sweep(outline: [(f32, f32)], path: [V3], sizes: [f32], turns: [f32], ends: Ends) -> Vec<Vertex>
+    requires outline.len() >= 3 && path.len() >= 2 && (sizes.len() == 0 || sizes.len() == path.len()) && (turns.len() == 0 || turns.len() == path.len())
+{
+    let closed = ends == Ends.Looped
+    let n = path.len()
+    let m = outline.len()
+    let area: f32 = 0.0
+    for k in 0..m {
+        let (ax, ay) = outline[k]
+        let (bx, by) = outline[(k + 1) % m]
+        area += ax * by - bx * ay
+    }
+    let flat: Vec<(f32, f32)> = Vec.with_capacity(m)
+    for k in 0..m { flat.push(outline[if area < 0.0 { m - 1 - k } else { k }]) }
+
+    let ways: Vec<V3> = Vec.with_capacity(n)
+    for i in 0..n {
+        let before = if i > 0 { path[i - 1] } else if closed { path[n - 1] } else { path[0] }
+        let after = if i + 1 < n { path[i + 1] } else if closed { path[0] } else { path[n - 1] }
+        ways.push(after.sub(before).unit())
+    }
+    // a side carried along from place to place, each time only turned as far as the path itself turns
+    let w = ways[0]
+    let side = if std.f32.abs(w.y) < 0.9 { v3(0.0, 1.0, 0.0).cross(w) } else { v3(1.0, 0.0, 0.0) }
+    let sides: Vec<V3> = Vec.with_capacity(n)
+    for i in 0..n {
+        side = side.sub(ways[i].mul(side.dot(ways[i]))).unit()
+        sides.push(side)
+    }
+    // round a closed path the side comes back turned by some angle, which is shared out among all the places
+    let off: f32 = 0.0
+    if closed {
+        let last = side.sub(ways[0].mul(side.dot(ways[0]))).unit()
+        off = 0.0 - std.f32.atan2(sides[0].cross(last).dot(ways[0]), sides[0].dot(last))
+    }
+    let at: Vec<V3> = Vec.with_capacity(n * m)
+    for i in 0..n {
+        let turn = off * i.to_f32() / n.to_f32() + if turns.len() > 0 { turns[i] } else { 0.0 }
+        let size = if sizes.len() > 0 { sizes[i] } else { 1.0 }
+        let (s, c) = std.f32.sin_cos(turn)
+        let up = ways[i].cross(sides[i])
+        let x = sides[i].mul(c).add(up.mul(s))
+        let y = up.mul(c).sub(sides[i].mul(s))
+        for k in 0..m {
+            let (a, b) = flat[k]
+            at.push(path[i].add(x.mul(a * size)).add(y.mul(b * size)))
+        }
+    }
+    let o: Vec<Vertex> = Vec.with_capacity(n * m * 6 + m * 6)
+    sheet(mut o, at.view_of(), m, true, closed)
+    if ends == Ends.Capped {
+        let ears = ear_clip(flat.view_of())
+        for t in 0..ears.len() / 3 {
+            let (i, j, k) = (ears[t * 3], ears[t * 3 + 1], ears[t * 3 + 2])
+            facet(mut o, at[i], at[k], at[j])
+            let last = (n - 1) * m
+            facet(mut o, at[last + i], at[last + j], at[last + k])
+        }
+    }
+    smooth(mut o, FORM_CREASE)
+    o
+}
+
+/// Twice the area of a triangle in the plane: above 0 when a, b, c run anticlockwise.
+priv fn turned(a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> f32 {
+    let (ax, ay) = a
+    let (bx, by) = b
+    let (cx, cy) = c
+    (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+}
+
+/// Cuts an anticlockwise outline into triangles, three numbers of its points for each, one ear at a time.
+priv fn ear_clip(p: [(f32, f32)]) -> Vec<u64> {
+    let left: Vec<u64> = Vec.with_capacity(p.len())
+    for i in 0..p.len() { left.push(i) }
+    let out: Vec<u64> = Vec.with_capacity(p.len() * 3)
+    let from: u64 = 0
+    while left.len() > 3 {
+        let n = left.len()
+        let found = for step in 0..n {
+            let i = (from + step) % n
+            let (a, b, c) = (left[(i + n - 1) % n], left[i], left[(i + 1) % n])
+            if turned(p[a], p[b], p[c]) <= 0.000_000_1 { continue }
+            // an ear holds no other point, not even on its edge
+            let free = for k in 0..n {
+                let q = left[k]
+                if q != a && q != b && q != c && turned(p[a], p[b], p[q]) >= 0.0 && turned(p[b], p[c], p[q]) >= 0.0 && turned(p[c], p[a], p[q]) >= 0.0 { break false }
+            } else { true }
+            if free { break Option.Some(i) }
+        } else { Option.None }
+        // an outline that crosses itself may have no ear left: stop with what there is
+        if found is .Some(i) {
+            out.push(left[(i + n - 1) % n])
+            out.push(left[i])
+            out.push(left[(i + 1) % n])
+            let _ = left.remove(i) ?? 0
+            from = i
+        } else {
+            return out
+        }
+    }
+    out.push(left[0])
+    out.push(left[1])
+    out.push(left[2])
+    out
+}

@@ -59,7 +59,7 @@ test "layers in pieces are put together again" {
     let s = room_(7)
     let white = v3(1.0, 1.0, 1.0)
     let spot = shaded(Light.spot(v3(0.0, 0.0, 5.0), v3(0.0, -1.0, 0.2), white, 5.0, 0.4, 0.6))
-    s.lights.list = [spot, spot, spot, spot]
+    s.lights.list = [spot.clone(), spot.clone(), spot.clone(), spot.clone()]
     assert next(mut s) == 4
     // only the third is left, in the middle, and a lamp wants six in a row
     s.lights.list = [shaded(Light.lamp(v3(0.0, 0.0, 3.0), white, 5.0)), Light.lamp(v3(0.0, 0.0, 3.0), white, 5.0), spot]

@@ -37,7 +37,8 @@ pub fn Night.step(mut n: Night, mut s: bob.Scene, t: f32) {
     // every copy goes through the looks of its model, one a second
     let worn = std.mem.replace(mut n.worn, Option<bob.Placed>.None)
     if worn is .Some(p) {
-        for k in 0..p.copies {
+        p.animate(mut s, "", t)
+        for k in 0..(if p.variants.len() > 0 { p.copies } else { 0 }) {
             let name = p.variants[(t.to_u64() + k) % p.variants.len()].clone()
             let _ = p.wear(mut s, k, name)
         }

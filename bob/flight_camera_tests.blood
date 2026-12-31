@@ -1,0 +1,46 @@
+namespace bob
+
+test "a drifting camera gets where the keys say, whatever the frame rate" {
+    let ends: Vec<V3> = []
+    for rate in [30u64, 144] {
+        let d = Drift.new(v3(0.0, 1.0, 0.0), 2.0)
+        let c = Scene.new().camera
+        d.steer(1.0, 0.0, 0.0, false)
+        for _ in 0..rate * 3 { d.step(1.0 / rate.to_f32(), mut c) }
+        // full speed for three seconds, less what the start takes
+        assert (d.at.z - (6.0 - 2.0 / 3.912)).abs() < 0.02 && d.at.x.abs() < 0.0001 && (d.at.y - 1.0).abs() < 0.0001
+        d.steer(0.0, 0.0, 0.0, false)
+        for _ in 0..rate * 3 { d.step(1.0 / rate.to_f32(), mut c) }
+        // stopping gives back what starting took
+        assert (d.at.z - 6.0).abs() < 0.01
+        assert c.eye.sub(d.at).size() == 0.0
+        ends.push(d.at)
+    }
+    assert ends[0].sub(ends[1]).size() < 0.001
+}
+
+test "it turns, keeps short of straight up, and two keys are no faster than one" {
+    let ends: Vec<V3> = []
+    for rate in [30u64, 144] {
+        let d = Drift.new(v3(0.0, 0.0, 0.0), 1.0)
+        let c = Scene.new().camera
+        d.look(std.f32.PI * 0.5, 0.0)
+        d.steer(1.0, 0.0, 0.0, false)
+        for _ in 0..rate * 4 { d.step(1.0 / rate.to_f32(), mut c) }
+        assert (c.ahead.x - 1.0).abs() < 0.001 && d.at.x > 3.0
+        ends.push(d.at)
+        d.look(0.0, -10.0)
+        for _ in 0..rate { d.step(1.0 / rate.to_f32(), mut c) }
+        assert (d.tilt + 1.55).abs() < 0.001 && c.ahead.y > 0.99 && c.ahead.y < 1.0
+    }
+    assert ends[0].sub(ends[1]).size() < 0.05
+    let d = Drift.new(v3(0.0, 0.0, 0.0), 1.0)
+    d.glide = 0.0
+    let c = Scene.new().camera
+    d.steer(1.0, 1.0, 0.0, false)
+    d.step(1.0, mut c)
+    assert (d.at.size() - 1.0).abs() < 0.0001 && d.at.x > 0.7
+    d.steer(0.0, 0.0, 1.0, true)
+    d.step(1.0, mut c)
+    assert (d.at.y - 4.0).abs() < 0.0001
+}

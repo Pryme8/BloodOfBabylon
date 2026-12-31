@@ -1,0 +1,265 @@
+/// Closed shapes put together, cut from one another or kept where they overlap, by sorting their faces into trees of planes. For building shapes at the
+/// start: the new faces need not meet edge to edge, though what they close in is right.
+namespace bob
+
+@derive(Copy)
+priv struct CarvePoint { p: V3, n: V3 }
+/// A flat piece with no dents, and its plane: every place q in it has n.dot(q) == d.
+priv struct CarvePoly { at: Vec<CarvePoint>, n: V3, d: f32 }
+/// One plane of a tree with the pieces that lie in it. front and back are numbers of other nodes, 0 for none.
+priv struct CarveNode { n: V3, d: f32, front: u64, back: u64, polys: Vec<CarvePoly> }
+/// The nodes of a shape, the first at the root. Walked with lists of work, not by calls: a ball makes a chain as long as it has faces.
+priv struct CarveTree { nodes: Vec<CarveNode>, near: f32 }
+
+priv const IN_PLANE: u32 = 0
+priv const BEFORE_PLANE: u32 = 1
+priv const PAST_PLANE: u32 = 2
+
+/// Both shapes as one.
+pub fn join(a: [Vertex], b: [Vertex]) -> Vec<Vertex> {
+    if a.len() == 0 || b.len() == 0 { return carve_both(a, b) }
+    let (s, t) = carve_trees(a, b)
+    carve_clip(mut s, t)
+    carve_clip(mut t, s)
+    carve_invert(mut t)
+    carve_clip(mut t, s)
+    carve_invert(mut t)
+    carve_out(mut s, mut t, false)
+}
+
+/// The first shape without the second.
+pub fn cut(a: [Vertex], b: [Vertex]) -> Vec<Vertex> {
+    if a.len() == 0 || b.len() == 0 { return carve_both(a, []) }
+    let (s, t) = carve_trees(a, b)
+    carve_invert(mut s)
+    carve_clip(mut s, t)
+    carve_clip(mut t, s)
+    carve_invert(mut t)
+    carve_clip(mut t, s)
+    carve_invert(mut t)
+    carve_out(mut s, mut t, true)
+}
+
+/// Only what is inside both.
+pub fn common(a: [Vertex], b: [Vertex]) -> Vec<Vertex> {
+    if a.len() == 0 || b.len() == 0 { return [] }
+    let (s, t) = carve_trees(a, b)
+    carve_invert(mut s)
+    carve_clip(mut t, s)
+    carve_invert(mut t)
+    carve_clip(mut s, t)
+    carve_clip(mut t, s)
+    carve_out(mut s, mut t, true)
+}
+
+priv fn carve_both(a: [Vertex], b: [Vertex]) -> Vec<Vertex> {
+    let o: Vec<Vertex> = Vec.with_capacity(a.len() + b.len())
+    for i in 0..a.len() { o.push(a[i]) }
+    for i in 0..b.len() { o.push(b[i]) }
+    o
+}
+
+priv fn carve_trees(a: [Vertex], b: [Vertex]) -> (CarveTree, CarveTree) {
+    // how near a plane counts as in it goes with the size of the shapes
+    let most: f32 = 0.0
+    for i in 0..a.len() { most = std.f32.max(most, std.f32.max(a[i].x.abs(), std.f32.max(a[i].y.abs(), a[i].z.abs()))) }
+    for i in 0..b.len() { most = std.f32.max(most, std.f32.max(b[i].x.abs(), std.f32.max(b[i].y.abs(), b[i].z.abs()))) }
+    let near = std.f32.max(most, 0.001) * 0.000_02
+    (carve_tree(a, near), carve_tree(b, near))
+}
+
+priv fn carve_tree(c: [Vertex], near: f32) -> CarveTree {
+    let polys: Vec<CarvePoly> = Vec.with_capacity(c.len() / 3)
+    for t in 0..c.len() / 3 {
+        let a = place_of(c[t * 3])
+        let f = place_of(c[t * 3 + 1]).sub(a).cross(place_of(c[t * 3 + 2]).sub(a))
+        let size = f.size()
+        if size < near * near { continue }
+        let n = f.mul(1.0 / size)
+        let at: Vec<CarvePoint> = Vec.with_capacity(3)
+        for k in 0u64..3 {
+            let v = c[t * 3 + k]
+            at.push(CarvePoint { p: place_of(v), n: v3(v.nx, v.ny, v.nz) })
+        }
+        polys.push(CarvePoly { at, n, d: n.dot(a) })
+    }
+    let tree = CarveTree { nodes: Vec.with_capacity(polys.len()), near }
+    if polys.len() == 0 { return tree }
+    let work: Vec<(u64, Vec<CarvePoly>)> = []
+    tree.nodes.push(CarveNode { n: v3(0.0, 0.0, 0.0), d: 0.0, front: 0, back: 0, polys: [] })
+    work.push((0u64, polys))
+    while work.len() > 0 {
+        let job = work.pop() ?? break
+        let (i, list) = job
+        // one from the middle of the list gives the plane, and stays here whatever rounding says
+        let mid = list.len() / 2
+        let first = list[mid].clone()
+        let last = list.pop() ?? break
+        if mid < list.len() { list[mid] = last }
+        let (n, d) = (first.n, first.d)
+        tree.nodes[i].n = n
+        tree.nodes[i].d = d
+        tree.nodes[i].polys.push(first)
+        let before: Vec<CarvePoly> = []
+        let past: Vec<CarvePoly> = []
+        while list.len() > 0 {
+            let q = list.pop() ?? break
+            match carve_side(q, n, d, near) {
+                0 => tree.nodes[i].polys.push(q),
+                1 => before.push(q),
+                2 => past.push(q),
+                _ => carve_split(q, n, d, near, mut before, mut past),
+            }
+        }
+        if before.len() > 0 {
+            tree.nodes[i].front = tree.nodes.len()
+            work.push((tree.nodes.len(), before))
+            tree.nodes.push(CarveNode { n: v3(0.0, 0.0, 0.0), d: 0.0, front: 0, back: 0, polys: [] })
+        }
+        if past.len() > 0 {
+            tree.nodes[i].back = tree.nodes.len()
+            work.push((tree.nodes.len(), past))
+            tree.nodes.push(CarveNode { n: v3(0.0, 0.0, 0.0), d: 0.0, front: 0, back: 0, polys: [] })
+        }
+    }
+    tree
+}
+
+/// IN_PLANE, BEFORE_PLANE, PAST_PLANE, or the last two together for a piece on both sides.
+priv fn carve_side(q: CarvePoly, n: V3, d: f32, near: f32) -> u32 {
+    let side = IN_PLANE
+    for i in 0..q.at.len() {
+        let t = n.dot(q.at[i].p) - d
+        if t > near { side |= BEFORE_PLANE } else if t < 0.0 - near { side |= PAST_PLANE }
+    }
+    side
+}
+
+/// Cuts a piece that lies on both sides of a plane in two.
+priv fn carve_split(q: CarvePoly, n: V3, d: f32, near: f32, mut before: Vec<CarvePoly>, mut past: Vec<CarvePoly>) {
+    let count = q.at.len()
+    let f: Vec<CarvePoint> = Vec.with_capacity(count + 1)
+    let b: Vec<CarvePoint> = Vec.with_capacity(count + 1)
+    for i in 0..count {
+        let u = q.at[i]
+        let v = q.at[(i + 1) % count]
+        let s = n.dot(u.p) - d
+        let t = n.dot(v.p) - d
+        if s >= 0.0 - near { f.push(u) }
+        if s <= near { b.push(u) }
+        if (s > near && t < 0.0 - near) || (s < 0.0 - near && t > near) {
+            let k = s / (s - t)
+            let normal = u.n.add(v.n.sub(u.n).mul(k))
+            let size = normal.size()
+            let w = CarvePoint { p: u.p.add(v.p.sub(u.p).mul(k)), n: if size > 0.000_001 { normal.mul(1.0 / size) } else { u.n } }
+            f.push(w)
+            b.push(w)
+        }
+    }
+    if f.len() >= 3 { before.push(CarvePoly { at: f, n: q.n, d: q.d }) }
+    if b.len() >= 3 { past.push(CarvePoly { at: b, n: q.n, d: q.d }) }
+}
+
+/// Turns a shape inside out.
+priv fn carve_invert(mut tree: CarveTree) {
+    for i in 0..tree.nodes.len() {
+        tree.nodes[i].n = tree.nodes[i].n.mul(-1.0)
+        tree.nodes[i].d = 0.0 - tree.nodes[i].d
+        let (front, back) = (tree.nodes[i].front, tree.nodes[i].back)
+        tree.nodes[i].front = back
+        tree.nodes[i].back = front
+        for j in 0..tree.nodes[i].polys.len() {
+            let q = tree.nodes[i].polys[j].clone()
+            let at: Vec<CarvePoint> = Vec.with_capacity(q.at.len())
+            for k in 0..q.at.len() {
+                let u = q.at[q.at.len() - 1 - k]
+                at.push(CarvePoint { p: u.p, n: u.n.mul(-1.0) })
+            }
+            tree.nodes[i].polys[j] = CarvePoly { at, n: q.n.mul(-1.0), d: 0.0 - q.d }
+        }
+    }
+}
+
+/// Takes away the parts of one shape's faces that are inside the other.
+priv fn carve_clip(mut tree: CarveTree, by: CarveTree) {
+    for i in 0..tree.nodes.len() {
+        let list: Vec<CarvePoly> = []
+        std.mem.swap(mut list, mut tree.nodes[i].polys)
+        let out: Vec<CarvePoly> = Vec.with_capacity(list.len())
+        while list.len() > 0 {
+            let q = list.pop() ?? break
+            carve_outside(q, by, mut out)
+        }
+        tree.nodes[i].polys = out
+    }
+}
+
+/// Adds to `out` what of a piece is outside a shape: the piece itself if nothing of it is inside, so that it is not left in bits for no reason.
+priv fn carve_outside(q: CarvePoly, by: CarveTree, mut out: Vec<CarvePoly>) {
+    if by.nodes.len() == 0 {
+        out.push(q.clone())
+        return
+    }
+    let kept: Vec<CarvePoly> = []
+    let lost = false
+    let work: Vec<(u64, CarvePoly)> = []
+    work.push((0u64, q.clone()))
+    while work.len() > 0 {
+        let job = work.pop() ?? break
+        let (i, piece) = job
+        let n = by.nodes[i].n
+        let d = by.nodes[i].d
+        let before: Vec<CarvePoly> = []
+        let past: Vec<CarvePoly> = []
+        match carve_side(piece, n, d, by.near) {
+            // a piece in the plane goes the way it faces
+            0 => if n.dot(piece.n) > 0.0 { before.push(piece) } else { past.push(piece) },
+            1 => before.push(piece),
+            2 => past.push(piece),
+            _ => carve_split(piece, n, d, by.near, mut before, mut past),
+        }
+        if before.len() > 0 {
+            let f = before[0].clone()
+            if by.nodes[i].front == 0 { kept.push(f) } else { work.push((by.nodes[i].front, f)) }
+        }
+        if past.len() > 0 {
+            let b = past[0].clone()
+            if by.nodes[i].back == 0 { lost = true } else { work.push((by.nodes[i].back, b)) }
+        }
+    }
+    if !lost {
+        out.push(q.clone())
+        return
+    }
+    for k in 0..kept.len() { out.push(kept[k].clone()) }
+}
+
+/// The faces of both trees as triangles.
+priv fn carve_out(mut a: CarveTree, mut b: CarveTree, turn: bool) -> Vec<Vertex> {
+    if turn {
+        // both shapes were worked on inside out
+        carve_invert(mut a)
+        carve_invert(mut b)
+    }
+    let o: Vec<Vertex> = []
+    carve_triangles(a, mut o)
+    carve_triangles(b, mut o)
+    o
+}
+
+priv fn carve_triangles(tree: CarveTree, mut o: Vec<Vertex>) {
+    for i in 0..tree.nodes.len() {
+        for j in 0..tree.nodes[i].polys.len() {
+            let count = tree.nodes[i].polys[j].at.len()
+            let first = tree.nodes[i].polys[j].at[0]
+            for k in 1..count - 1 {
+                let u = tree.nodes[i].polys[j].at[k]
+                let v = tree.nodes[i].polys[j].at[k + 1]
+                if u.p.sub(first.p).cross(v.p.sub(first.p)).size() < tree.near * tree.near { continue }
+                o.push(corner(first.p, first.n))
+                o.push(corner(u.p, u.n))
+                o.push(corner(v.p, v.n))
+            }
+        }
+    }
+}

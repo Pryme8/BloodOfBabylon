@@ -17,7 +17,7 @@ priv fn one_face(nodes: str, more: str, normals: bool) -> Vec<u8> { face_with(no
 priv fn face_with(nodes: str, more: str, normals: bool, face: str) -> Vec<u8> {
     let numbers: Vec<f32> = [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.5, 1.0, 0.0, 0.25]
     let has = if normals { ",\"NORMAL\":1" } else { "" }
-    packed("{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[$nodes],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":2$has},\"material\":0$face}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24}]$more}", numbers)
+    packed("{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[$nodes],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":2$has},\"material\":0$face}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},{\"bufferView\":0,\"byteOffset\":8,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},{\"bufferView\":2,\"byteOffset\":8,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24}]$more}", numbers)
 }
 priv const BARE: str = ",\"materials\":[{}]"
 
@@ -206,4 +206,35 @@ test "a shape that shares its list of corners with others takes only its own" {
     assert order[0] == 2 && order[1] == 0 && order[2] == 1 && order[5] == 2
     let all: Vec<u32> = [2, 1, 0]
     assert used(mut all, 3).len() == 0 && all[0] == 2
+}
+
+test "a file's animation turns the knobs of a material, and only of that one" {
+    let more = ",\"materials\":[{},{}],\"animations\":[{\"name\":\"pulse\",\"samplers\":[{\"input\":3,\"output\":4}],\"channels\":[{\"sampler\":0,\"target\":{\"path\":\"pointer\",\"extensions\":{\"KHR_animation_pointer\":{\"pointer\":\"/materials/0/pbrMetallicRoughness/roughnessFactor\"}}}}]}]"
+    let file = one_face("{\"mesh\":0}", more, true)
+    let s = Scene.new()
+    let m = Model.read(file, "a.glb")?
+    assert m.moves.len() == 1 && m.paints[0].material.numbers[0].len() == 52 && m.paints[1].material.numbers.len() == 0
+    assert m.paints[0].material.wgsl.contains("rough = knobs[1].x") && !m.paints[1].material.wgsl.contains("knobs")
+    let p = s.model(move m, 1, .Moving, true)
+    let at = p.paints[0]
+    s.materials[at].sent = true
+    p.animate(mut s, "other", 0.5)
+    assert s.materials[at].sent
+    p.animate(mut s, "pulse", 0.5)
+    let half_way = s.materials[at].numbers[0][4]
+    assert !s.materials[at].sent && (half_way - 0.625).abs() < 0.001
+    s.materials[at].sent = true
+    // over and over: the same moment a round later changes nothing
+    p.animate(mut s, "pulse", 0.5 + p.tracks[0].times[p.tracks[0].times.len() - 1])
+    assert (s.materials[at].numbers[0][4] - half_way).abs() < 0.001
+}
+
+test "a track jumps, goes straight or bends as its file says" {
+    let q = ModelTrack { move_: 0, paint: .None, node: 0, at: 0, wide: 1, how: 1, times: [0.0, 2.0], values: [1.0, 3.0] }
+    assert q.value(1.0, 0) == 2.0 && q.value(9.0, 0) == 3.0 && q.value(-1.0, 0) == 1.0
+    q.how = 0
+    assert q.value(1.9, 0) == 1.0
+    q.how = 2
+    q.values = [0.0, 1.0, 0.0, 0.0, 3.0, 0.0]
+    assert (q.value(1.0, 0) - 2.0).abs() < 0.001 && q.value(0.5, 0) < 1.5 && q.value(2.0, 0) == 3.0
 }

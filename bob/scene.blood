@@ -1113,7 +1113,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         if echo || shows { lit = "$BEHELD$lit" }
         let end = end_for(s.sheer[k.material], soft)
         o.push_str(",")
-        let code = "$COMMON$open$squares$fire$near_by$shape$about$lit$change$end${s.materials[k.material].wgsl}"
+        let code = "$COMMON$open$squares$fire${s.lights_for(near_by, k.material)}$shape$about$lit$change$end${s.materials[k.material].wgsl}"
         std.json.push_str(mut o, if k.wrapped { wrapped(code, s.materials[k.material].wgsl) } else { code })
     }
     if soft {
@@ -1284,6 +1284,8 @@ pub fn Scene.material_group(s: Scene, mut o: std.bytes.Bytes, pipe: u64, i: u64)
     o.push_str("[$pipe,1,[")
     let n: u64 = 0
     for k in 0..s.materials[i].numbers.len() {
+        // what moves in a model's material stands out of the way of its pictures
+        if s.materials[i].wgsl.contains("> knobs: ") { break }
         if n > 0 { o.push_str(",") }
         o.push_str("[\"buffer\",${s.number_buffer(i, k)}]")
         n += 1
@@ -1294,5 +1296,6 @@ pub fn Scene.material_group(s: Scene, mut o: std.bytes.Bytes, pipe: u64, i: u64)
         file += 1
         n += 1
     }
+    if s.materials[i].wgsl.contains("> knobs: ") { o.push_str("${if n > 0 { "," } else { "" }}[\"buffer\",${s.number_buffer(i, 0)},30]") }
     o.push_str("]]")
 }

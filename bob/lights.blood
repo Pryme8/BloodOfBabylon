@@ -6,21 +6,22 @@ namespace bob
 /// reach: how far its light goes, metres; the less the cheaper. colour: how bright a white wall is that faces it from one metre away. way, narrow, wide:
 /// for a spotlight, where it points and the cosines of the half angles at which it begins to fade and is dark. A lamp has -2 for both.
 /// shade: 0 for no shadows, otherwise how many metres off the light things begin to throw them, so that a lamp's own glass does not; see dark.blood.
+/// only: which groups of things it shines on, a bit for each; see Lights.groups.
 /// long, tall, roll: half the sides of a panel that shines to the side `way` points, and how far it is turned round that; long below 0 is a sun, everywhere alike.
-@derive(Copy)
-pub struct Light { pub at: V3, pub reach: f32, pub colour: V3, pub way: V3, pub narrow: f32, pub wide: f32, pub shade: f32 = 0.0, pub long: f32 = 0.0, pub tall: f32 = 0.0, pub roll: f32 = 0.0 }
+pub struct Light { pub at: V3, pub reach: f32, pub colour: V3, pub way: V3, pub narrow: f32, pub wide: f32, pub shade: f32 = 0.0, pub long: f32 = 0.0, pub tall: f32 = 0.0, pub roll: f32 = 0.0, pub only: u32 = 0xffff_ffff }
 
 /// room: how many may be in view at once, up to 1024; choose before start(). 0 leaves lights out of every shader and costs nothing. With more than that
 /// in view, the nearest are drawn. shadows: how many layers there are for shadows, up to 256, one a spotlight and six a lamp; choose before start(). 0 costs
 /// nothing. redrawn: how many the last frame drew afresh. shapes: panels and more suns are among them; without it they are lamps and nothing.
+/// groups: how many groups of things there are for lights to choose from, up to 32; choose before start(). See Scene.light_group. 0 costs nothing.
 /// list: every light, free to change each frame. drawn: how many were in view in the last one.
-pub struct Lights { pub room: u64, pub list: Vec<Light>, pub drawn: u64, priv seen: Vec<LightSeen>, priv grid: Vec<u32>, priv sent: bool, pub shadows: u64, pub shapes: bool, pub redrawn: u64, pub dark: Dark }
+pub struct Lights { pub room: u64, pub list: Vec<Light>, pub drawn: u64, priv seen: Vec<LightSeen>, priv grid: Vec<u32>, priv sent: bool, pub shadows: u64, pub shapes: bool, pub redrawn: u64, pub dark: Dark, pub groups: u32, priv members: Vec<u32> }
 
 /// One in view: which, how near it begins and how far it ends, and the tiles it touches.
 @derive(Copy)
 priv struct LightSeen { item: u32, near: f32, far: f32, x0: u32, x1: u32, y0: u32, y1: u32 }
 
-pub fn Lights.new() -> Lights { Lights { room: 0, list: [], drawn: 0, seen: [], grid: [], sent: false, shadows: 0, shapes: false, redrawn: 0, dark: Dark.new() } }
+pub fn Lights.new() -> Lights { Lights { room: 0, list: [], drawn: 0, seen: [], grid: [], sent: false, shadows: 0, shapes: false, redrawn: 0, dark: Dark.new(), groups: 0, members: [] } }
 
 /// A lamp that shines all round.
 pub fn Light.lamp(at: V3, colour: V3, reach: f32) -> Light { Light { at, reach, colour, way: v3(0.0, -1.0, 0.0), narrow: -2.0, wide: -2.0 } }
@@ -58,6 +59,21 @@ priv const LIGHTS_MOST: u64 = 1024
 @inline
 priv fn grid_size(words: u32) -> u64 { (LIGHT_HEAD + SLICES + TILES_X * TILES_Y * words).to_u64() }
 priv fn Lights.most(l: Lights) -> u64 { std.num.min(LIGHTS_MOST, (l.room + 31) / 32 * 32) }
+
+/// Puts all that is made of a material into a group, before start(); what is in none is in group 0. A light shines on it only if that bit of its `only` is set:
+/// `only: 1 << 2` lights group 2 and nothing else. Of the lights that are not for it a surface does not even hear.
+pub fn Scene.light_group(mut s: Scene, material: u64, group: u32) requires group < 32 && material < s.materials.len() {
+    s.lights.groups = std.num.max(s.lights.groups, group + 1)
+    s.lights.members.reserve(s.materials.len())
+    for _ in s.lights.members.len()..material + 1 { s.lights.members.push(0) }
+    s.lights.members[material] = group
+}
+/// The hook for one material: with groups, it looks only at the lights of its own.
+pub fn Scene.lights_for(s: Scene, code: str, material: u64) -> str {
+    if s.lights.groups == 0 { return code.clone() }
+    let group = if material < s.lights.members.len() { s.lights.members[material] } else { 0 }
+    std.text.replace(code, "var bits = light_grid[row + w];", "var bits = light_grid[row + w] & light_grid[${LIGHT_HEAD + SLICES}u + ${TILES_X * TILES_Y}u * words + ${group}u * words + w];")
+}
 
 /// Which tiles, from the first to the last of `tiles`, a ball covers along one axis of the picture. side: how far off the axis its middle is, deep: how far
 /// ahead, half: how far off the edge of the picture is at one metre. None when it is wholly outside.
@@ -136,7 +152,7 @@ pub fn Scene.light_step(mut s: Scene, wide: f32, mut cmd: [u32], mut data: [f32]
         if dark { for v in s.lights.dark_words(q.item) { put(mut data, mut at, v) } }
     }
     let words = ((n + 31) / 32).to_u32()
-    let size = grid_size(words)
+    let size = grid_size(words) + (s.lights.groups * words).to_u64()
     let from = at.d
     op(mut cmd, mut at, [1, buffer + 1, 0, from.to_u32(), size.to_u32()])
     let slope = SLICES.to_f32() / std.f32.log2(s.camera.far / s.camera.near)
@@ -170,6 +186,14 @@ pub fn Scene.light_step(mut s: Scene, wide: f32, mut cmd: [u32], mut data: [f32]
     for b in 0u64..64 { put(mut data, mut at, std.f32.from_bits(low[b] | (high[b] << 16))) }
     for i in 0..many { data[at.d + i] = std.f32.from_bits(grid[i]) }
     at.d += many
+    // for each group which of the lights in view are for it
+    for g in 0u32..s.lights.groups {
+        for w in 0u32..words {
+            let bits: u32 = 0
+            for k in (w * 32).to_u64()..std.num.min(n, (w * 32 + 32).to_u64()) { bits |= ((s.lights.list[s.lights.seen[k].item.to_u64()].only >> g) & 1) << (k % 32).to_u32() }
+            put(mut data, mut at, std.f32.from_bits(bits))
+        }
+    }
     s.lights.grid = move grid
 }
 /// Slices grow with distance, as things on the picture shrink.
@@ -179,7 +203,7 @@ priv fn slice_of(deep: f32, slope: f32, shift: f32) -> u64 {
     std.f32.clamp(std.f32.floor(std.f32.log2(deep) * slope + shift), 0.0, SLICES.to_f32() - 1.0).to_u64()
 }
 
-priv fn light_buffers(l: Lights) -> str { ",[${l.most() * ((if l.shadows > 0 { 64u64 } else { 48 }) + (if l.shapes { 16 } else { 0 }))},\"storage\"],[${grid_size((l.most() / 32).to_u32()) * 4},\"storage\"]" }
+priv fn light_buffers(l: Lights) -> str { ",[${l.most() * ((if l.shadows > 0 { 64u64 } else { 48 }) + (if l.shapes { 16 } else { 0 }))},\"storage\"],[${(grid_size((l.most() / 32).to_u32()) + l.groups.to_u64() * l.most() / 32) * 4},\"storage\"]" }
 
 /// The hook in every surface: without lights, nothing.
 priv const NO_LIGHTS: str = r#"

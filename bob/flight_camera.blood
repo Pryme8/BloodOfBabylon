@@ -1,0 +1,62 @@
+/// A camera that flies freely, steered by keys and the pointer.
+namespace bob
+
+/// at: where it is. turn: the angle round the upright axis; tilt: above 0 looks down, as in Orbit, radians. speed: metres a second; boost: how many times
+/// as fast when quick. glide: how much of the way to the wished speed, and of a look, is still to go after a second, 0 for none.
+@derive(Copy)
+pub struct Drift { pub at: V3, pub turn: f32, pub tilt: f32, pub speed: f32, pub boost: f32, pub glide: f32, priv wish: V3, priv going: V3, priv spin: f32, priv lift: f32 }
+
+pub fn Drift.new(at: V3, speed: f32) -> Drift {
+    Drift { at, turn: 0.0, tilt: 0.0, speed, boost: 4.0, glide: 0.02, wish: v3(0.0, 0.0, 0.0), going: v3(0.0, 0.0, 0.0), spin: 0.0, lift: 0.0 }
+}
+
+/// Short of straight up and down, where turning would mean nothing.
+priv const STEEPEST: f32 = 1.55
+
+/// A movement of the pointer, in radians. It goes on gliding by itself.
+pub fn Drift.look(mut d: Drift, turn: f32, tilt: f32) {
+    d.spin += turn
+    d.lift += tilt
+}
+
+/// What the keys hold now, each from -1 to 1; it lasts until the next call. ahead is along the line of sight, right is level, up is straight up.
+pub fn Drift.steer(mut d: Drift, ahead: f32, right: f32, up: f32, quick: bool) {
+    let w = v3(right, up, ahead)
+    let size = w.size()
+    // two keys at once are no faster than one
+    let w1 = if size > 1.0 { w.mul(1.0 / size) } else { w }
+    d.wish = if quick { w1.mul(d.boost) } else { w1 }
+}
+
+/// Which way it looks.
+pub fn Drift.ahead(d: Drift) -> V3 {
+    let (s, c) = std.f32.sin_cos(d.turn)
+    let (u, f) = std.f32.sin_cos(d.tilt)
+    v3(s * f, 0.0 - u, c * f)
+}
+
+/// One picture further: flies on and puts the camera in its place. Nearly the same path whatever the frame rate.
+pub fn Drift.step(mut d: Drift, dt: f32, mut c: Camera) {
+    let left = if d.glide > 0.0 { std.f32.pow(d.glide, dt) } else { 0.0 }
+    let share = 1.0 - left
+    let turn = d.turn
+    let tilt = d.tilt
+    d.turn += d.spin * share
+    d.tilt = std.f32.clamp(d.tilt + d.lift * share, 0.0 - STEEPEST, STEEPEST)
+    d.spin *= left
+    d.lift *= left
+    // the speed closes on the wished one; `far` is how far that takes it in this time, worked out whole and not in steps
+    let aim = d.wish.mul(d.speed)
+    let off = d.going.sub(aim)
+    let lag = if d.glide > 0.0 && d.glide < 1.0 { share / (0.0 - std.f32.ln(d.glide)) } else if d.glide >= 1.0 { dt } else { 0.0 }
+    let far = aim.mul(dt).add(off.mul(lag))
+    d.going = aim.add(off.mul(left))
+    // headed half way between the looks before and after
+    let (s, k) = std.f32.sin_cos((turn + d.turn) * 0.5)
+    let (u, f) = std.f32.sin_cos((tilt + d.tilt) * 0.5)
+    let ahead = v3(s * f, 0.0 - u, k * f)
+    let right = v3(k, 0.0, 0.0 - s)
+    d.at = d.at.add(ahead.mul(far.z)).add(right.mul(far.x)).add(v3(0.0, far.y, 0.0))
+    c.ahead = d.ahead()
+    c.eye = d.at
+}

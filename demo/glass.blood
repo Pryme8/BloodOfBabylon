@@ -85,7 +85,7 @@ pub fn show(mut s: bob.Scene, file: [u8], name: str, count: u64, thin: bool, mor
     let scale = 4.0 / size
     let row = std.f32.ceil(count.to_f32().sqrt()).to_u64()
     if m.lights.len() > 0 { s.lights.room = 256 }
-    for l in m.lights { s.lights.list.push(l) }
+    for l in m.lights { s.lights.list.push(l.clone()) }
     let floor = s.crowd(s.mesh(bob.block(4000.0, 0.2, 4000.0)), s.material(bob.plain()), 1, .Still, false)
     s.crowds[floor].list.push(bob.Inst { x: 0.0, y: -0.1, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.16, b: 0.15, c: 0.14, d: if more & 2048 != 0 { 0.12 } else { 0.9 } })
     let low = m.low.y

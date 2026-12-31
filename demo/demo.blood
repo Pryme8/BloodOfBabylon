@@ -28,13 +28,17 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
 /// 14: `count` men of two armies firing at each other. 15: the same under a storm. 16: the seven moves of a jointed figure. 17: `count` such figures in a battle.
 /// 18: walls that break. 19: `count` lights at night. 20: a yard of `count` panes, glass balls, fences and leaves. 21: the same with everything else bob can do
 /// switched on, and figures of wire and of glass: does every shader still work? 22: `count` lamps with shadows over a yard, 23 the same with nobody walking, 24 without the shadows. 25: grains of every kind, and
-/// fountains of sparks until there are `count` grains.
+/// fountains of sparks until there are `count` grains. 26: shapes made of points, outlines and other shapes.
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
     let floor = s.mesh(bob.block(4000.0, 0.2, 4000.0))
     let ground = s.crowd(floor, plain, 1, .Still, false)
     put(mut s, ground, 0.0, -0.1, 0.0, [0.16, 0.14, 0.11, 0.9])
+    if kind == 26 {
+        let n = shelf(mut s, plain)
+        return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
+    }
     if kind == 19 {
         let n = darken(mut s, plain, count)
         return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
@@ -237,6 +241,13 @@ pub fn demo_model(file: [u8], name: [u8], light: [u8], light_name: [u8], count: 
         scene.lights.list.push(bob.Light { shade: 0.1, ..bob.Light.panel(bob.v3(-3.0, 1.0, 0.0), bob.v3(1.0, 0.0, 0.0), 4.0, 1.4, bob.v3(9.0, 5.0, 2.0), 14.0) })
         scene.lights.list.push(bob.Light.panel(bob.v3(3.0, 1.5, -1.0), bob.v3(-1.0, -0.2, 0.2), 0.5, 2.5, bob.v3(2.0, 5.0, 9.0), 14.0))
         scene.lights.list.push(bob.Light.sun(bob.v3(0.5, -0.4, 1.0), bob.v3(0.05, 0.10, 0.3)))
+        if more & 65536 != 0 {
+            // the strip lights only the floor, the window all but the floor
+            scene.light_group(0, 1)
+            let n = scene.lights.list.len()
+            scene.lights.list[n - 3].only = 2
+            scene.lights.list[n - 2].only = 1
+        }
     }
     scene.effects.on = more & 2 != 0
     scene.effects.bubbles = more & 6 == 6

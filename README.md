@@ -70,6 +70,10 @@ A mesh says which it is by its normals: the same on all three corners of every f
 normals at one place make a hard edge, like the rims of the tubes. `bob.smooth(corners, crease)` works normals out for shapes that come without them.
 5,000 balls of 528 triangles take about **0.39 ms** on the graphics card either way.
 
+**More shapes:** `ribbon` through rows of points, `extrude` for an outline carried along a path, with lids or closed to a ring, `sweep` for the same with a size and a turn at each point, `lathe` for a profile turned round an axis, `prism` and `dodeca`. **One shape from others:** `join(a, b)`, `cut(a, b)` for the first without the second, `common(a, b)` for what is in both, of closed shapes; for building at the start, not every frame: two balls of 960 triangles take 37 ms. A sharp bend thins what is carried along it. See `?lights=forms`.
+
+**A camera that flies:** `bob.Drift.new(at, 6.0)`, then `look` with the pointer, `steer` with the keys and `step(dt, scene.camera)` every frame; it starts and stops softly, the same at any frame rate.
+
 ## Shadows, near and far
 ![A city of plain blocks two kilometres deep, with shadows across the whole avenue](pictures/city.jpg)
 
@@ -177,6 +181,8 @@ let first = houses.stand(mut scene, bob.Inst { .. })          // `shift` moves o
 `Model` (`bob/model.blood`) reads glTF 2.0 files in one piece: shapes, nodes, materials with their pictures (PNG, JPEG, WebP), normal maps without tangents, cut-outs and glass, colours on corners, lamps. Every
 material becomes a shader of its own with its numbers written into it, and parts that share shape and material are one draw, however many copies stand. Places in pictures travel in a stream of their own that only shapes with pictures have.
 A hundred copies of a small house of 141,802 triangles, 12.6 million triangles in view, with four shadow squares: 4.1 ms on the graphics card, 2.3 of them for shadows, and 0.2 ms in Blood. Try `demo/index.html?model=your.glb`.
+
+**Materials that move:** a file's animations of colours, roughness, metal, glow and of where pictures lie (KHR_animation_pointer) play with `placed.animate(scene, "pulse", scene.time)` every frame, `""` for all in `placed.moves`: water that runs, signs that blink. Such a material sends 208 bytes in a frame in which it changes; the others are what they were. All copies move together, and characters (`Actor`) do not have this yet.
 
 `bob.Model.read_all` also reads what the file itself hides (KHR_node_visibility), for `placed.show` to bring out. A model that changes keeps every copy once in the list of each look, seen in one of them, so leave `changes` off where nothing does.
 
@@ -340,6 +346,8 @@ scene.lights.room = 256                                       // before start();
 scene.lights.list.push(bob.Light.lamp(at, colour, 5.0))       // reaches five metres
 scene.lights.list.push(bob.Light.spot(at, way, colour, 9.0, 0.5, 0.9))
 ```
+
+**Only some things:** `scene.light_group(material, 2)` before start() puts what is made of that material into group 2, and a light with `only: 1 << 2` shines on nothing else; without either everything is lit by all. Shadows, fire and `scene.sun` know no groups.
 
 The list may be as long as you like and change every frame. Blood throws out what reaches nothing in view, cuts the picture into 32 by 18 tiles and the way ahead into 64 slices, and a pixel only looks at the lights its tile and slice have in common.
 

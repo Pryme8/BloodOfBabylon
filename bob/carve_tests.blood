@@ -1,0 +1,71 @@
+namespace bob
+
+priv fn carved(c: Vec<Vertex>) -> f32 {
+    let sum: f32 = 0.0
+    for t in 0..c.len() / 3 { sum += place_of(c[t * 3]).dot(place_of(c[t * 3 + 1]).cross(place_of(c[t * 3 + 2]))) / 6.0 }
+    sum
+}
+
+priv fn shifted(from: Vec<Vertex>, x: f32, y: f32, z: f32) -> Vec<Vertex> {
+    let c = from.clone()
+    for i in 0..c.len() {
+        c[i].x += x
+        c[i].y += y
+        c[i].z += z
+    }
+    c
+}
+
+priv fn carve_facing(c: Vec<Vertex>) -> bool {
+    for i in 0..c.len() {
+        let t = i / 3 * 3
+        let f = place_of(c[t + 1]).sub(place_of(c[t])).cross(place_of(c[t + 2]).sub(place_of(c[t])))
+        let n = v3(c[i].nx, c[i].ny, c[i].nz)
+        if (n.size() - 1.0).abs() > 0.001 || f.dot(n) <= 0.0 { return false }
+    }
+    true
+}
+
+test "two boxes joined, cut and overlapped hold what they should" {
+    let a = block(2.0, 2.0, 2.0)
+    let b = shifted(block(2.0, 2.0, 2.0), 1.0, 0.5, 0.25)
+    // they share 1 by 1.5 by 1.75
+    for (c, room) in [(join(a.view_of(), b.view_of()), 13.375f32), (cut(a.view_of(), b.view_of()), 5.375), (common(a.view_of(), b.view_of()), 2.625)] {
+        assert carve_facing(c) && (carved(c) - room).abs() < 0.001
+    }
+}
+
+test "faces that lie in one plane, one box within another, and boxes apart" {
+    let a = block(2.0, 2.0, 2.0)
+    let beside = shifted(block(2.0, 2.0, 2.0), 1.0, 0.0, 0.0)
+    assert (carved(join(a.view_of(), beside.view_of())) - 12.0).abs() < 0.001
+    assert (carved(cut(a.view_of(), beside.view_of())) - 4.0).abs() < 0.001
+    assert (carved(common(a.view_of(), beside.view_of())) - 4.0).abs() < 0.001
+    let within = block(1.0, 1.0, 1.0)
+    let hollow = cut(a.view_of(), within.view_of())
+    assert carve_facing(hollow) && (carved(hollow) - 7.0).abs() < 0.001
+    assert carved(cut(within.view_of(), a.view_of())).abs() < 0.001
+    let apart = shifted(block(1.0, 1.0, 1.0), 5.0, 0.0, 0.0)
+    assert (carved(join(a.view_of(), apart.view_of())) - 9.0).abs() < 0.001
+    assert carved(common(a.view_of(), apart.view_of())).abs() < 0.001
+    assert (carved(cut(a.view_of(), apart.view_of())) - 8.0).abs() < 0.001
+}
+
+test "a hole bored through a box takes what the rod holds inside it" {
+    let a = block(2.0, 2.0, 2.0)
+    let rod = tube(0.5, 0.5, 4.0, 32)
+    let c = cut(a.view_of(), rod.view_of())
+    assert carve_facing(c) && (carved(c) - (8.0 - 4.0 * (std.f32.TAU / 32.0).sin() * 2.0)).abs() < 0.002
+    let none: Vec<Vertex> = []
+    assert cut(a.view_of(), none.view_of()).len() == a.len() && join(none.view_of(), a.view_of()).len() == a.len() && common(a.view_of(), none.view_of()).len() == 0
+}
+
+test "two balls of a thousand triangles add up" {
+    let a = ball(1.0, 32)
+    let b = shifted(ball(1.0, 32), 0.9, 0.3, 0.2)
+    let room = carved(a)
+    let both = common(a.view_of(), b.view_of())
+    assert carve_facing(both) && carved(both) > 0.5
+    assert (carved(join(a.view_of(), b.view_of())) + carved(both) - room * 2.0).abs() < 0.01
+    assert (carved(cut(a.view_of(), b.view_of())) + carved(both) - room).abs() < 0.01
+}
