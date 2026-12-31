@@ -460,7 +460,23 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         s.tied[i].sent = true
     }
     for i in 0..s.bodies.len() {
-        if s.bodies[i].sent { continue }
+        if s.bodies[i].sent {
+            // clips changed by hand
+            let done: Vec<u32> = []
+            for c in std.mem.take(mut s.bodies[i].fresh) {
+                let known = false
+                for k in done { if k == c { known = true } }
+                if known { continue }
+                done.push(c)
+                let q = s.bodies[i].clips[c.to_u64()]
+                let first = q.first.to_u64() * s.bodies[i].bones.len() * 8
+                let from = at.d
+                for k in first..first + q.frames.to_u64() * s.bodies[i].bones.len() * 8 { put(mut data, mut at, s.bodies[i].rows[k]) }
+                op(mut cmd, mut at, [1, s.row_buffer(i).to_u32(), (first * 4).to_u32(), from.to_u32(), (at.d - from).to_u32()])
+            }
+            continue
+        }
+        s.bodies[i].fresh.clear()
         let from = at.d
         for v in s.bodies[i].rows { put(mut data, mut at, v) }
         op(mut cmd, mut at, [1, s.row_buffer(i).to_u32(), 0, from.to_u32(), (at.d - from).to_u32()])

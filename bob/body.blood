@@ -16,8 +16,8 @@ pub struct Bone { parent: u64, turn: Turn, at: V3 }
 @derive(Copy)
 pub struct Clip { first: u32, frames: u32, seconds: f32, loops: bool }
 
-/// rest: every bone at rest, in the shape's own space. rows: eight numbers a bone a frame. far: how much farther out than at rest any bone gets.
-pub struct Body { bones: Vec<Bone>, rest: Vec<Pose>, clips: Vec<Clip>, rows: Vec<f32>, far: f32, sent: bool }
+/// rest: every bone at rest, in the shape's own space. rows: eight numbers a bone a frame. fresh: clips that pose() changed since the last frame. far: how much farther out than at rest any bone gets.
+pub struct Body { bones: Vec<Bone>, rest: Vec<Pose>, clips: Vec<Clip>, rows: Vec<f32>, far: f32, sent: bool, fresh: Vec<u32> }
 
 /// Which four bones a corner follows, and how much, a byte each.
 @derive(Copy)
@@ -67,7 +67,7 @@ pub fn Body.new(bones: Vec<Bone>) -> Body requires bones.len() > 0 && bones.len(
         let q = Pose { turn: bones[i].turn, at: bones[i].at }
         rest.push(if bones[i].parent < i { rest[bones[i].parent].after(q) } else { q })
     }
-    Body { bones: bones.clone(), rest, clips: [], rows: [], far: 0.0, sent: false }
+    Body { bones: bones.clone(), rest, clips: [], rows: [], far: 0.0, sent: false, fresh: [] }
 }
 
 /// Adds a move and returns its number. frames: for each frame every bone's place on its parent, bones in order.
@@ -129,6 +129,20 @@ pub fn Scene.act(mut s: Scene, kind: u64, copy: u64, clip: u32, rate: f32, blend
 pub fn Scene.act_since(mut s: Scene, kind: u64, copy: u64, clip: u32, start: f32, rate: f32, blend: f32) {
     let m = s.kinds[kind].moves[copy]
     s.kinds[kind].moves[copy] = Move { clip, start, rate, was: m.clip, was_start: m.start, was_rate: m.rate, since: s.time, blend }
+}
+
+/// Puts one bone somewhere by hand: turned by `turn` from how it is at rest, then shifted by `at`, in the shape's own space. It changes the clip for every
+/// copy that plays it, so give a copy that moves by hand a clip of one frame to itself.
+pub fn Scene.pose(mut s: Scene, body: u64, clip: u32, bone: u64, turn: Turn, at: V3) {
+    let first = (s.bodies[body].clips[clip.to_u64()].first.to_u64() * s.bodies[body].bones.len() + bone) * 8
+    let d = Turn { x: at.x * 0.5, y: at.y * 0.5, z: at.z * 0.5, w: 0.0 }.after(turn)
+    let k: u64 = 0
+    for v in [turn.x, turn.y, turn.z, turn.w, d.x, d.y, d.z, d.w] {
+        s.bodies[body].rows[first + k] = v
+        k += 1
+    }
+    let n = s.bodies[body].fresh.len()
+    if n == 0 || s.bodies[body].fresh[n - 1] != clip { s.bodies[body].fresh.push(clip) }
 }
 
 /// Where a point of the shape at rest is now in the world, if it follows this bone: a muzzle, a hand. Leaves out any fade between two clips.

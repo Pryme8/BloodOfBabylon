@@ -155,6 +155,37 @@ Every copy is in the middle of its own move, at its own speed, and fades from on
 
 See `?battle=moves` and `?battle=people`. The figures are made from nothing in `demo/people.blood`.
 
+## Hits, and walls that break
+![A wall bursting under a shell, its stones in the air, and what is left of the yard](pictures/walls.jpg)
+
+```
+targets.stand(Post { x, y, z, wide: 0.35, tall: 1.8, who: 7 })   // everyone who can be hit, once a frame
+let m = targets.first(muzzle, way, 170.0, me)                    // the first one in the line, or NOTHING
+
+let shards = shatter(solids, points)                             // cut a shape once, one chunk round each point
+let walls = Rubble.new(mut s, move shards, crowd, stone, 200, true)
+walls.wall(mut s, place)                                         // as many as you like
+let n = walls.first(muzzle, way, 170.0)                          // which wall, which chunk, how far, which way it faces
+walls.burst(mut s, at, way, 11.0, 3.6)                           // a shell lands
+walls.step(mut s, dt)
+```
+
+A wall is drawn whole, as ever, until something hurts it. Then it is swapped for the cut one, a body with a bone for each chunk, so all broken walls together are one draw and each chunk keeps its paint, with bare stone where it broke. Chunks that nothing holds up any more come down, tumble, slide off the heap and lie there. Shots fly through the holes and stop at the stones that lie about, and `height()` lets people walk over them.
+
+**Cost**, natively, on our one test machine with other programs running:
+
+| | |
+|---|---|
+| listing 40,000 people for one frame | 0.7 to 0.8 ms |
+| finding whom a shot hits among them | 0.3 microseconds |
+| finding which stone it hits among 200 walls of 180 chunks | 2 microseconds |
+| cutting a wall into 180 chunks, once | 40 ms |
+| 32,400 chunks in the air at once, a step | 2 to 2.5 ms |
+
+**Limits:** stones pile up by a map of heights and do not push each other. Walls stand upright and stay where they were put. At most 256 chunks a shape. Like all bodies, a broken wall gives no bounced light.
+
+See `?battle=walls`.
+
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the
 coarsest shape whose error looks smaller than a pixel from where the camera is. A copy that changes is drawn in both shapes for a third of a second, and
@@ -183,7 +214,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones, `?battle=walls` for walls that break), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

@@ -1,0 +1,111 @@
+/// Walls under fire: gates of plain stone, broken by shells, bolts and lances until little is left.
+namespace demo
+
+@derive(Copy)
+struct Blow { when: f32, at: bob.V3, way: bob.V3, force: f32, reach: f32 }
+pub struct Siege { on: bool, rubble: bob.Rubble, rows: u64, next: f32, small: f32, last: f32, seed: u32, due: Vec<Blow> }
+pub fn Siege.none() -> Siege { Siege { on: false, rubble: bob.Rubble.none(), rows: 0, next: 0.6, small: 0.3, last: 0.0, seed: 4711, due: [] } }
+
+fn Siege.dice(mut g: Siege) -> f32 {
+    let x = g.seed
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    g.seed = x
+    (x >> 8).to_f32() / 16_777_216.0
+}
+
+const STONE: str = r#"
+fn mottled(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let h = vec4f(dot(i, vec2f(127.1, 311.7))) + vec4f(0.0, 127.1, 311.7, 438.8); let r = fract(sin(h) * 43758.5); return mix(mix(r.x, r.y, u.x), mix(r.z, r.w, u.x), u.y); }
+fn surface(s: Spot) -> Skin {
+    let a = abs(s.ln); let q = select(select(s.lp.xy, s.lp.zy, a.x > 0.6), s.lp.xz, a.y > 0.6) + s.own.y;
+    let rough = mottled(q * 3.0) * 0.5 + mottled(q * 11.0) * 0.3 + mottled(q * 37.0) * 0.2; var c = vec3f(0.23, 0.205, 0.175) * (0.65 + 0.7 * rough); var ao = 1.0;
+    if (s.part == 0u) {
+        let row = floor(q.y / 0.5); let b = vec2f(q.x / 1.1 + 0.5 * (row % 2.0), q.y / 0.5); let e = min(min(fract(b.x), 1.0 - fract(b.x)) * 1.1, min(fract(b.y), 1.0 - fract(b.y)) * 0.5);
+        c *= 0.8 + 0.4 * fract(sin(dot(vec2f(floor(b.x), row), vec2f(12.9, 78.2))) * 43758.5); let gap = (1.0 - smoothstep(0.008, 0.022 + s.foot, e)) * saturate(1.0 - s.foot * 14.0); c *= 1.0 - 0.55 * gap; ao = 1.0 - 0.5 * gap;
+    } else { c *= vec3f(1.30, 1.24, 1.12); }
+    return Skin(c, s.ln, 0.86, 0.0, ao, 0.04, vec3f(0.0));
+}
+"#
+
+pub fn besiege(mut s: bob.Scene, count: u64) -> Siege {
+    let g = Siege.none()
+    g.on = true
+    s.battle.on = true
+    s.battle.reach = 64.0
+    for w in [bob.Weapon.shell(), bob.Weapon.rocket(), bob.Weapon.lance(), bob.Weapon.tracer()] { let _ = s.weapon(w) }
+    // dust where stones come down
+    let dust = bob.Weapon.shell()
+    dust.strength = 0.0
+    dust.flash = 0.0
+    dust.flash_reach = 0.0
+    dust.blast = 1.0
+    dust.sparks = 0.0
+    dust.smoke = 6.0
+    dust.light_reach = 0.0
+    let _ = s.weapon(dust)
+    let solids: Vec<bob.Solid> = []
+    let boxes: [(bob.V3, bob.V3); 10] = [
+        (bob.v3(-4.0, 0.0, -0.6), bob.v3(-1.2, 4.6, 0.6)), (bob.v3(1.2, 0.0, -0.6), bob.v3(4.0, 4.6, 0.6)), (bob.v3(-1.2, 3.0, -0.6), bob.v3(1.2, 4.6, 0.6))
+        (bob.v3(-4.0, 4.6, -0.8), bob.v3(4.0, 5.0, 0.8)), (bob.v3(-4.0, 5.0, -0.8), bob.v3(-3.0, 5.8, -0.3)), (bob.v3(-2.3, 5.0, -0.8), bob.v3(-1.3, 5.8, -0.3))
+        (bob.v3(-0.5, 5.0, -0.8), bob.v3(0.5, 5.8, -0.3)), (bob.v3(1.3, 5.0, -0.8), bob.v3(2.3, 5.8, -0.3)), (bob.v3(3.0, 5.0, -0.8), bob.v3(4.0, 5.8, -0.3)), (bob.v3(-4.3, 0.0, -1.0), bob.v3(-3.5, 5.2, 1.0))]
+    for (low, high) in boxes { solids.push(bob.Solid.box(low, high, 0.0, 1.0)) }
+    let points: Vec<bob.V3> = []
+    for i in 0u64..180 {
+        let k = i % 90
+        points.push(bob.v3((k % 10).to_f32() * 0.86 - 4.0 + (g.dice() - 0.5) * 0.7, (k / 10).to_f32() * 0.66 + 0.3 + (g.dice() - 0.5) * 0.5, (if i < 90 { -0.38 } else { 0.38 }) + (g.dice() - 0.5) * 0.4))
+    }
+    let stone = s.material(bob.Material { wgsl: STONE.clone(), numbers: [], pictures: [], sent: false })
+    let mesh = s.mesh(bob.skin(solids))
+    let whole = s.crowd(mesh, stone, count, false, true)
+    g.rubble = bob.Rubble.new(mut s, bob.shatter(solids, points), whole, stone, std.num.min(count, 200), true)
+    g.rubble.strong = 1.6
+    g.rows = std.num.max(1, count / 6)
+    for i in 0..count {
+        let turn = if i % 2 == 0 { 0.0f32 } else { std.f32.HALF_PI }
+        g.rubble.wall(mut s, bob.Inst { x: ((i % 6).to_f32() - 2.5) * 10.0, y: 0.0, z: (i / 6).to_f32() * 11.0 + 6.0, scale: 1.0, turn: bob.yaw(turn), a: 0.0, b: i.to_f32() * 3.7, c: 0.0, d: 0.0 })
+    }
+    s.camera = bob.Camera { eye: bob.v3(-13.0, 4.2, -14.0), ahead: bob.v3(0.42, -0.06, 1.0).unit(), fov: 0.85, near: 0.2, far: 4000.0 }
+    s.sun.reach = 30.0
+    s.shadows = 300.0
+    s.corners = 0.8
+    s.sun.from = bob.v3(-0.65, 0.42, -0.35).unit()
+    s.sun.colour = bob.v3(2.6, 2.15, 1.6)
+    s.air = bob.Air { sky: bob.v3(0.22, 0.25, 0.30), ground: bob.v3(0.10, 0.085, 0.07), low: bob.v3(0.45, 0.42, 0.37), high: bob.v3(0.18, 0.22, 0.28), thick: 0.003, exposure: 1.0 }
+    g
+}
+
+fn Siege.step(mut g: Siege, mut s: bob.Scene, t: f32) {
+    if !g.on { return }
+    let dt = std.f32.clamp(t - g.last, 0.0, 0.05)
+    g.last = t
+    for go in 0u64..2 {
+        let big = go == 0
+        if big { g.next -= dt } else { g.small -= dt }
+        if (if big { g.next } else { g.small }) > 0.0 { continue }
+        if big { g.next = 0.18 + 0.45 * g.dice() } else { g.small = 0.05 + 0.08 * g.dice() }
+        let from = bob.v3((g.dice() - 0.5) * 90.0, if big { 4.0 + 14.0 * g.dice() } else { 1.5 + 5.0 * g.dice() }, if g.dice() < 0.7 { -90.0 } else { g.rows.to_f32() * 11.0 + 90.0 })
+        // mostly the near rows, where one can see it
+        let near = g.dice()
+        near = (near * near * near * g.rows.to_f32()).floor()
+        let to = bob.v3((g.dice() - 0.5) * 56.0, 0.5 + 4.6 * g.dice(), 6.0 + near * 11.0)
+        let way = to.sub(from).unit()
+        // it stops at the first stone, or else at the ground
+        let m = g.rubble.first(from, way, 400.0)
+        let e = bob.ground(from, way, m.far)
+        if e.what != bob.NOTHING { m = e }
+        if m.what == bob.NOTHING { continue }
+        let at = from.add(way.mul(m.far))
+        let pick = g.dice()
+        let weapon: u64 = if !big { 3 } else if pick < 0.45 { 0 } else if pick < 0.88 { 1 } else { 2 }
+        let fly = s.shoot(weapon, from, at, if weapon == 0 { 0.8 } else { 1.0 })
+        let force: f32 = [11.0f32, 5.0, 9.0, 0.12][weapon]
+        let reach: f32 = [3.6f32, 1.9, 1.5, 0.2][weapon]
+        g.due.push(Blow { when: t + fly, at, way, force, reach })
+    }
+    for b in std.mem.take(mut g.due) {
+        if b.when > t { g.due.push(b) } else { let _ = g.rubble.burst(mut s, b.at, b.way, b.force, b.reach) }
+    }
+    g.rubble.step(mut s, dt)
+    for (at, half) in std.mem.take(mut g.rubble.thuds) { let _ = s.shoot(4, at.add(bob.v3(0.0, 0.4, 0.0)), at.add(bob.v3(0.0, 0.2, 0.0)), 0.6 + half * 1.5) }
+}

@@ -1,0 +1,163 @@
+/// What a shot meets first. Everyone who can be hit is an upright post, listed by the square of ground it stands on, so a shot only asks the squares
+/// it crosses: with forty thousand about it costs no more than with four hundred.
+namespace bob
+
+pub const NOTHING: u32 = 0
+pub const SOMEONE: u32 = 1
+pub const SOLID: u32 = 2
+pub const GROUND: u32 = 3
+
+/// Where a line ended. who: the number given to stand(), or which wall. piece: which chunk of it. far: how many metres along. out: the way the side
+/// that was struck faces.
+@derive(Copy)
+pub struct Met { what: u32, who: u32, piece: u32, far: f32, out: V3 }
+
+/// Squares of ground, `size` metres each. The table is 256 squares each way and then begins again; whoever asks measures anyway.
+struct Cells { size: f32, heads: Vec<u32>, next: Vec<u32>, item: Vec<u32> }
+priv const SIDE: i32 = 256
+fn Cells.new(size: f32) -> Cells { Cells { size, heads: Vec.filled(65536, NONE), next: [], item: [] } }
+fn Cells.clear(mut c: Cells) {
+    for i in 0..c.heads.len() { c.heads[i] = NONE }
+    c.next.clear()
+    c.item.clear()
+}
+@inline
+priv fn square(x: i32, z: i32) -> u64 { ((x & (SIDE - 1)) + (z & (SIDE - 1)) * SIDE).to_u64() }
+fn Cells.add(mut c: Cells, item: u32, x0: f32, z0: f32, x1: f32, z1: f32) {
+    let a = std.f32.floor(x0 / c.size).to_i32()
+    let b = std.f32.floor(x1 / c.size).to_i32()
+    for z in std.f32.floor(z0 / c.size).to_i32()..std.f32.floor(z1 / c.size).to_i32() + 1 {
+        for x in a..b + 1 {
+            let k = square(x, z)
+            c.next.push(c.heads[k])
+            c.item.push(item)
+            c.heads[k] = c.next.len().to_u32() - 1
+        }
+    }
+}
+
+/// The squares a line crosses, one after another. at: how far along it enters the one it is in.
+@derive(Copy)
+struct Walk { x: i32, z: i32, sx: i32, sz: i32, tx: f32, tz: f32, dx: f32, dz: f32, at: f32 }
+fn Walk.new(from: V3, way: V3, size: f32) -> Walk {
+    let x = std.f32.floor(from.x / size)
+    let z = std.f32.floor(from.z / size)
+    let huge: f32 = 1.0e30
+    Walk {
+        x: x.to_i32(), z: z.to_i32()
+        sx: if way.x < 0.0 { -1 } else { 1 }, sz: if way.z < 0.0 { -1 } else { 1 }
+        tx: if way.x.abs() < 1.0e-7 { huge } else { ((if way.x < 0.0 { x } else { x + 1.0 }) * size - from.x) / way.x }
+        tz: if way.z.abs() < 1.0e-7 { huge } else { ((if way.z < 0.0 { z } else { z + 1.0 }) * size - from.z) / way.z }
+        dx: if way.x.abs() < 1.0e-7 { huge } else { size / way.x.abs() }, dz: if way.z.abs() < 1.0e-7 { huge } else { size / way.z.abs() }, at: 0.0
+    }
+}
+@inline
+fn Walk.on(mut w: Walk) {
+    if w.tx < w.tz {
+        w.at = w.tx
+        w.tx += w.dx
+        w.x += w.sx
+    } else {
+        w.at = w.tz
+        w.tz += w.dz
+        w.z += w.sz
+    }
+}
+
+/// Someone who can be hit: a post standing at x, y, z, `wide` across the middle to its side and `tall`.
+@derive(Copy)
+pub struct Post { x: f32, y: f32, z: f32, wide: f32, tall: f32, who: u32 }
+pub struct Targets { cells: Cells, posts: Vec<Post> }
+/// size: of the squares, about twice as wide as the widest post is good.
+pub fn Targets.new(size: f32) -> Targets { Targets { cells: Cells.new(size), posts: [] } }
+/// Everyone stands down. Call it, then stand() for each, once a frame.
+pub fn Targets.clear(mut t: Targets) {
+    t.cells.clear()
+    t.posts.clear()
+}
+pub fn Targets.stand(mut t: Targets, p: Post) {
+    t.cells.add(t.posts.len().to_u32(), p.x - p.wide, p.z - p.wide, p.x + p.wide, p.z + p.wide)
+    t.posts.push(p)
+}
+
+/// How far along the line goes into the post, or less than 0. A line that begins inside passes, so nobody hits what he stands in.
+@inline
+fn Post.enter(p: Post, from: V3, way: V3) -> f32 {
+    let x = from.x - p.x
+    let z = from.z - p.z
+    let a = way.x * way.x + way.z * way.z
+    let c = x * x + z * z - p.wide * p.wide
+    let low: f32 = -1.0e30
+    let high: f32 = 1.0e30
+    if a < 1.0e-9 {
+        if c > 0.0 { return -1.0 }
+    } else {
+        let b = x * way.x + z * way.z
+        let d = b * b - a * c
+        if d < 0.0 { return -1.0 }
+        let r = d.sqrt()
+        low = (0.0 - b - r) / a
+        high = (r - b) / a
+    }
+    if way.y.abs() < 1.0e-7 {
+        if from.y < p.y || from.y > p.y + p.tall { return -1.0 }
+    } else {
+        let u = (p.y - from.y) / way.y
+        let v = (p.y + p.tall - from.y) / way.y
+        low = std.f32.max(low, std.f32.min(u, v))
+        high = std.f32.min(high, std.f32.max(u, v))
+    }
+    if low < 0.0 || low > high { -1.0 } else { low }
+}
+
+/// The first one on the line from `from` along `way` (one long) within `far` metres. but: someone to leave out, or NONE.
+pub fn Targets.first(t: Targets, from: V3, way: V3, far: f32, but: u32) -> Met {
+    let best = Met { what: NOTHING, who: NONE, piece: NONE, far, out: way.mul(-1.0) }
+    let w = Walk.new(from, way, t.cells.size)
+    let heads = t.cells.heads.view_of()
+    let next = t.cells.next.view_of()
+    let item = t.cells.item.view_of()
+    let posts = t.posts.view_of()
+    while w.at <= best.far {
+        let k = heads[square(w.x, w.z)]
+        while k != NONE {
+            let p = posts[item[k.to_u64()].to_u64()]
+            if p.who != but {
+                let d = p.enter(from, way)
+                if d >= 0.0 && d < best.far { best = Met { what: SOMEONE, who: p.who, piece: NONE, far: d, out: best.out } }
+            }
+            k = next[k.to_u64()]
+        }
+        w.on()
+    }
+    best
+}
+
+/// Everyone within `reach` of a place, each once, with how far off the nearest of him is.
+pub fn Targets.around(t: Targets, at: V3, reach: f32) -> Vec<(u32, f32)> {
+    let o: Vec<(u32, f32)> = []
+    let z0 = std.f32.floor((at.z - reach) / t.cells.size).to_i32()
+    let x0 = std.f32.floor((at.x - reach) / t.cells.size).to_i32()
+    for z in z0..std.f32.floor((at.z + reach) / t.cells.size).to_i32() + 1 {
+        for x in x0..std.f32.floor((at.x + reach) / t.cells.size).to_i32() + 1 {
+            let k = t.cells.heads[square(x, z)]
+            while k != NONE {
+                let p = t.posts[t.cells.item[k.to_u64()].to_u64()]
+                k = t.cells.next[k.to_u64()]
+                // the square his left near corner is in speaks for him
+                if std.num.max(x0, std.f32.floor((p.x - p.wide) / t.cells.size).to_i32()) != x || std.num.max(z0, std.f32.floor((p.z - p.wide) / t.cells.size).to_i32()) != z { continue }
+                let side = std.f32.max(0.0, v3(p.x - at.x, 0.0, p.z - at.z).size() - p.wide)
+                let up = std.f32.max(0.0, std.f32.max(p.y - at.y, at.y - p.y - p.tall))
+                let d = v3(side, up, 0.0).size()
+                if d <= reach { o.push((p.who, d)) }
+            }
+        }
+    }
+    o
+}
+
+/// Where a line meets the ground at height 0.
+pub fn ground(from: V3, way: V3, far: f32) -> Met {
+    let d = if way.y < -1.0e-6 { from.y / (0.0 - way.y) } else { far }
+    if d >= 0.0 && d < far { Met { what: GROUND, who: NONE, piece: NONE, far: d, out: v3(0.0, 1.0, 0.0) } } else { Met { what: NOTHING, who: NONE, piece: NONE, far, out: v3(0.0, 1.0, 0.0) } }
+}
