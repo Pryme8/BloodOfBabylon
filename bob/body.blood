@@ -14,7 +14,7 @@ pub struct Bone { pub parent: u64, pub turn: Turn, pub at: V3 }
 
 /// One move: a run of frames evenly spread over its seconds. One that loops ends on the frame it began with.
 @derive(Copy)
-pub struct Clip { pub first: u32, priv frames: u32, pub seconds: f32, pub loops: bool }
+pub struct Clip { pub first: u32, pub frames: u32, pub seconds: f32, pub loops: bool }
 
 /// rest: every bone at rest, in the shape's own space. rows: eight numbers a bone a frame. fresh: clips that pose() changed since the last frame. far: how much farther out than at rest any bone gets.
 pub struct Body { pub bones: Vec<Bone>, pub rest: Vec<Pose>, pub clips: Vec<Clip>, pub rows: Vec<f32>, pub far: f32, pub sent: bool, pub fresh: Vec<u32> }

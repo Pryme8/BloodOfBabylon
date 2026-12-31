@@ -79,7 +79,7 @@ pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thi
 /// bounce: size in metres of the finest cells that bounced light is worked out in, or 0 for none; choose before start(). See bounce.blood. The boxes of
 /// cells reach 32, 64, 128, 256 and 512 cells from side to side, half that in height; past them the sky's and ground's plain light takes over.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub battle: Battle, pub lights: Lights, priv bodies: Vec<Body>, pub tied: Vec<Tied> }
+pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub battle: Battle, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied> }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -163,7 +163,7 @@ pub fn Scene.material(mut s: Scene, move m: Material) -> u64 {
     s.materials.push(move m)
     s.materials.len() - 1
 }
-priv const NONE: u32 = 0xffff_ffff
+pub const NONE: u32 = 0xffff_ffff
 // adding nothing turns -0 into 0, which would otherwise count as another place
 priv fn spot_key(v: Vertex) -> str { "${(v.x + 0.0).to_bits()},${(v.y + 0.0).to_bits()},${(v.z + 0.0).to_bits()}" }
 priv fn corner_key(v: Vertex, round: bool) -> str {
