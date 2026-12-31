@@ -16,19 +16,19 @@ test "ground tells its height, its slope and where a line goes in" {
     assert (n.x + 0.0995).abs() < 0.01 && n.y > 0.99
     let from = v3(-40.0, 40.0, 80.0)
     let way = v3(0.6, -0.8, 0.0)
-    let m = l.meets(from, way, 200.0)
-    let p = from.add(way.mul(m.far))
-    assert m.what == GROUND && (p.y - l.at(p.x, p.z)).abs() < 0.02 && m.out.x < -0.05
-    assert l.meets(from, v3(0.6, 0.8, 0.0), 500.0).what == NOTHING && l.meets(from, way, 10.0).what == NOTHING
-    assert Land.flat().at(5.0, 5.0) == 0.0 && Land.flat().meets(from, v3(0.0, -1.0, 0.0), 100.0).far == 40.0
+    let m = l.meets(from, way, 200.0) ?? (0.0, v3(0.0, 0.0, 0.0))
+    let p = from.add(way.mul(m.0))
+    assert (p.y - l.at(p.x, p.z)).abs() < 0.02 && m.1.x < -0.05
+    assert l.meets(from, v3(0.6, 0.8, 0.0), 500.0) is .None && l.meets(from, way, 10.0) is .None
+    assert Land.flat().at(5.0, 5.0) == 0.0 && (Land.flat().meets(from, v3(0.0, -1.0, 0.0), 100.0) ?? (0.0, from)).0 == 40.0
 }
 
 test "a platform counts where it is higher than the ground" {
     let l = hill()
     l.deck(Deck { x0: 0.0, z0: 60.0, x1: 100.0, z1: 80.0, low: 12.0, high: 32.0 })
     assert (l.at(50.0, 70.0) - 22.0).abs() < 0.01 && (l.at(50.0, 90.0) - l.soil(50.0, 90.0)).abs() < 0.001
-    let m = l.meets(v3(50.0, 60.0, 70.0), v3(0.0, -1.0, 0.0), 100.0)
-    assert (m.far - 38.0).abs() < 0.05
+    let m = l.meets(v3(50.0, 60.0, 70.0), v3(0.0, -1.0, 0.0), 100.0) ?? (0.0, v3(0.0, 0.0, 0.0))
+    assert (m.0 - 38.0).abs() < 0.05
 }
 
 test "tiles cover the ground once, face up, and the coarse ones know how wrong they are" {

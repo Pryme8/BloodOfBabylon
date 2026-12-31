@@ -15,10 +15,10 @@ here, with an honest mark, and moves the commit above.
 ## Next, in this order
 
 1. **Morph targets, and moves mixed by part of the body.**
-2. **Particles** of any kind, on the graphics card, out of what `Battle` already does.
+2. **Particles** of any kind, on the graphics card, out of what `Effects` already does.
 3. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
 
-Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaking walls, weapon fire for tens of thousands. Lite's sound is not on its page; ours is in `bob/sound.blood`.
+Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes cut into chunks, bolts, fire and smoke by the ten thousand. Lite's sound is not on its page; ours is in `bob/sound.blood`.
 
 ## Rendering API
 
@@ -279,7 +279,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | Physics Engine | ⚡ | ⚡ | loose blocks and breaking walls; no joints |
-| Particle System | ⚡ | ⚡ | fire, smoke and sparks of `Battle` only |
+| Particle System | ⚡ | ⚡ | fire, smoke and sparks of `Effects` only |
 | Post-Processing Pipeline | ✅ | ⚡ | film, corners, glare |
 | GUI (2D / 3D UI) | — | — |  |
 | Sprites / SpriteManager | ⚡ | — |  |
@@ -288,7 +288,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, breaki
 | Level of Detail (LOD) | ⚡ | ✅ | any count of levels, without a pop |
 | Ray Casting / Picking | ✅ | ⚡ | `Scene.first`; not bodies |
 | WebXR / VR / AR | ⚡ | — |  |
-| Glow / Highlight Layer | ⚡ | ⚡ | glare, with `battle.on` |
+| Glow / Highlight Layer | ⚡ | ⚡ | glare, with `effects.on` |
 | Screen-Space Reflections | ⚡ | — |  |
 | SSAO | ✅ | ✅ | `scene.corners` |
 | Lens Flare | — | — |  |

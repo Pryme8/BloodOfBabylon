@@ -1,0 +1,332 @@
+/// Walls that break. A whole wall is drawn as any crowd; the first hit that hurts it swaps it for the cut one (bob.shatter), a body with a bone for every
+/// chunk. What nothing holds up any more comes down, tumbles, and lies where it falls.
+namespace demo
+
+priv const HOLDS: u8 = 0
+priv const SLIPS: u8 = 1
+priv const FELL: u8 = 2
+/// copy: its number among the broken ones, NONE while it is whole. left: what each chunk can still take.
+pub struct Wall { pub at: bob.Inst, pub copy: u32, pub left: Vec<f32>, pub state: Vec<u8> }
+/// A chunk on its way down, in its wall's own space. wait: seconds until it lets go.
+pub struct Loose { pub wall: u32, priv chunk: u32, pub at: bob.V3, priv vel: bob.V3, pub turn: bob.Turn, pub spin: bob.V3, pub wait: f32, pub slow: f32, pub lies: bool, priv landed: bool }
+
+/// strong: what a chunk of one cubic metre takes before it breaks out. reach: how far to the side stone holds without anything under it, metres.
+/// thuds: where chunks landed hard since the caller last emptied it, and how big they are: for dust and noise.
+pub struct Rubble { pub shards: bob.Shards, pub crowd: u64, pub kind: u64, pub body: u64, priv walls: Vec<Wall>, priv loose: Vec<Loose>, pub strong: f32, pub reach: f32, pub room: u64, pub open: u64, pub near: Cells, pub lying: Targets, pub heap: Vec<f32>, pub thuds: Vec<(bob.V3, f32)>, pub seed: u32 }
+
+priv const HEAP: i32 = 1024
+priv const HEAP_CELL: f32 = 0.5
+priv const FALLING: f32 = 9.81
+
+/// crowd: the one that draws whole walls (it must be able to move). room: how many broken ones there can be. shades: whether they throw shadows.
+pub fn Rubble.new(mut s: bob.Scene, move shards: bob.Shards, crowd: u64, material: u64, room: u64, shades: bool) -> Rubble {
+    let bones: Vec<bob.Bone> = []
+    let still: Vec<bob.Pose> = []
+    for i in 0..shards.mids.len() {
+        bones.push(bob.Bone { parent: i, turn: bob.NO_TURN, at: bob.v3(0.0, 0.0, 0.0) })
+        still.push(bob.Pose { turn: bob.NO_TURN, at: bob.v3(0.0, 0.0, 0.0) })
+    }
+    let b = bob.Body.new(bones)
+    for i in 0..room { let _ = b.clip(1.0, false, still) }
+    // chunks fly this far beyond the wall before it may be left out of the picture
+    b.far = 5.0
+    let body = s.body(move b)
+    // not by s.mesh(), which would share corners between chunks that part
+    let order: Vec<u32> = []
+    let radius: f32 = 0.0
+    for v in shards.corners {
+        order.push(order.len().to_u32())
+        radius = std.f32.max(radius, bob.v3(v.x, v.y, v.z).size())
+    }
+    s.meshes.push(bob.Mesh { verts: shards.corners.clone(), order: move order, round: false, radius, sent: false })
+    let mesh = s.meshes.len() - 1
+    s.tie(mesh, shards.ties)
+    let kind = s.figure([bob.Level { mesh, material, error: 0.0 }], body, room, shades)
+    Rubble { shards, crowd, kind, body, walls: [], loose: [], strong: 1.0, reach: 2.4, room, open: 0, near: Cells.new(16.0), lying: Targets.new(2.0), heap: Vec.filled((HEAP * HEAP).to_u64(), 0.0), thuds: [], seed: 9241 }
+}
+
+/// For a scene without any.
+pub fn Rubble.none() -> Rubble {
+    let nowhere = bob.v3(0.0, 0.0, 0.0)
+    Rubble { shards: bob.Shards { corners: [], ties: [], pieces: [], planes: [], mids: [], sizes: [], bulks: [], stands: [], links: [], low: nowhere, high: nowhere }, crowd: 0, kind: 0, body: 0, walls: [], loose: [], strong: 1.0, reach: 0.0, room: 0, open: 0, near: Cells.new(16.0), lying: Targets.new(2.0), heap: Vec.filled((HEAP * HEAP).to_u64(), 0.0), thuds: [], seed: 1 }
+}
+
+/// Puts up a wall. Walls stand upright: only turns about the upright axis.
+pub fn Rubble.wall(mut r: Rubble, mut s: bob.Scene, at: bob.Inst) {
+    s.crowds[r.crowd].list.push(at)
+    let left: Vec<f32> = []
+    for b in r.shards.bulks { left.push(r.strong * std.f32.max(0.15, b)) }
+    let l = bob.v3(1.0e9, 0.0, 1.0e9)
+    let h = bob.v3(-1.0e9, 0.0, -1.0e9)
+    for i in 0u64..4 {
+        let p = at.turn.rot(bob.v3(if i % 2 == 0 { r.shards.low.x } else { r.shards.high.x }, 0.0, if i / 2 == 0 { r.shards.low.z } else { r.shards.high.z }).mul(at.scale))
+        l = bob.v3(std.f32.min(l.x, p.x), 0.0, std.f32.min(l.z, p.z))
+        h = bob.v3(std.f32.max(h.x, p.x), 0.0, std.f32.max(h.z, p.z))
+    }
+    r.near.add(r.walls.len().to_u32(), at.x + l.x, at.z + l.z, at.x + h.x, at.z + h.z)
+    r.walls.push(Wall { at, copy: bob.NONE, left, state: Vec.filled(r.shards.mids.len(), HOLDS) })
+}
+
+priv fn into(q: bob.Inst, p: bob.V3) -> bob.V3 { q.turn.back().rot(p.sub(bob.v3(q.x, q.y, q.z))).mul(1.0 / q.scale) }
+priv fn onto(q: bob.Inst, p: bob.V3) -> bob.V3 { q.turn.rot(p.mul(q.scale)).add(bob.v3(q.x, q.y, q.z)) }
+
+/// The first stone on the line, standing or lying. For stone that lies about, `piece` is NONE and `who` its number in `loose`.
+pub fn Rubble.first(r: Rubble, from: bob.V3, way: bob.V3, far: f32) -> Met {
+    let best = r.lying.first(from, way, far, bob.NONE)
+    if best.what == SOMEONE { best.what = SOLID }
+    let w = Walk.new(from, way, r.near.size)
+    let seen: u32 = bob.NONE
+    while w.at <= best.far {
+        let k = r.near.heads[square(w.x, w.z)]
+        while k != bob.NONE {
+            let i = r.near.item[k.to_u64()]
+            k = r.near.next[k.to_u64()]
+            if i == seen { continue }
+            seen = i
+            let q = r.walls[i.to_u64()].at
+            let (d, piece, out) = enter(r.shards, r.walls[i.to_u64()].state, into(q, from), q.turn.back().rot(way), best.far / q.scale)
+            if piece != bob.NONE { best = Met { what: SOLID, who: i, piece, far: d * q.scale, out: q.turn.rot(out) } }
+        }
+        w.on()
+    }
+    best
+}
+
+/// In the shape's own space: how far along the line enters a chunk that still holds, which chunk, and which way the side it enters faces.
+priv fn enter(s: bob.Shards, state: Vec<u8>, from: bob.V3, way: bob.V3, far: f32) -> (f32, u32, bob.V3) {
+    let best = far
+    let chunk: u32 = bob.NONE
+    let out = way.mul(-1.0)
+    // the box round it all first
+    let a: f32 = 0.0
+    let b = far
+    for (o, d, l, h) in [(from.x, way.x, s.low.x, s.high.x), (from.y, way.y, s.low.y, s.high.y), (from.z, way.z, s.low.z, s.high.z)] {
+        if d.abs() < 1.0e-7 {
+            if o < l || o > h { return (best, chunk, out) }
+            continue
+        }
+        let u = (l - o) / d
+        let v = (h - o) / d
+        a = std.f32.max(a, std.f32.min(u, v))
+        b = std.f32.min(b, std.f32.max(u, v))
+    }
+    if a > b { return (best, chunk, out) }
+    let planes = s.planes.view_of()
+    let held = state.view_of()
+    for p in s.pieces.view_of() {
+        if held[p.chunk.to_u64()] != HOLDS { continue }
+        let m = p.mid.sub(from)
+        let t = m.dot(way)
+        if t < 0.0 - p.reach || t - p.reach > best || m.dot(m) - t * t > p.reach * p.reach { continue }
+        let near: f32 = -1.0e9
+        let end = best
+        let side: u64 = 0
+        for i in p.first.to_u64()..(p.first + p.count).to_u64() {
+            let q = planes[i]
+            let n = bob.v3(q[0], q[1], q[2])
+            let e = n.dot(way)
+            let d = q[3] - n.dot(from)
+            if e.abs() < 1.0e-7 {
+                if d < 0.0 { end = -1.0e9 }
+            } else if e < 0.0 {
+                if d / e > near {
+                    near = d / e
+                    side = i
+                }
+            } else { end = std.f32.min(end, d / e) }
+        }
+        if near >= 0.0 && near < end {
+            best = near
+            chunk = p.chunk
+            out = bob.v3(planes[side][0], planes[side][1], planes[side][2])
+        }
+    }
+    (best, chunk, out)
+}
+
+priv fn Rubble.dice(mut r: Rubble) -> f32 {
+    let x = r.seed
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    r.seed = x
+    (x >> 8).to_f32() / 16_777_216.0
+}
+
+/// A hit at `at`, coming along `way`: `force` at the spot, falling to nothing at `reach` metres. Returns how many chunks it broke out.
+pub fn Rubble.hit(mut r: Rubble, mut s: bob.Scene, wall: u64, at: bob.V3, way: bob.V3, force: f32, reach: f32) -> u64 {
+    let q = r.walls[wall].at
+    let p = into(q, at)
+    let w = q.turn.back().rot(way)
+    let many = r.shards.mids.len()
+    let out: u64 = 0
+    for i in 0..many {
+        if r.walls[wall].state[i] != HOLDS || r.shards.bulks[i] <= 0.0 { continue }
+        let off = r.shards.mids[i].sub(p)
+        let share = 1.0 - std.f32.max(0.0, off.size() - r.shards.sizes[i] * 0.6) * q.scale / std.f32.max(reach, 0.01)
+        if share <= 0.0 { continue }
+        r.walls[wall].left[i] -= force * share
+        if r.walls[wall].left[i] > 0.0 { continue }
+        if !r.open_up(mut s, wall) { return out }
+        // what is struck jumps back out of the hole and along with the blow; heavier stone jumps less
+        let push = std.f32.min(9.0, 2.0 + 3.0 * (force * share / (r.strong * std.f32.max(0.15, r.shards.bulks[i]))).sqrt())
+        let away = off.add(bob.v3(0.0, 0.25, 0.0)).mul(1.0 / std.f32.max(0.2, off.size()))
+        let vel = away.mul(push * (0.35 + 0.4 * r.dice())).add(w.mul(push * (r.dice() * 0.9 - 0.35))).add(bob.v3(0.0, push * 0.3 * r.dice(), 0.0))
+        r.let_go(wall, i, vel, 0.0)
+        out += 1
+    }
+    if out > 0 { r.sag(wall) }
+    out
+}
+
+/// Something goes off at `at`: every wall within reach is hit, with the middle of the blow there.
+pub fn Rubble.burst(mut r: Rubble, mut s: bob.Scene, at: bob.V3, way: bob.V3, force: f32, reach: f32) -> u64 {
+    let near: Vec<u32> = []
+    let size = r.near.size
+    for z in std.f32.floor((at.z - reach) / size).to_i32()..std.f32.floor((at.z + reach) / size).to_i32() + 1 {
+        for x in std.f32.floor((at.x - reach) / size).to_i32()..std.f32.floor((at.x + reach) / size).to_i32() + 1 {
+            let k = r.near.heads[square(x, z)]
+            while k != bob.NONE {
+                let i = r.near.item[k.to_u64()]
+                k = r.near.next[k.to_u64()]
+                let known = false
+                for n in near { if n == i { known = true } }
+                if !known { near.push(i) }
+            }
+        }
+    }
+    let out: u64 = 0
+    for i in near { out += r.hit(mut s, i.to_u64(), at, way, force, reach) }
+    out
+}
+
+priv fn Rubble.open_up(mut r: Rubble, mut s: bob.Scene, wall: u64) -> bool {
+    if r.walls[wall].copy != bob.NONE { return true }
+    if r.open >= r.room { return false }
+    let k = s.place(r.kind, r.walls[wall].at)
+    s.act_since(r.kind, k, k.to_u32(), 0.0, 1.0, 0.0)
+    s.crowds[r.crowd].list[wall].scale = 0.0
+    r.walls[wall].copy = k.to_u32()
+    r.open += 1
+    true
+}
+priv fn Rubble.let_go(mut r: Rubble, wall: u64, chunk: u64, vel: bob.V3, wait: f32) {
+    r.walls[wall].state[chunk] = if wait > 0.0 { SLIPS } else { FELL }
+    let spin = bob.v3(r.dice() - 0.5, r.dice() - 0.5, r.dice() - 0.5).mul(2.0 + vel.size() * 1.1)
+    r.loose.push(Loose { wall: wall.to_u32(), chunk: chunk.to_u32(), at: r.shards.mids[chunk], vel, turn: bob.NO_TURN, spin, wait, slow: 0.0, lies: false, landed: false })
+}
+
+/// Which chunks still have something to rest on: from the ground up it costs nothing, to the side it costs its length, and `reach` is all there is.
+fn Rubble.held(r: Rubble, wall: u64) -> Vec<bool> {
+    let many = r.shards.mids.len()
+    let cost: Vec<f32> = Vec.filled(many, 1.0e9)
+    let todo: Vec<u64> = []
+    for i in 0..many { if r.walls[wall].state[i] == HOLDS && r.shards.stands[i] {
+        cost[i] = 0.0
+        todo.push(i)
+    } }
+    let k: u64 = 0
+    while k < todo.len() {
+        let i = todo[k]
+        k += 1
+        for l in r.shards.links[i] {
+            let j = l.to_u64()
+            if r.walls[wall].state[j] != HOLDS { continue }
+            let d = r.shards.mids[j].sub(r.shards.mids[i])
+            let side = bob.v3(d.x, 0.0, d.z).size()
+            let c = cost[i] + (if d.y > side * 0.8 { 0.0 } else if d.y < 0.0 { side - d.y } else { side })
+            if c <= r.reach && c < cost[j] - 0.001 {
+                cost[j] = c
+                todo.push(j)
+            }
+        }
+    }
+    let o: Vec<bool> = []
+    for c in cost { o.push(c < 1.0e8) }
+    o
+}
+priv fn Rubble.sag(mut r: Rubble, wall: u64) {
+    let held = r.held(wall)
+    for i in 0..held.len() {
+        if r.walls[wall].state[i] != HOLDS || held[i] || r.shards.bulks[i] <= 0.0 { continue }
+        // the lowest let go first
+        let wait = 0.06 + 0.07 * r.shards.mids[i].y + 0.25 * r.dice()
+        r.let_go(wall, i, bob.v3(0.0, 0.0, 0.0), wait)
+    }
+}
+
+@inline
+priv fn heap_at(p: bob.V3) -> u64 { ((std.f32.floor(p.x / HEAP_CELL).to_i32() & (HEAP - 1)) + (std.f32.floor(p.z / HEAP_CELL).to_i32() & (HEAP - 1)) * HEAP).to_u64() }
+/// How high rubble lies at a place, so that people can walk over it.
+pub fn Rubble.height(r: Rubble, x: f32, z: f32) -> f32 { r.heap[heap_at(bob.v3(x, 0.0, z))] }
+
+/// Moves what is falling. Call it once a frame.
+pub fn Rubble.step(mut r: Rubble, mut s: bob.Scene, dt: f32) {
+    if dt <= 0.0 { return }
+    for i in 0..r.loose.len() {
+        let l = r.loose[i]
+        if l.lies { continue }
+        let wall = l.wall.to_u64()
+        let chunk = l.chunk.to_u64()
+        if l.wait > 0.0 {
+            l.wait -= dt
+            if l.wait <= 0.0 { r.walls[wall].state[chunk] = FELL }
+            r.loose[i] = l
+            continue
+        }
+        let q = r.walls[wall].at
+        l.vel.y -= FALLING * dt / q.scale
+        l.at = l.at.add(l.vel.mul(dt))
+        let rate = l.spin.size()
+        if rate > 0.01 { l.turn = bob.about(l.spin.mul(1.0 / rate), rate * dt).after(l.turn) }
+        let world = onto(q, l.at)
+        // it rests on about half its width: chunks are blocky, not balls
+        let half = std.f32.min(r.shards.sizes[chunk], 0.62 * std.f32.pow(r.shards.bulks[chunk], 0.333_3)) * q.scale
+        let floor = r.heap[heap_at(world)]
+        if world.y - half < floor && l.vel.y <= 0.0 {
+            if floor > 0.3 && world.y - floor < 0.0 && l.vel.x * l.vel.x + l.vel.z * l.vel.z > 0.2 {
+                // against the side of the heap
+                l.vel.x *= -0.2
+                l.vel.z *= -0.2
+            }
+            if !l.landed && l.vel.y < -3.0 {
+                r.thuds.push((bob.v3(world.x, floor, world.z), half))
+                l.landed = true
+            }
+            l.at.y += (floor + half - world.y) / q.scale * std.f32.min(1.0, dt * 30.0)
+            l.vel.y = if l.vel.y < -1.2 { l.vel.y * -0.22 } else { 0.0 }
+            let rub = std.f32.max(0.0, 1.0 - 7.0 * dt)
+            l.vel.x *= rub
+            l.vel.z *= rub
+            l.spin = l.spin.mul(std.f32.max(0.0, 1.0 - 9.0 * dt))
+            // down the side of the heap, if it lies on one
+            let e: f32 = 0.75
+            let slope = bob.v3(r.height(world.x + e, world.z) - r.height(world.x - e, world.z), 0.0, r.height(world.x, world.z + e) - r.height(world.x, world.z - e)).mul(0.5 / e)
+            let steep = slope.size()
+            if steep > 0.3 { l.vel = l.vel.sub(q.turn.back().rot(slope).mul(std.f32.min(1.0, 1.0 / steep) * 14.0 * dt)) }
+            l.slow = if l.vel.size() < 0.25 && steep < 0.6 { l.slow + dt } else { l.slow + dt * 0.08 }
+            if l.slow > 0.25 {
+                l.lies = true
+                r.lying.stand(Post { x: world.x, y: floor, z: world.z, wide: half * 0.9, tall: half * 1.8, who: i.to_u32() })
+                let n = (half / HEAP_CELL).to_i32()
+                for dz in 0 - n..n + 1 { for dx in 0 - n..n + 1 {
+                    let k = heap_at(bob.v3(world.x + dx.to_f32() * HEAP_CELL, 0.0, world.z + dz.to_f32() * HEAP_CELL))
+                    r.heap[k] = std.f32.max(r.heap[k], floor + half * 1.1)
+                } }
+            }
+        }
+        s.pose(r.body, r.walls[wall].copy, chunk, l.turn, l.at.sub(l.turn.rot(r.shards.mids[chunk])))
+        r.loose[i] = move l
+    }
+}
+
+/// Chunks in the air right now: where, how fast in metres a second and half how wide, for whoever stands below.
+pub fn Rubble.falling(r: Rubble) -> Vec<(bob.V3, bob.V3, f32)> {
+    let o: Vec<(bob.V3, bob.V3, f32)> = []
+    for l in r.loose {
+        if l.lies || l.wait > 0.0 || l.vel.y > -2.5 { continue }
+        let q = r.walls[l.wall.to_u64()].at
+        o.push((onto(q, l.at), q.turn.rot(l.vel).mul(q.scale), r.shards.sizes[l.chunk.to_u64()] * q.scale))
+    }
+    o
+}

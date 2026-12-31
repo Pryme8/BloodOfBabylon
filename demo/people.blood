@@ -346,9 +346,9 @@ fn raise(mut s: bob.Scene, count: u64, fights: bool, how: bob.Cover) -> People {
     let body = s.body(moves())
     p.kind = s.figure(levels, body, count, true)
     if fights {
-        s.battle.on = true
-        s.battle.room = 131072
-        p.guns = [s.weapon(bob.Weapon.laser()), s.weapon(bob.Weapon.tracer()), s.weapon(bob.Weapon.rocket())]
+        s.effects.on = true
+        s.effects.room = 131072
+        p.guns = [s.effect(laser()), s.effect(tracer()), s.effect(rocket())]
     }
     for i in 0..count {
         let side: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
@@ -381,7 +381,7 @@ fn live(mut p: People, mut s: bob.Scene, t: f32) {
             let from = s.point_on(p.kind, i, GUN, bob.v3(0.0, 1.265, 0.90))
             let far = p.dice() < 0.25
             let to = bob.v3(if far { 0.0 - from.x } else { from.x - q.side * (18.0 + 60.0 * p.dice()) }, if p.dice() < 0.6 { 0.05 } else { 0.4 + 1.2 * p.dice() }, from.z + (p.dice() - 0.5) * 30.0)
-            let _ = s.shoot(if p.dice() < 0.015 { p.guns[2] } else if q.side < 0.0 { p.guns[0] } else { p.guns[1] }, from, to, 1.0)
+            let _ = s.play(if p.dice() < 0.015 { p.guns[2] } else if q.side < 0.0 { p.guns[0] } else { p.guns[1] }, from, to, 1.0)
             q.shot += 1.6
         }
         if t >= q.until {

@@ -7,7 +7,7 @@ namespace bob
 pub struct Found { pub crowd: u64, pub copy: u64, pub face: u64, pub far: f32, pub at: V3, pub out: V3 }
 
 /// The first face seen from its front, or from either side where its material shows both, within `far` metres along `way`, which must be one metre long. Things with levels are asked at their finest. Moving
-/// bodies are left out: `Targets` knows them.
+/// bodies are left out.
 pub fn Scene.first(s: Scene, from: V3, way: V3, far: f32) -> Option<Found> {
     let best = Found { crowd: 0, copy: 0, face: 0, far, at: from, out: way }
     let any = false

@@ -89,7 +89,7 @@ priv fn Lights.look(mut l: Lights, cam: Camera, wide: f32) {
 }
 
 /// Where the two buffers of this file are: after all others.
-priv fn light_place(s: Scene) -> u32 { s.battle_start().buffer + (if s.battle.on { if s.battle.shields { 8u32 } else { 7 } } else { 0 }) }
+priv fn light_place(s: Scene) -> u32 { s.effect_start().buffer + (if s.effects.on { if s.effects.bubbles { 8u32 } else { 7 } } else { 0 }) }
 
 /// Sends the lights in view and the grid that says which of them touch what.
 pub fn Scene.light_step(mut s: Scene, wide: f32, mut cmd: [u32], mut data: [f32], mut at: Cursor) {

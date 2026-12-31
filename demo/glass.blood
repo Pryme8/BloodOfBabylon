@@ -59,11 +59,11 @@ priv fn crowd_in(mut s: bob.Scene) {
     s.bounce = 0.25
     s.shadows = 200.0
     s.weather.on = true
-    s.battle.on = true
+    s.effects.on = true
     s.lights.room = 64
     s.lights.shadows = 6
     s.lights.list.push(bob.Light { shade: 0.1, ..bob.Light.lamp(bob.v3(0.0, 1.6, 6.0), bob.v3(6.0, 3.0, 1.0), 8.0) })
-    let _ = s.weapon(bob.Weapon.tracer())
+    let _ = s.effect(tracer())
     let ball = [bob.ball(0.5, 24), bob.ball(0.5, 10)]
     let fine = s.mesh(ball[0])
     let coarse = s.mesh(ball[1])

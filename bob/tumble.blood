@@ -1,5 +1,5 @@
 /// Loose heavy things: boxes that fly, strike the ground at y = 0 with whichever corners come first, roll and come to rest on a side. They do not feel each
-/// other. For a wreck's plates, a fallen arm, a thrown barrel; walls have rubble.blood.
+/// other. For crates, barrels and planks.
 namespace bob
 
 /// half: from its middle to each side. knock: how hard it struck the ground since you last set it to 0, metres a second. still: seconds it has hardly moved.

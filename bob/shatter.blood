@@ -1,0 +1,205 @@
+/// A shape made of plain solids, cut once into chunks. Tied to a body (body.blood) with a bone for every chunk, all broken copies are one draw and every
+/// chunk keeps the paint it had. What makes them break, and how they fall, is up to the program: see demo/rubble.blood.
+namespace bob
+
+/// One flat side: its corners in order, the way it faces, and the part and id its corners carry. A part below 0 is never drawn: a joint between solids.
+pub struct Face { pub corners: Vec<V3>, pub out: V3, pub part: f32, pub id: f32 }
+/// Anything without a dent, closed all round. inside: the part of the sides where it breaks.
+pub struct Solid { pub faces: Vec<Face>, pub inside: f32 }
+
+/// A piece is what one chunk got of one solid.
+@derive(Copy)
+pub struct Piece { pub chunk: u32, pub first: u32, pub count: u32, pub mid: V3, pub reach: f32, pub low: V3, pub high: V3 }
+/// planes: for each piece the planes round it. mids, sizes, bulks: the middle of each chunk, half its width, and its cubic metres. links: chunks that touch. stands: whether a chunk
+/// reaches the bottom.
+pub struct Shards { pub corners: Vec<Vertex>, pub ties: Vec<Tie>, pub pieces: Vec<Piece>, pub planes: Vec<[f32; 4]>, pub mids: Vec<V3>, pub sizes: Vec<f32>, pub bulks: Vec<f32>, pub stands: Vec<bool>, pub links: Vec<Vec<u32>>, pub low: V3, pub high: V3 }
+
+/// What is left where n . p <= d.
+priv fn Solid.cut(s: Solid, n: V3, d: f32) -> Solid {
+    let faces: Vec<Face> = []
+    let rim: Vec<V3> = []
+    for f in s.faces {
+        let o: Vec<V3> = []
+        let many = f.corners.len()
+        for i in 0..many {
+            let a = f.corners[i]
+            let b = f.corners[(i + 1) % many]
+            let u = n.dot(a) - d
+            let v = n.dot(b) - d
+            if u <= 0.0 { o.push(a) }
+            if (u < 0.0 && v > 0.0) || (u > 0.0 && v < 0.0) {
+                let m = a.add(b.sub(a).mul(u / (u - v)))
+                o.push(m)
+                add_new(mut rim, m)
+            } else if u == 0.0 { add_new(mut rim, a) }
+        }
+        if o.len() >= 3 { faces.push(Face { corners: move o, out: f.out, part: f.part, id: f.id }) }
+    }
+    if faces.len() > 0 && rim.len() >= 3 { faces.push(Face { corners: around(rim, n), out: n, part: s.inside, id: -1.0 }) }
+    Solid { faces, inside: s.inside }
+}
+priv fn add_new(mut l: Vec<V3>, p: V3) {
+    for q in l { if q.sub(p).size() < 0.000_2 { return } }
+    l.push(p)
+}
+/// Corners of a flat dentless side put in order, so that they run the same way round as those of every other side.
+priv fn around(l: Vec<V3>, n: V3) -> Vec<V3> {
+    let mid = v3(0.0, 0.0, 0.0)
+    for p in l { mid = mid.add(p.mul(1.0 / l.len().to_f32())) }
+    let x = n.cross(if n.y.abs() < 0.9 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }).unit()
+    let y = n.cross(x)
+    let o: Vec<V3> = []
+    let angles: Vec<f32> = []
+    for p in l {
+        let q = p.sub(mid)
+        let a = std.f32.atan2(q.dot(y), q.dot(x))
+        let i = o.len()
+        o.push(p)
+        angles.push(a)
+        while i > 0 && angles[i - 1] > a {
+            o[i] = o[i - 1]
+            angles[i] = angles[i - 1]
+            i -= 1
+        }
+        o[i] = p
+        angles[i] = a
+    }
+    o
+}
+
+/// A box, for shapes that have no solids of their own yet.
+pub fn Solid.box(low: V3, high: V3, part: f32, inside: f32) -> Solid {
+    let faces: Vec<Face> = []
+    let c = low.add(high).mul(0.5)
+    let h = high.sub(low).mul(0.5)
+    for i in 0u64..6 {
+        let s: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let n = if i / 2 == 0 { v3(s, 0.0, 0.0) } else if i / 2 == 1 { v3(0.0, s, 0.0) } else { v3(0.0, 0.0, s) }
+        let l: Vec<V3> = []
+        for k in 0u64..4 {
+            let a: f32 = if k % 2 == 0 { -1.0 } else { 1.0 }
+            let b: f32 = if k / 2 == 0 { -1.0 } else { 1.0 }
+            let q = if i / 2 == 0 { v3(s, a, b) } else if i / 2 == 1 { v3(a, s, b) } else { v3(a, b, s) }
+            l.push(c.add(v3(q.x * h.x, q.y * h.y, q.z * h.z)))
+        }
+        faces.push(Face { corners: around(l, n), out: n, part, id: i.to_f32() })
+    }
+    Solid { faces, inside }
+}
+
+/// The whole shape of some solids, as Scene.mesh() takes it.
+pub fn skin(solids: Vec<Solid>) -> Vec<Vertex> {
+    let o: Vec<Vertex> = []
+    for s in solids { for f in s.faces {
+        if f.part < 0.0 { continue }
+        for k in 1..f.corners.len() - 1 { for p in [f.corners[0], f.corners[k], f.corners[k + 1]] { o.push(Vertex { x: p.x, y: p.y, z: p.z, part: f.part, nx: f.out.x, ny: f.out.y, nz: f.out.z, id: f.id }) } }
+    } }
+    o
+}
+
+/// Cuts the solids into one chunk round each of the points: every spot goes with the point nearest to it. At most 256 points.
+pub fn shatter(solids: Vec<Solid>, points: Vec<V3>) -> Shards requires points.len() > 0 && points.len() <= 256 {
+    let many = points.len()
+    let huge: f32 = 1.0e9
+    let o = Shards { corners: [], ties: [], pieces: [], planes: [], mids: Vec.filled(many, v3(0.0, 0.0, 0.0)), sizes: Vec.filled(many, 0.0), bulks: Vec.filled(many, 0.0), stands: Vec.filled(many, false), links: [], low: v3(huge, huge, huge), high: v3(0.0 - huge, 0.0 - huge, 0.0 - huge) }
+    for s in solids {
+        let mid = v3(0.0, 0.0, 0.0)
+        let n: f32 = 0.0
+        for f in s.faces { for p in f.corners {
+            mid = mid.add(p)
+            n += 1.0
+        } }
+        mid = mid.mul(1.0 / n)
+        let far: f32 = 0.0
+        for f in s.faces { for p in f.corners { far = std.f32.max(far, p.sub(mid).size()) } }
+        for i in 0..many {
+            let mine = Solid { faces: [], inside: s.inside }
+            let whole = true
+            let empty = for j in 0..many {
+                if i == j { continue }
+                let way = points[j].sub(points[i])
+                let u = way.unit()
+                let d = u.dot(points[i].add(points[j]).mul(0.5))
+                let side = u.dot(mid) - d
+                if side > far {
+                    break true
+                }
+                if side < 0.0 - far { continue }
+                mine = if whole { s.cut(u, d) } else { mine.cut(u, d) }
+                whole = false
+                if mine.faces.len() < 4 {
+                    break true
+                }
+            } else { false }
+            if !empty { o.add(if whole { s } else { mine }, i.to_u32()) }
+        }
+    }
+    for i in 0..many { if o.bulks[i] > 0.0 { o.mids[i] = o.mids[i].mul(1.0 / o.bulks[i]) } }
+    for p in o.pieces {
+        let c = p.chunk.to_u64()
+        o.sizes[c] = std.f32.max(o.sizes[c], p.mid.sub(o.mids[c]).size() + p.reach)
+        o.low = v3(std.f32.min(o.low.x, p.low.x), std.f32.min(o.low.y, p.low.y), std.f32.min(o.low.z, p.low.z))
+        o.high = v3(std.f32.max(o.high.x, p.high.x), std.f32.max(o.high.y, p.high.y), std.f32.max(o.high.z, p.high.z))
+    }
+    for i in 0..many { o.links.push([]) }
+    for i in 0..o.pieces.len() {
+        let a = o.pieces[i]
+        if a.low.y < o.low.y + 0.1 { o.stands[a.chunk.to_u64()] = true }
+        for k in i + 1..o.pieces.len() {
+            let b = o.pieces[k]
+            let e: f32 = 0.02
+            if a.chunk == b.chunk || a.low.x > b.high.x + e || b.low.x > a.high.x + e || a.low.y > b.high.y + e || b.low.y > a.high.y + e || a.low.z > b.high.z + e || b.low.z > a.high.z + e { continue }
+            let known = false
+            for l in o.links[a.chunk.to_u64()] { if l == b.chunk { known = true } }
+            if known { continue }
+            o.links[a.chunk.to_u64()].push(b.chunk)
+            o.links[b.chunk.to_u64()].push(a.chunk)
+        }
+    }
+    o
+}
+
+priv fn Shards.add(mut o: Shards, s: Solid, chunk: u32) {
+    let huge: f32 = 1.0e9
+    let low = v3(huge, huge, huge)
+    let high = v3(0.0 - huge, 0.0 - huge, 0.0 - huge)
+    let first = o.planes.len().to_u32()
+    let mid = v3(0.0, 0.0, 0.0)
+    let n: f32 = 0.0
+    for f in s.faces { for p in f.corners {
+        low = v3(std.f32.min(low.x, p.x), std.f32.min(low.y, p.y), std.f32.min(low.z, p.z))
+        high = v3(std.f32.max(high.x, p.x), std.f32.max(high.y, p.y), std.f32.max(high.z, p.z))
+        mid = mid.add(p)
+        n += 1.0
+    } }
+    mid = mid.mul(1.0 / n)
+    let reach: f32 = 0.0
+    let bulk: f32 = 0.0
+    for f in s.faces {
+        let d = f.out.dot(f.corners[0])
+        let known = false
+        for k in first.to_u64()..o.planes.len() {
+            let q = o.planes[k]
+            if q[0] * f.out.x + q[1] * f.out.y + q[2] * f.out.z > 0.999_9 && (q[3] - d).abs() < 0.001 { known = true }
+        }
+        if !known { o.planes.push([f.out.x, f.out.y, f.out.z, d]) }
+        for p in f.corners { reach = std.f32.max(reach, p.sub(mid).size()) }
+        for k in 1..f.corners.len() - 1 {
+            let a = f.corners[0]
+            let b = f.corners[k]
+            let c = f.corners[k + 1]
+            let wide = b.sub(a).cross(c.sub(a))
+            bulk += (wide.dot(a.sub(mid)) / 6.0).abs()
+            if f.part < 0.0 || wide.size() < 1.0e-6 { continue }
+            for p in if wide.dot(f.out) > 0.0 { [a, b, c] } else { [a, c, b] } {
+                o.corners.push(Vertex { x: p.x, y: p.y, z: p.z, part: f.part, nx: f.out.x, ny: f.out.y, nz: f.out.z, id: f.id })
+                o.ties.push(tie([chunk, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]))
+            }
+        }
+    }
+    if bulk < 1.0e-6 { bulk = 1.0e-6 }
+    let c = chunk.to_u64()
+    o.mids[c] = o.mids[c].add(mid.mul(bulk))
+    o.bulks[c] += bulk
+    o.pieces.push(Piece { chunk, first, count: o.planes.len().to_u32() - first, mid, reach, low, high })
+}

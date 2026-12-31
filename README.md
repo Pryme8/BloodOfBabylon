@@ -15,7 +15,7 @@ morph targets, and much else Babylon.js has had for years. [PARITY.md](PARITY.md
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
 - `web/bob.js` is a small player. It makes what Blood asks for and plays back the list of commands Blood writes each frame.
-- `demo/` shows flat and smooth shapes side by side, and a field of balls with levels of detail.
+- `demo/` holds the scenes on this page, and whatever they need that is not drawing: who shoots at whom, what a shot hits, how a wall falls. The engine only draws.
 - `parity/` tells when Babylon Lite has moved and [PARITY.md](PARITY.md) has not: `bash parity.sh ../Babylon-Lite`.
 - `race/` draws one scene with this engine and the same scene with Babylon.js and Babylon Lite, and times them all.
 
@@ -113,38 +113,37 @@ From the ground the work is spread over 16 frames, and what you see fades from t
 
 What it does not do yet: rain does not wet the ground or make puddles, wind and tornadoes do not move or break anything, and fine patterns can show in dust near the horizon.
 
-## Weapon fire for tens of thousands
-![40,000 block soldiers firing under a storm, the same from the ground, the same by day, and a beam, a plasma shot and rockets hitting a block](pictures/battle.jpg)
+## Bolts, fire, smoke and light by the ten thousand
+![A demo: 40,000 blocks firing under a storm, the same from the ground, the same by day, and a beam, a ball of light and rockets reaching a block](pictures/battle.jpg)
 
-```
-scene.battle.on = true
-let gun = scene.weapon(bob.Weapon.laser())
-let seconds = scene.shoot(gun, from, to, 1.0)
+```blood
+scene.effects.on = true                                       // before start()
+let spark = scene.effect(bob.Effect { strength: 7.0, long: 9.0, thick: 0.03, blast: 0.3, sparks: 7.0, light_reach: 3.0, speed: 430.0 })
+let seconds = scene.play(spark, from, to, 1.0)
 ```
 
-A shot is one record of 48 bytes, written once; `shoot` returns how long it takes to land. From then on the graphics card works out from the time alone what every shot looks like: flash, bolt, trail, sparks, fire, smoke and light. A weapon is a row of numbers: `laser`, `tracer`, `shell`, `plasma`, `lance` and `rocket` are there to start from.
+An effect is a flash where it begins, a bolt that flies and a burst where it ends; leave out what you don't want, and it is only smoke, only dust or only a flash. One that is played is a record of 48 bytes, written once; `play` returns how long it takes to arrive. From then on the graphics card works out from the time alone what each looks like: flash, bolt, trail, sparks, fire, smoke and light. `demo/weapons.blood` has six to look at.
 
 - **Light.** Every flash, bolt and blast lights the ground, walls and smoke round it. The lights are drawn from above into two maps, a fine one round the camera and a wide one, that also hold where each light is and how high it hangs. A surface reads the maps, not a list, so it does not matter to it how many lights there are.
 - **Smoke and fire** are drawn at half size, without sorting, and laid back with edges kept.
-- **Glare** round everything bright comes with it, `battle.glare` says how much.
-- **When nobody fires** all of it but the glare stops.
+- **Glare** round everything bright comes with it, `effects.glare` says how much.
+- **When nothing plays** all of it but the glare stops.
 
-**Cost:** 40,000 blocks firing 13,600 shots a second (about 16,600 bolts and sparks, 9,900 puffs of smoke and 12,200 lights in one frame) add about 0.5 ms to a frame at 1920 x 1080, by the clock, on our one test machine. Five times the fire adds 1.2 to 2 ms. Blood's own part, choosing who fires at what, is about 0.1 ms.
+**Cost:** 40,000 blocks firing 13,600 shots a second (about 16,600 bolts and sparks, 9,900 puffs of smoke and 12,200 lights in one frame) add about 0.5 ms to a frame at 1920 x 1080, by the clock, on our one test machine. Five times as many add 1.2 to 2 ms. The demo's own part in Blood, choosing who fires at what, is about 0.1 ms.
 
-**Limits:** light goes through walls, since the maps are seen from above. Where lamps hang above each other a surface gets their mean height. Smoke always lies over bolts, also over those in front of it. Shots hit where they are told to: finding what stands in the way is up to the program.
+**Limits:** light goes through walls, since the maps are seen from above. Where lamps hang above each other a surface gets their mean height. Smoke always lies over bolts, also over those in front of it. Effects end where they are told to: finding what stands in the way is up to the program.
 
 See `?battle=plain` and `?battle=storm`.
 
-### Bubbles of force
+### Bubbles that glow
 
-```
-s.battle.shields = true                                   // before start()
-s.battle.domes.push(Dome.new(at, 20.0, 40.0, v3(0.25, 0.55, 1.0)))
-let far = s.battle.domes[0].enter(from, way)              // how far a shot flies before it meets the skin, or less than 0
-s.battle.domes[0].hit(place, s.time, 6.0)                 // a flare there, and waves that run out over it
+```blood
+s.effects.bubbles = true                                      // before start()
+s.effects.domes.push(bob.Dome.new(at, 20.0, 40.0, bob.v3(0.25, 0.55, 1.0)))
+s.effects.domes[0].ripple(place, s.time, 6.0)                 // a flare there, and waves that run out over it
 ```
 
-Hardly there until something strikes it. `colour`, `rim` and `flash` can change every frame, at most 16 show, and each remembers its last eight hits. A shot that starts inside goes out freely. All of them are one draw. No demo of their own yet.
+Hardly there until something touches it. `colour`, `rim` and `flash` can change every frame, at most 16 show, and each remembers its last eight ripples. All of them are one draw. No demo of their own yet.
 
 ## Crowds on bones
 ![Seven moves of a jointed figure, and 40,000 of them fighting, seen close up, from above and over a shoulder](pictures/people.jpg)
@@ -154,16 +153,16 @@ let body = s.body(move moves)                 // bones, and every move worked ou
 s.tie(mesh, ties)                             // which bones each corner follows
 let men = s.figure(levels, body, 40000, true) // like kind(), with levels of detail
 s.act(men, 7, RUNS, 1.0, 0.3)                 // number 7 breaks into a run over 0.3 seconds
-let muzzle = s.point_on(men, 7, GUN, tip)     // where a point on a bone is right now
+let hand = s.point_on(men, 7, HAND, tip)      // where a point on a bone is right now
 ```
 
-Every copy is in the middle of its own move, at its own speed, and fades from one move into the next. The moves lie on the graphics card as rows of frames; a copy only says which frame it is at, 16 bytes. Corners go by dual quaternions, so a bent elbow keeps its thickness. Shadows and the light of shots follow the bent shape, and a material still sees the shape at rest, so paint stays where it was put.
+Every copy is in the middle of its own move, at its own speed, and fades from one move into the next. The moves lie on the graphics card as rows of frames; a copy only says which frame it is at, 16 bytes. Corners go by dual quaternions, so a bent elbow keeps its thickness. Shadows and the light of effects follow the bent shape, and a material still sees the shape at rest, so paint stays where it was put.
 
 **From a file.** `Gltf.read` takes a glTF file in one piece (`.glb`) and gives the bones, the ties and the moves. Moves may come from other files with the same bone names, and one that loops is kept in place and tells its speed over the ground.
 
-**Cost:** 40,000 figures that each decide for themselves, move, shoot and fall, 10,000 of them in view at 1920 x 1080: 3 to 4 ms in Blood, 1.2 to 1.7 ms playing the commands back, and about 1.3 ms on the graphics card by its own timers. With 10,000 figures it is 0.9, 0.5 and 0.5 ms. All on our one test machine, with other programs running.
+**Cost:** in the demo, 40,000 figures that each decide for themselves, move, shoot and fall, 10,000 of them in view at 1920 x 1080: 3 to 4 ms in Blood, 1.2 to 1.7 ms playing the commands back, and about 1.3 ms on the graphics card by its own timers. With 10,000 figures it is 0.9, 0.5 and 0.5 ms. All on our one test machine, with other programs running.
 
-**Limits:** bones turn and shift but do not stretch, 256 at most. Moves are not mixed by body part, so nobody reloads while running unless there is a move for it. Bounced light reaches the figures but they give none. Feet do not feel for uneven ground.
+**Limits:** bones turn and shift but do not stretch, 256 at most. Moves are not mixed by body part, so nobody waves while running unless there is a move for it. Bounced light reaches the figures but they give none. Feet do not feel for uneven ground.
 
 See `?battle=moves` and `?battle=people`. The figures are made from nothing in `demo/people.blood`.
 
@@ -190,7 +189,7 @@ scene.around.turn = 1.2                                       // also `bright`, 
 
 `Around` (`bob/around.blood`) lights a scene from a picture of its surroundings: Babylon's `.env` files or `.hdr` panoramas. Surfaces are lit by it from every side and mirror it as sharply as they are smooth, the sky shows it, haze and smoke take
 its colour, and bounced light starts from it. Its numbers are written into the shaders. With a carbon wheel across the view the graphics card takes 0.13 ms with it and without it; its timer has steps of 0.07 ms. A panorama is blurred on the graphics card
-while the page loads. Try `demo/index.html?model=your.glb&light=your.env`; `&more=1` adds bounced light, 2 a battle's programs, 4 its shields.
+while the page loads. Try `demo/index.html?model=your.glb&light=your.env`; `&more=1` adds bounced light, 2 the effects, 4 their bubbles.
 
 **Limits:** one picture for the whole scene, fixed at start(). It throws no shadows: set `scene.sun` for those. A simulated sky goes before it.
 
@@ -240,43 +239,22 @@ See `?lights=night&n=4000`, `?lights=dark`, `?lights=still` and `?lights=bare`.
 
 ## Looking round, and what lies under the pointer
 
-`Orbit` (`bob/orbit.blood`) goes round a place: `drag`, `zoom`, `pan`, `fit` to a ball, and `step` puts the camera there, along the same path at any frame rate. `scene.first(eye, camera.through(x, y, wide), far)` gives the first face under a place in the picture: which copy, which triangle, how far. Among the 4,000 things of the scene above that takes 25 microseconds. It does not see moving bodies; `Targets` does.
+`Orbit` (`bob/orbit.blood`) goes round a place: `drag`, `zoom`, `pan`, `fit` to a ball, and `step` puts the camera there, along the same path at any frame rate. `scene.first(eye, camera.through(x, y, wide), far)` gives the first face under a place in the picture: which copy, which triangle, how far. Among the 4,000 things of the scene above that takes 25 microseconds. It does not see moving bodies.
 
-## Hits, and walls that break
-![A wall bursting under a shell, its stones in the air, and what is left of the yard](pictures/walls.jpg)
+## Shapes cut into chunks
+![A demo: a wall bursting, its stones in the air, and what is left of the yard](pictures/walls.jpg)
 
-```
-targets.stand(Post { x, y, z, wide: 0.35, tall: 1.8, who: 7 })   // everyone who can be hit, once a frame
-let m = targets.first(muzzle, way, 170.0, me)                    // the first one in the line, or NOTHING
-
-let shards = shatter(solids, points)                             // cut a shape once, one chunk round each point
-let walls = Rubble.new(mut s, move shards, crowd, stone, 200, true)
-walls.wall(mut s, place)                                         // as many as you like
-let n = walls.first(muzzle, way, 170.0)                          // which wall, which chunk, how far, which way it faces
-walls.burst(mut s, at, way, 11.0, 3.6)                           // a shell lands
-walls.step(mut s, dt)
+```blood
+let shards = bob.shatter(solids, points)                      // cut a shape once, one chunk round each point
 ```
 
-A wall is drawn whole, as ever, until something hurts it. Then it is swapped for the cut one, a body with a bone for each chunk, so all broken walls together are one draw and each chunk keeps its paint, with bare stone where it broke. Chunks that nothing holds up any more come down, tumble, slide off the heap and lie there. Shots fly through the holes and stop at the stones that lie about, and `height()` lets people walk over them.
+`shatter` (`bob/shatter.blood`) cuts a shape made of plain solids into chunks, with an inside where it broke, and says which chunks touch and which stand on the ground. Tied to a body with a bone for each chunk, all broken copies together are one draw and each chunk keeps its paint. Cutting a wall into 180 chunks takes 40 ms, once. At most 256 chunks a shape.
 
-**Cost**, natively, on our one test machine with other programs running:
-
-| | |
-|---|---|
-| listing 40,000 people for one frame | 0.7 to 0.8 ms |
-| finding whom a shot hits among them | 0.3 microseconds |
-| finding which stone it hits among 200 walls of 180 chunks | 2 microseconds |
-| cutting a wall into 180 chunks, once | 40 ms |
-| 32,400 chunks in the air at once, a step | 2 to 2.5 ms |
-
-**Limits:** stones pile up by a map of heights and do not push each other. Walls stand upright and stay where they were put. At most 256 chunks a shape. Like all bodies, a broken wall gives no bounced light.
-
-See `?battle=walls`.
-
+What makes them break and how they fall is not the engine's business. `demo/rubble.blood` shows one way, with stones that let go when nothing holds them and pile up, and `demo/strike.blood` finds what a shot meets first: see `?battle=walls`.
 
 ## Loose heavy things
 
-`Block` (`bob/tumble.blood`) is a box that flies, strikes the ground corner first, rolls and comes to rest on a side; at rest it costs nothing. `block.step(dt, spring, grip)`, then draw anything with `block.at` and `block.turn`; `block.knock` says how hard it struck, for dust and noise. Blocks do not feel each other, and the ground is flat at y = 0. `Gltf.apart` reads a file of separate pieces, each a bone of its own, so a whole wreck's worth of them is one figure.
+`Block` (`bob/tumble.blood`) is a box that flies, strikes the ground corner first, rolls and comes to rest on a side; at rest it costs nothing. `block.step(dt, spring, grip)`, then draw anything with `block.at` and `block.turn`; `block.knock` says how hard it struck, for dust and noise. Blocks do not feel each other, and the ground is flat at y = 0. `Gltf.apart` reads a file of separate pieces, each a bone of its own, so all of them together are one figure.
 
 ## Sound
 
@@ -305,7 +283,7 @@ let (first, many) = land.lay(mut s, paint, 64, [1, 4])          // tiles of 64 b
 land.deck(bob.Deck { x0: -95.0, z0: 0.0, x1: 195.0, z1: 60.0, low: 22.0, high: 75.0 })
 let y = land.at(x, z)                                           // how high one stands there
 let n = land.up(x, z, 6.0)                                      // which way the ground faces, over six metres
-let hit = land.meets(from, way, 500.0)                          // where a line goes into it
+let hit = land.meets(from, way, 500.0)                          // how far a line gets before it goes in, and the way the ground faces there
 ```
 
 - **What you stand on is what you see.** `at` gives the height of the very triangles the finest tiles draw.

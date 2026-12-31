@@ -376,8 +376,8 @@ pub fn Scene.dark_base(s: Scene) -> Start {
     let soft: u32 = if s.corners > 0.0 { 3 } else { 0 }
     let bounce: u32 = if s.bounce > 0.0 { 1 } else { 0 }
     let close: u32 = if s.weather.on && s.weather.close { 4 } else { 0 }
-    let war: u32 = if s.battle.on { 12 } else { 0 }
-    Start { pipe: h[0] + own, group: h[1] + own * (s.square_count().to_u32() + 1), buffer: light_place(s) + 2, screen: 4 + soft + bounce + close + war, volume: 0 }
+    let effects: u32 = if s.effects.on { 12 } else { 0 }
+    Start { pipe: h[0] + own, group: h[1] + own * (s.square_count().to_u32() + 1), buffer: light_place(s) + 2, screen: 4 + soft + bounce + close + effects, volume: 0 }
 }
 
 priv fn dark_buffers(s: Scene) -> str {

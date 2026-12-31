@@ -101,8 +101,8 @@ test "no word of Blood strays into the shaders" {
     s.corners = 0.5
     s.bounce = 0.25
     s.weather.on = true
-    s.battle.on = true
-    s.battle.shields = true
+    s.effects.on = true
+    s.effects.bubbles = true
     let _ = s.crowd(s.mesh(cube()), s.material(plain()), 1, .Moving, true)
     let text = s.start().to_str() ?? ""
     assert text.len() > 10000

@@ -1,0 +1,45 @@
+namespace demo
+
+priv fn wall_shards() -> bob.Shards {
+    let points: Vec<bob.V3> = []
+    for i in 0u64..24 { points.push(bob.v3((i % 6).to_f32() - 2.5 + 0.13 * (i % 5).to_f32(), (i / 6).to_f32() + 0.4 + 0.07 * (i % 7).to_f32(), 0.05 * (i % 3).to_f32())) }
+    bob.shatter([bob.Solid.box(bob.v3(-3.0, 0.0, -0.5), bob.v3(3.0, 4.0, 0.5), 0.0, 5.0)], points)
+}
+priv fn stand() -> (bob.Scene, Rubble) {
+    let s = bob.Scene.new()
+    let m = s.material(bob.Material { wgsl: "", numbers: [], pictures: [], sent: false })
+    let box_ = s.mesh(bob.block(6.0, 4.0, 1.0))
+    let crowd = s.crowd(box_, m, 4, .Moving, true)
+    let r = Rubble.new(mut s, wall_shards(), crowd, m, 2, true)
+    r.wall(mut s, bob.Inst { x: 10.0, y: 0.0, z: 0.0, scale: 1.0, turn: bob.yaw(std.f32.HALF_PI), a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
+    (s, r)
+}
+
+test "a shot stops at the wall, and goes through the hole it made" {
+    let (s, r) = stand()
+    let m = r.first(bob.v3(0.0, 1.5, 0.3), bob.v3(1.0, 0.0, 0.0), 50.0)
+    assert(m.what == SOLID && (m.far - 9.5).abs() < 0.001 && m.out.x < -0.99)
+    for i in 0..r.held(0).len() { assert(r.held(0)[i]) }
+    let n = r.hit(mut s, 0, bob.v3(9.5, 1.5, 0.3), bob.v3(1.0, 0.0, 0.0), 3.0, 1.0)
+    assert(n >= 1 && r.walls[0].copy == 0 && s.crowds[0].list[0].scale == 0.0)
+    assert(r.first(bob.v3(0.0, 1.5, 0.3), bob.v3(1.0, 0.0, 0.0), 50.0).what == NOTHING)
+    // the far end of it still stands
+    assert(r.first(bob.v3(0.0, 0.5, -2.7), bob.v3(1.0, 0.0, 0.0), 50.0).what == SOLID)
+}
+
+test "a wall whose foot is gone comes down and lies in a heap" {
+    let (s, r) = stand()
+    for z in 0u64..7 { let _ = r.hit(mut s, 0, bob.v3(9.5, 0.4, z.to_f32() - 3.0), bob.v3(1.0, 0.0, 0.0), 9.0, 1.2) }
+    for i in 0u64..900 { r.step(mut s, 1.0 / 60.0) }
+    let lie: u64 = 0
+    for l in r.loose {
+        if l.lies { lie += 1 }
+        assert(l.at.y > 0.0 && l.at.y < 2.2)
+    }
+    assert(r.loose.len() == 24 && lie == 24)
+    assert(r.first(bob.v3(0.0, 3.5, 0.3), bob.v3(1.0, 0.0, 0.0), 50.0).what == NOTHING)
+    let high: f32 = 0.0
+    for z in 0u64..12 { high = std.f32.max(high, r.height(10.0, z.to_f32() * 0.5 - 3.0)) }
+    assert(high > 0.5)
+    assert(r.falling().len() == 0 && r.thuds.len() > 4)
+}

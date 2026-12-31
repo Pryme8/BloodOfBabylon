@@ -52,17 +52,19 @@ pub fn Land.at(l: Land, x: f32, z: f32) -> f32 {
     }
     h
 }
-/// Which way the ground faces there, seen over `span` metres: a boot asks for little, a building for much.
+/// Which way the ground faces there, seen over `span` metres: a foot asks for little, a building for much.
 pub fn Land.up(l: Land, x: f32, z: f32, span: f32) -> V3 {
     if l.wide == 0 && l.decks.len() == 0 { return v3(0.0, 1.0, 0.0) }
     let e = span * 0.5
     v3(l.at(x - e, z) - l.at(x + e, z), span, l.at(x, z - e) - l.at(x, z + e)).unit()
 }
-/// Where a line goes into the ground.
-pub fn Land.meets(l: Land, from: V3, way: V3, far: f32) -> Met {
-    let none = Met { what: NOTHING, who: NONE, piece: NONE, far, out: way.mul(-1.0) }
-    if l.wide == 0 && l.decks.len() == 0 { return ground(from, way, far) }
-    if from.y > l.top && way.y >= 0.0 { return none }
+/// Where a line goes into the ground: how many metres along, and the way the ground faces there.
+pub fn Land.meets(l: Land, from: V3, way: V3, far: f32) -> Option<(f32, V3)> {
+    if l.wide == 0 && l.decks.len() == 0 {
+        let d = if way.y < -1.0e-6 { from.y / (0.0 - way.y) } else { far }
+        return if d >= 0.0 && d < far { .Some((d, v3(0.0, 1.0, 0.0))) } else { .None }
+    }
+    if from.y > l.top && way.y >= 0.0 { return .None }
     // nothing to ask for before it comes down to the highest place
     let a = if from.y > l.top { (from.y - l.top) / (0.0 - way.y) } else { 0.0 }
     let pace = l.step * 0.5
@@ -70,7 +72,7 @@ pub fn Land.meets(l: Land, from: V3, way: V3, far: f32) -> Met {
         let b = std.f32.min(far, a + pace)
         let p = from.add(way.mul(b))
         if p.y > l.at(p.x, p.z) {
-            if p.y > l.top && way.y >= 0.0 { return none }
+            if p.y > l.top && way.y >= 0.0 { return .None }
             a = b
             continue
         }
@@ -82,9 +84,9 @@ pub fn Land.meets(l: Land, from: V3, way: V3, far: f32) -> Met {
             if q.y > l.at(q.x, q.z) { low = m } else { high = m }
         }
         let q = from.add(way.mul(high))
-        return Met { what: GROUND, who: NONE, piece: NONE, far: high, out: l.up(q.x, q.z, 1.0) }
+        return .Some((high, l.up(q.x, q.z, 1.0)))
     }
-    none
+    .None
 }
 
 /// Puts the ground into the scene as tiles of `cells` by `cells`, each a kind of its own with the levels `skips` names: [1, 4] is every height near by and

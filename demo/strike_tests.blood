@@ -1,0 +1,33 @@
+namespace demo
+
+test "a line finds the first of many, and only those in its way" {
+    let t = Targets.new(4.0)
+    let seed: u32 = 5
+    let l: Vec<Post> = []
+    for i in 0u32..4000 {
+        seed = (seed * 75 + 74) % 65537
+        let x = seed.to_f32() / 65537.0 * 400.0 - 200.0
+        seed = (seed * 75 + 74) % 65537
+        l.push(Post { x, y: 0.0, z: seed.to_f32() / 65537.0 * 400.0 - 200.0, wide: 0.35, tall: 1.8, who: i })
+    }
+    for p in l { t.stand(p) }
+    for k in 0u64..200 {
+        let a = k.to_f32() * 0.0314
+        let way = bob.v3(std.f32.cos(a), 0.002, std.f32.sin(a))
+        let m = t.first(bob.v3(3.0, 1.2, -7.0), way, 260.0, 17)
+        let best: f32 = 260.0
+        let who = bob.NONE
+        for p in l {
+            let d = p.enter(bob.v3(3.0, 1.2, -7.0), way)
+            if p.who != 17 && d >= 0.0 && d < best {
+                best = d
+                who = p.who
+            }
+        }
+        assert(m.who == who)
+    }
+    let near = t.around(bob.v3(20.0, 1.0, 30.0), 12.0)
+    let count: u64 = 0
+    for p in l { if bob.v3(p.x - 20.0, 0.0, p.z - 30.0).size() - 0.35 <= 12.0 { count += 1 } }
+    assert(near.len() == count && count > 5)
+}

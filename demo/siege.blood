@@ -3,8 +3,8 @@ namespace demo
 
 @derive(Copy)
 struct Blow { when: f32, at: bob.V3, way: bob.V3, force: f32, reach: f32 }
-pub struct Siege { on: bool, rubble: bob.Rubble, rows: u64, next: f32, small: f32, last: f32, seed: u32, due: Vec<Blow> }
-pub fn Siege.none() -> Siege { Siege { on: false, rubble: bob.Rubble.none(), rows: 0, next: 0.6, small: 0.3, last: 0.0, seed: 4711, due: [] } }
+pub struct Siege { on: bool, rubble: Rubble, rows: u64, next: f32, small: f32, last: f32, seed: u32, due: Vec<Blow> }
+pub fn Siege.none() -> Siege { Siege { on: false, rubble: Rubble.none(), rows: 0, next: 0.6, small: 0.3, last: 0.0, seed: 4711, due: [] } }
 
 fn Siege.dice(mut g: Siege) -> f32 {
     let x = g.seed
@@ -31,11 +31,11 @@ fn surface(s: Spot) -> Skin {
 pub fn besiege(mut s: bob.Scene, count: u64) -> Siege {
     let g = Siege.none()
     g.on = true
-    s.battle.on = true
-    s.battle.reach = 64.0
-    for w in [bob.Weapon.shell(), bob.Weapon.rocket(), bob.Weapon.lance(), bob.Weapon.tracer()] { let _ = s.weapon(w.clone()) }
+    s.effects.on = true
+    s.effects.reach = 64.0
+    for w in [shell(), rocket(), lance(), tracer()] { let _ = s.effect(w.clone()) }
     // dust where stones come down
-    let dust = bob.Weapon.shell()
+    let dust = shell()
     dust.strength = 0.0
     dust.flash = 0.0
     dust.flash_reach = 0.0
@@ -43,7 +43,7 @@ pub fn besiege(mut s: bob.Scene, count: u64) -> Siege {
     dust.sparks = 0.0
     dust.smoke = 6.0
     dust.light_reach = 0.0
-    let _ = s.weapon(dust)
+    let _ = s.effect(dust)
     let solids: Vec<bob.Solid> = []
     let boxes: [(bob.V3, bob.V3); 10] = [
         (bob.v3(-4.0, 0.0, -0.6), bob.v3(-1.2, 4.6, 0.6)), (bob.v3(1.2, 0.0, -0.6), bob.v3(4.0, 4.6, 0.6)), (bob.v3(-1.2, 3.0, -0.6), bob.v3(1.2, 4.6, 0.6))
@@ -58,7 +58,7 @@ pub fn besiege(mut s: bob.Scene, count: u64) -> Siege {
     let stone = s.material(bob.Material { wgsl: STONE.clone(), numbers: [], pictures: [], sent: false })
     let mesh = s.mesh(bob.skin(solids))
     let whole = s.crowd(mesh, stone, count, .Moving, true)
-    g.rubble = bob.Rubble.new(mut s, bob.shatter(solids, points), whole, stone, std.num.min(count, 200), true)
+    g.rubble = Rubble.new(mut s, bob.shatter(solids, points), whole, stone, std.num.min(count, 200), true)
     g.rubble.strong = 1.6
     g.rows = std.num.max(1, count / 6)
     for i in 0..count {
@@ -92,13 +92,13 @@ fn Siege.step(mut g: Siege, mut s: bob.Scene, t: f32) {
         let way = to.sub(from).unit()
         // it stops at the first stone, or else at the ground
         let m = g.rubble.first(from, way, 400.0)
-        let e = bob.ground(from, way, m.far)
-        if e.what != bob.NOTHING { m = e }
-        if m.what == bob.NOTHING { continue }
+        let e = ground(from, way, m.far)
+        if e.what != NOTHING { m = e }
+        if m.what == NOTHING { continue }
         let at = from.add(way.mul(m.far))
         let pick = g.dice()
         let weapon: u64 = if !big { 3 } else if pick < 0.45 { 0 } else if pick < 0.88 { 1 } else { 2 }
-        let fly = s.shoot(weapon, from, at, if weapon == 0 { 0.8 } else { 1.0 })
+        let fly = s.play(weapon, from, at, if weapon == 0 { 0.8 } else { 1.0 })
         let force: f32 = [11.0f32, 5.0, 9.0, 0.12][weapon]
         let reach: f32 = [3.6f32, 1.9, 1.5, 0.2][weapon]
         g.due.push(Blow { when: t + fly, at, way, force, reach })
@@ -107,5 +107,5 @@ fn Siege.step(mut g: Siege, mut s: bob.Scene, t: f32) {
         if b.when > t { g.due.push(b) } else { let _ = g.rubble.burst(mut s, b.at, b.way, b.force, b.reach) }
     }
     g.rubble.step(mut s, dt)
-    for (at, half) in std.mem.take(mut g.rubble.thuds) { let _ = s.shoot(4, at.add(bob.v3(0.0, 0.4, 0.0)), at.add(bob.v3(0.0, 0.2, 0.0)), 0.6 + half * 1.5) }
+    for (at, half) in std.mem.take(mut g.rubble.thuds) { let _ = s.play(4, at.add(bob.v3(0.0, 0.4, 0.0)), at.add(bob.v3(0.0, 0.2, 0.0)), 0.6 + half * 1.5) }
 }

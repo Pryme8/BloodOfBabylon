@@ -1,0 +1,9 @@
+/// How six weapons look, as effects of the engine.
+namespace demo
+
+pub fn laser() -> bob.Effect { bob.Effect { colour: bob.v3(1.0, 0.10, 0.035), strength: 7.0, long: 9.0, thick: 0.032, flash: 0.26, flash_reach: 3.2, blast: 0.28, sparks: 7.0, smoke: 0.0, light_reach: 3.2, wobble: 0.0, trail: 0.0, beam: 0.0, heat: 0.45, speed: 430.0, arc: 0.0 } }
+pub fn tracer() -> bob.Effect { bob.Effect { colour: bob.v3(1.0, 0.50, 0.09), strength: 4.5, long: 2.8, thick: 0.036, flash: 0.5, flash_reach: 4.0, blast: 0.34, sparks: 6.0, smoke: 0.4, light_reach: 2.6, wobble: 0.0, trail: 0.0, beam: 0.0, heat: 0.9, speed: 300.0, arc: 0.0 } }
+pub fn shell() -> bob.Effect { bob.Effect { colour: bob.v3(1.0, 0.5, 0.2), strength: 13.0, long: 9.0, thick: 0.32, flash: 6.5, flash_reach: 48.0, blast: 9.0, sparks: 50.0, smoke: 9.0, light_reach: 60.0, wobble: 0.0, trail: 0.0, beam: 0.0, heat: 1.0, speed: 330.0, arc: 0.05 } }
+pub fn plasma() -> bob.Effect { bob.Effect { colour: bob.v3(0.10, 0.42, 1.0), strength: 18.0, long: 3.0, thick: 0.8, flash: 4.0, flash_reach: 32.0, blast: 6.5, sparks: 34.0, smoke: 4.0, light_reach: 50.0, wobble: 0.0, trail: 0.0, beam: 0.0, heat: 0.06, speed: 140.0, arc: 0.02 } }
+pub fn lance() -> bob.Effect { bob.Effect { colour: bob.v3(1.0, 0.12, 0.03), strength: 20.0, long: 0.0, thick: 0.34, flash: 4.5, flash_reach: 42.0, blast: 6.0, sparks: 40.0, smoke: 6.0, light_reach: 46.0, wobble: 0.0, trail: 0.0, beam: 0.55, heat: 0.8, speed: 0.0, arc: 0.0 } }
+pub fn rocket() -> bob.Effect { bob.Effect { colour: bob.v3(1.0, 0.40, 0.09), strength: 11.0, long: 2.2, thick: 0.13, flash: 1.0, flash_reach: 6.5, blast: 2.7, sparks: 22.0, smoke: 4.0, light_reach: 20.0, wobble: 1.5, trail: 2.4, beam: 0.0, heat: 1.0, speed: 95.0, arc: 0.05 } }

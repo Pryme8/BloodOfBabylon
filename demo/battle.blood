@@ -20,9 +20,9 @@ fn muster(mut s: bob.Scene, plain: u64, count: u64) -> Field {
     let f = Field.none()
     let man = s.mesh(bob.block(0.5, 1.75, 0.34))
     let block = s.mesh(bob.block(0.55, 1.0, 0.4))
-    s.battle.on = true
-    s.battle.room = 131072
-    f.weapons = [s.weapon(bob.Weapon.laser()), s.weapon(bob.Weapon.tracer()), s.weapon(bob.Weapon.shell()), s.weapon(bob.Weapon.plasma()), s.weapon(bob.Weapon.lance()), s.weapon(bob.Weapon.rocket())]
+    s.effects.on = true
+    s.effects.room = 131072
+    f.weapons = [s.effect(laser()), s.effect(tracer()), s.effect(shell()), s.effect(plasma()), s.effect(lance()), s.effect(rocket())]
     // men stand in companies, a crowd each, so that those out of view are not drawn
     let crowds: Vec<u64> = []
     for _ in 0u64..52 { crowds.push(s.crowd(man, plain, count / 26 + 64, .Still, true)) }
@@ -62,7 +62,7 @@ fn fight(mut f: Field, mut s: bob.Scene, t: f32) {
         let x = if far { 0.0 - m[0] } else { 0.0 - m[0] * (0.15 + 0.5 * f.dice()) - m[2] * (24.0 + 30.0 * f.dice()) }
         let to = bob.v3(x, if f.dice() < 0.55 { 0.05 } else { 0.6 + f.dice() }, m[1] + (f.dice() - 0.5) * 110.0)
         let heavy = f.dice() < 0.02
-        let _ = s.shoot_ago(f.weapons[if heavy { 5 } else if m[2] < 0.0 { 0 } else { 1 }], bob.v3(m[0] - m[2] * 0.7, 1.3, m[1]), to, 1.0, f.dice() * dt)
+        let _ = s.play_ago(f.weapons[if heavy { 5 } else if m[2] < 0.0 { 0 } else { 1 }], bob.v3(m[0] - m[2] * 0.7, 1.3, m[1]), to, 1.0, f.dice() * dt)
     }
     for i in 0..f.giants.len() {
         f.giants[i][3] -= dt * f.rate
@@ -73,8 +73,8 @@ fn fight(mut f: Field, mut s: bob.Scene, t: f32) {
         let from = bob.v3(g[0] - side * g[2] * 0.3, g[2] * 0.86, g[1])
         let to = bob.v3(0.0 - side * (35.0 + f.dice() * 190.0), 0.2, g[1] + (f.dice() - 0.5) * 260.0)
         if kind == 3 {
-            for _ in 0u64..8 { let _ = s.shoot(f.weapons[5], from.add(bob.v3(0.0, f.dice() * 2.0, f.dice() * 3.0)), to.add(bob.v3((f.dice() - 0.5) * 24.0, 0.0, (f.dice() - 0.5) * 24.0)), 1.6) }
-        } else { let _ = s.shoot(f.weapons[2 + kind], from, to, g[2] / 26.0) }
+            for _ in 0u64..8 { let _ = s.play(f.weapons[5], from.add(bob.v3(0.0, f.dice() * 2.0, f.dice() * 3.0)), to.add(bob.v3((f.dice() - 0.5) * 24.0, 0.0, (f.dice() - 0.5) * 24.0)), 1.6) }
+        } else { let _ = s.play(f.weapons[2 + kind], from, to, g[2] / 26.0) }
         f.giants[i][3] = 1.2 + 1.6 * f.dice()
     }
 }

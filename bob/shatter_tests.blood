@@ -1,0 +1,26 @@
+namespace bob
+
+priv fn wall_shards() -> Shards {
+    let points: Vec<V3> = []
+    for i in 0u64..24 { points.push(v3((i % 6).to_f32() - 2.5 + 0.13 * (i % 5).to_f32(), (i / 6).to_f32() + 0.4 + 0.07 * (i % 7).to_f32(), 0.05 * (i % 3).to_f32())) }
+    shatter([Solid.box(v3(-3.0, 0.0, -0.5), v3(3.0, 4.0, 0.5), 0.0, 5.0)], points)
+}
+
+test "cutting a wall loses no stone" {
+    let s = wall_shards()
+    let all: f32 = 0.0
+    for b in s.bulks { all += b }
+    assert((all - 24.0).abs() < 0.01)
+    assert(s.pieces.len() == 24)
+    // the outside is still the whole outside: 2 * (6*4 + 6*1 + 4*1)
+    let skin: f32 = 0.0
+    for t in 0..s.corners.len() / 3 {
+        let a = s.corners[t * 3]
+        let b = s.corners[t * 3 + 1]
+        let c = s.corners[t * 3 + 2]
+        let n = v3(b.x - a.x, b.y - a.y, b.z - a.z).cross(v3(c.x - a.x, c.y - a.y, c.z - a.z))
+        assert(n.dot(v3(a.nx, a.ny, a.nz)) > 0.0)
+        if a.part == 0.0 { skin += n.size() * 0.5 }
+    }
+    assert((skin - 68.0).abs() < 0.05)
+}

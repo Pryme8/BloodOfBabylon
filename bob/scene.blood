@@ -75,14 +75,14 @@ pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thi
 /// the same factor, share the way from `sun.reach` to there. The two widest take turns, one a frame, while the sun stands still.
 /// weather: a simulated sky, see weather.blood; set `weather.on` before start(). It then takes the place of all colours in `air`.
 /// waiting: how many shapes, materials and bodies had no room in the last frame and go up in the next ones; 0 once everything is on the card.
-/// battle: weapon fire, see battle.blood; set `battle.on` before start().
+/// effects: bolts, fire, smoke, flashes and glare, see effects.blood; set `effects.on` before start().
 /// lights: lamps and spotlights, see lights.blood; set `lights.room` before start().
 /// bounce: size in metres of the finest cells that bounced light is worked out in, or 0 for none; choose before start(). See bounce.blood. The boxes of
 /// cells reach 32, 64, 128, 256 and 512 cells from side to side, half that in height; past them the sky's and ground's plain light takes over.
 /// around: light from a picture of the surroundings, see around.blood.
 /// sheer: how each material is drawn, see cover.blood. panes: the glass drawn in the last frame.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub battle: Battle, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around }
+pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub effects: Effects, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -93,7 +93,7 @@ pub fn Scene.new() -> Scene {
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
         meshes: [], materials: [], crowds: [], looks: [], drawn: 0, waiting: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
-        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), battle: Battle.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none()
+        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), effects: Effects.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none()
     }
 }
 
@@ -681,7 +681,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         s.weather_step((3 + s.looks.len() + (if s.corners > 0.0 { 1u64 } else { 0 }) + extra).to_u32(), more_groups.to_u32(), (which + count).to_u32(), if s.bounce > 0.0 { 8 } else { 0 }, mut cmd, mut data, mut at)
     }
     if s.bounce > 0.0 { s.bounce_light(turn.to_u32(), every, mut cmd, mut data, mut at) }
-    if s.battle.on { s.battle_step(mut cmd, mut data, mut at) }
+    if s.effects.on { s.effect_step(mut cmd, mut data, mut at) }
     s.light_step(wide, mut cmd, mut data, mut at)
     op(mut cmd, mut at, [2, 1])
     // cut-outs after what is whole, which hides many of them
@@ -704,7 +704,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         held = q[0]
         op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), q[2], q[1]])
     }
-    if s.battle.on { s.battle_add(mut cmd, mut at) }
+    if s.effects.on { s.effect_add(mut cmd, mut at) }
     op(mut cmd, mut at, [7])
     if s.corners > 0.0 {
         let n = s.looks.len().to_u32()
@@ -717,10 +717,10 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
         let k = (s.shots % 2).to_u32()
         // the clouds as the weather left them after this frame's step began
         op(mut cmd, mut at, [2, 8, 3, air, 4, 0, g + w.cur, 9, 3, 7, 2, 9 + k, 3, air + 1, 4, 0, g + 2 + k, 9, 3, 7])
-        if s.battle.on { s.battle_end(k, mut cmd, mut at) } else { op(mut cmd, mut at, [2, 2, 3, air + 2, 4, 0, g + 4 + k, 9, 3, 7]) }
+        if s.effects.on { s.effect_end(k, mut cmd, mut at) } else { op(mut cmd, mut at, [2, 2, 3, air + 2, 4, 0, g + 4 + k, 9, 3, 7]) }
         s.weather.had = true
     } else {
-        if s.battle.on { s.battle_end(2, mut cmd, mut at) } else { op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7]) }
+        if s.effects.on { s.effect_end(2, mut cmd, mut at) } else { op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7]) }
         s.weather.had = false
     }
     s.weather.was = s.weather.seen
@@ -899,9 +899,9 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let close = sky && s.weather.close
     if sky { o.push_str(",[2048,\"uniform\"],[48,\"uniform+storage\"]") }
     if close { o.push_str(",[64,\"uniform\"]") }
-    let war = s.battle.on
-    let base = s.battle_start()
-    if war { o.push_str(battle_buffers(s.battle)) }
+    let effects = s.effects.on
+    let base = s.effect_start()
+    if effects { o.push_str(effect_buffers(s.effects)) }
     let lamps = s.lights.room > 0
     if lamps { o.push_str(light_buffers(s.lights)) }
     let dark = lamps && s.lights.shadows > 0
@@ -916,12 +916,12 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     // the air: its colour and distance, and two smoothed ones that take turns, all half size
     let air = 4 + (if soft { 3u64 } else { 0 }) + (if bounce { 1u64 } else { 0 })
     if close { for _ in 0u64..4 { o.push_str(",[\"with-alpha\",-1,1]") } }
-    if war { o.push_str(BATTLE_SCREENS) }
+    if effects { o.push_str(EFFECT_SCREENS) }
     if dark { o.push_str(",[\"depth32float\",$DARK_WIDE,1,${s.lights.shadows}]") }
-    o.push_str("],\"battle\":${if war { base.screen } else { 0 }},\"air\":${if close { air } else { 0 }},\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
+    o.push_str("],\"effects\":${if effects { base.screen } else { 0 }},\"air\":${if close { air } else { 0 }},\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
     if bounce { o.push_str("[16,40,16],[16,40,16],[16,40,16],[16,40,16],[16,8,16],[16,8,16],[16,8,16],[16,8,16]") }
     if sky { o.push_str("${if bounce { "," } else { "" }}$WEATHER_VOLUMES") }
-    if war { o.push_str("${if bounce || sky { "," } else { "" }}[64,64,64,\"rgba8unorm\"]") }
+    if effects { o.push_str("${if bounce || sky { "," } else { "" }}[64,64,64,\"rgba8unorm\"]") }
     o.push_str("],\"roles\":[\"shade\",\"film\",\"sky\"")
     for _ in s.looks { o.push_str(",\"lit\"") }
     if soft { o.push_str(",\"corner\"") }
@@ -931,7 +931,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     }
     if sky { for _ in 0u64..14 { o.push_str(",\"compute\"") } }
     if close { o.push_str(",\"air\",\"blend\",\"film\"") }
-    if war { o.push_str(battle_roles(close, s.battle.shields)) }
+    if effects { o.push_str(effect_roles(close, s.effects.bubbles)) }
     if s.bodies.len() > 0 { o.push_str(",\"bodies\"") }
     for k in s.looks { if s.sheer[k.material].own_shade() { o.push_str(",\"holes\"") } }
     if dark {
@@ -966,7 +966,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let open = if sky { OPEN_SKY.clone() } else if pictured_sky { open_around(s.around, false) } else { OPEN_PLAIN.clone() }
     let above = if pictured_sky { open_around(s.around, true) } else { open.clone() }
     let behind = if sky { sky_shown() } else { SKY.clone() }
-    let fire = if war { "$WAR$LAMPS_AT$LAMPS_ON" } else { NO_LAMPS.clone() }
+    let fire = if effects { "$EFFECTS$LAMPS_AT$LAMPS_ON" } else { NO_LAMPS.clone() }
     let near_by = if dark { lights_dark() } else if lamps { LIGHTS_ON.clone() } else { NO_LIGHTS.clone() }
     let squares = "const SQUARES = ${s.square_count()};\n"
     let which = s.number_buffer(s.materials.len(), 0) + (if bounce { 6u64 } else { 0 })
@@ -1021,8 +1021,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
             std.json.push_str(mut o, code)
         }
     }
-    if war {
-        for code in battle_shaders(open, soft, close, s.battle.shields) {
+    if effects {
+        for code in effect_shaders(open, soft, close, s.effects.bubbles) {
             o.push_str(",")
             std.json.push_str(mut o, code)
         }
@@ -1064,7 +1064,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let cube = ",[\"around\",0,27],[\"mips\",0,28]"
     let open_all = if sky { ",[\"volume\",${from + 14},15],[\"volume\",${from + 15},16],[\"buffer\",$sum,17],[\"tile\",0,18],[\"edge\",0,19]" } else if pictured_sky { cube } else { "" }
     let open_some = if sky { ",[\"volume\",${from + 15},16],[\"buffer\",$sum,17],[\"tile\",0,18]" } else { "" }
-    let fired = if war { ",[\"buffer\",${base.buffer},20],[\"shadow\",${base.screen},21],[\"shadow\",${base.screen + 1},22],[\"mips\",0,23]" } else { "" }
+    let played = if effects { ",[\"buffer\",${base.buffer},20],[\"shadow\",${base.screen},21],[\"shadow\",${base.screen + 1},22],[\"mips\",0,23]" } else { "" }
     let lamp_at = light_place(s)
     let shone = if lamps { ",[\"buffer\",$lamp_at,25],[\"buffer\",${lamp_at + 1},26]${if dark { ",[\"shadow\",${s.dark_base().screen},29]" } else { "" }}" } else { "" }
     // points of light: read by surfaces and by the points themselves
@@ -1075,7 +1075,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         let lit_by = if bounce { points } else { "" }
         let b = s.looks[look].body
         let bones = if b != NONE { ",[\"buffer\",${s.row_buffer(b.to_u64())},24]" } else { "" }
-        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"shadow\",0],[\"compare\",0]$pictured$lit_by$open_all$fired$shone$bones]],")
+        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"shadow\",0],[\"compare\",0]$pictured$lit_by$open_all$played$shone$bones]],")
         s.material_group(mut o, 3 + look, s.looks[look].material)
     }
     if soft { o.push_str(",[${3 + s.looks.len()},0,[[\"buffer\",0],[\"screen\",2]]]") }
@@ -1099,7 +1099,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         weather_groups(mut o, p, b, from)
         if close { close_groups(mut o, p + 14, b, from, air, soft) }
     }
-    if war { battle_groups(mut o, base, open_all, soft, close, air, s.battle.shields) }
+    if effects { effect_groups(mut o, base, open_all, soft, close, air, s.effects.bubbles) }
     for b in 0..s.bodies.len() {
         for k in 0..s.square_count() { o.push_str(",[${s.last_ones()[0]},0,[[\"buffer\",0],[\"buffer\",${which + k}],[\"buffer\",${s.row_buffer(b)},24]]]") }
     }
@@ -1123,10 +1123,10 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
 
 /// The program that draws bodies into the shadow squares comes last of all, and so do its groups, one per square for each body: where they begin.
 priv fn Scene.last_ones(s: Scene) -> [u32; 2] {
-    let b = s.battle_start()
+    let b = s.effect_start()
     let close: u32 = if s.weather.on && s.weather.close { 1 } else { 0 }
-    let domes: u32 = if s.battle.shields { 1 } else { 0 }
-    if s.battle.on { [b.pipe + 13 + close + domes, b.group + 30 + 2 * close + domes] } else { [b.pipe, b.group] }
+    let domes: u32 = if s.effects.bubbles { 1 } else { 0 }
+    if s.effects.on { [b.pipe + 13 + close + domes, b.group + 30 + 2 * close + domes] } else { [b.pipe, b.group] }
 }
 
 /// What a material's own arrays and pictures are bound to.
