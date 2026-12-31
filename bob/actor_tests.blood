@@ -1,0 +1,112 @@
+namespace bob
+
+priv fn view(from: u64, n: u64) -> str { "{\"buffer\":0,\"byteOffset\":${from * 4},\"byteLength\":${n * 4}}" }
+priv fn list(view: u64, n: u64, kind: str) -> str { "{\"bufferView\":$view,\"componentType\":5126,\"count\":$n,\"type\":\"$kind\"}" }
+/// One triangle on a node that a move carries up by two metres, grows to three times its size and pulls to one side, in one second.
+priv fn mover(node: str, up: str, how: str) -> Vec<u8> {
+    let numbers: Vec<f32> = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0,
+        // times, places, sizes, how far each of two faces is pulled, and where the second pulls the corners to
+        0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 3.0, 3.0, 3.0, 0.0, 0.25, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0]
+    packed("{\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"root\",\"children\":[1]$up},{\"name\":\"lift\",\"mesh\":0$node}],\"meshes\":[{\"extras\":{\"targetNames\":[\"calm\",\"smile\"]},\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"targets\":[{},{\"POSITION\":6}]}]}],\"accessors\":[${list(0, 3, "VEC3")},${list(1, 3, "VEC3")},${list(2, 2, "SCALAR")},${list(3, 2, "VEC3")},${list(4, 2, "VEC3")},${list(5, 4, "SCALAR")},${list(6, 3, "VEC3")}],\"bufferViews\":[${view(0, 9)},${view(9, 9)},${view(18, 2)},${view(20, 6)},${view(26, 6)},${view(32, 4)},${view(36, 9)}],\"animations\":[{\"name\":\"go\",\"samplers\":[{\"input\":2,\"output\":3,\"interpolation\":\"$how\"},{\"input\":2,\"output\":4},{\"input\":2,\"output\":5}],\"channels\":[{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}},{\"sampler\":1,\"target\":{\"node\":1,\"path\":\"scale\"}},{\"sampler\":2,\"target\":{\"node\":1,\"path\":\"weights\"}}]}]}", numbers)
+}
+priv fn alike(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+test "a node without a skin moves, grows and makes faces" {
+    let a = Actor.read(mover("", "", "LINEAR"), "a.glb")?
+    assert a.moves == ["go"] && a.bones == ["lift"] && a.faces == ["calm", "smile"]
+    let b = a.body.clone()
+    assert b.sized && b.faces == 2 && b.wide() == 3 && b.clips[0].frames == 31 && b.clips[0].seconds == 1.0
+    // half way: one metre up, twice as large, the second face at five eighths
+    let row: u64 = 15 * 3 * 8
+    assert alike(b.rows[row + 5] * 2.0, 1.0) && alike(b.rows[row + 8], 2.0)
+    assert alike(b.rows[row + b.face_slot()], 0.25) && alike(b.rows[row + b.face_slot() + 1], 0.625)
+    let s = Scene.new()
+    let t = s.troupe(move a, 4, true)
+    let m = s.crowds[s.kinds[t.kinds[0]].crowds[0]].mesh
+    // z is mirrored; only the corner that goes anywhere has a pull
+    assert s.meshes[m].pulls.len() == 1 && s.meshes[m].pulls[0].face == 1 && s.meshes[m].pulls[0].at.z == -4.0
+}
+
+test "a step stays where it is until the next key" {
+    let a = Actor.read(mover("", "", "STEP"), "a.glb")?
+    assert a.body.rows[29 * 3 * 8 + 5] == 0.0 && alike(a.body.rows[30 * 3 * 8 + 5], 1.0)
+}
+
+test "what the nodes above do to a shape is baked in once" {
+    // drawn in centimetres under a node that shrinks it, and turned upside down
+    let a = Actor.read(mover("", ",\"scale\":[0.01,0.01,0.01],\"translation\":[5,0,0],\"rotation\":[0,0,1,0]", "LINEAR"), "a.glb")?
+    assert alike(a.low.x, 4.99) && alike(a.high.x, 5.0) && alike(a.low.y, -0.01)
+    // at the end it has gone down by two centimetres
+    let b = a.body.clone()
+    let p = b.pose_at(30, 0)
+    let q = p.turn.rot(v3(5.0, 0.0, 0.0).mul(3.0)).add(p.at)
+    assert alike(q.x, 5.0) && alike(q.y, -0.02)
+}
+
+test "moves of another file are taken over by the names of the bones" {
+    let a = Actor.read(mover("", "", "LINEAR"), "a.glb")?
+    a.learn(mover(",\"translation\":[0,1,0]", "", "LINEAR"))?
+    // at rest it lies on the ground and so has no length to go by; it goes nowhere, and nothing else is taken but turns
+    assert a.moves.len() == 2 && a.body.clips.len() == 2
+    assert a.body.pose_at(a.body.clips[1].first.to_u64() + 30, 0).at.size() < 0.001
+}
+
+priv fn here(hip: V3, bend: f32) -> [Pose; 3] {
+    let up = v3(0.0, 1.0, 0.0)
+    [Pose { turn: NO_TURN, at: hip }, Pose { turn: about(v3(0.0, 0.0, 1.0), bend), at: up }, Pose { turn: NO_TURN, at: up }]
+}
+test "a part goes its own way and stays joined" {
+    let up = v3(0.0, 1.0, 0.0)
+    let b = Body.new([Bone { parent: 0, turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }, Bone { parent: 0, turn: NO_TURN, at: up }, Bone { parent: 1, turn: NO_TURN, at: up }])
+    // one walks off to the right, the other bends the upper body
+    let walk = b.clip(1.0, true, here(v3(3.0, 0.0, 0.0), 0.0))
+    let bow = b.clip(1.0, true, here(v3(0.0, 0.0, 0.0), std.f32.PI / 2.0))
+    let top = b.part(1)
+    b.grow()
+    assert b.wide() == 4 && b.rows[b.parts[0].to_u64() * 32 + 8] == 1.0 && b.rows[b.parts[0].to_u64() * 32] == 0.0 && b.rows[b.parts[0].to_u64() * 32 + 25] == 1.0
+    let s = Scene.new()
+    let body = s.body(move b)
+    let m = s.mesh(block(0.1, 0.1, 0.1))
+    let p = s.material(plain())
+    let k = s.figure([Level { mesh: m, material: p, error: 0.0 }], body, 4, false)
+    let q = Inst { x: 0.0, y: 0.0, z: 5.0, scale: 1.0, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 }
+    let i = s.place(k, q)
+    s.act(k, i, walk, 1.0, 0.0)
+    s.over(k, i, top, bow, 1.0, 0.0)
+    s.time = 0.5
+    // the tip hangs on the bent bone, which stands on the hip that walked
+    let tip = s.point_on(k, i, 2, v3(0.0, 2.0, 0.0))
+    assert alike(tip.x, 2.0) && alike(tip.y, 1.0) && alike(tip.z, 5.0)
+    let held = s.held(k, i, 2, Inst { x: 0.0, y: 2.0, ..Inst { z: 0.0, ..q } })
+    assert alike(held.x, 2.0) && alike(held.y, 1.0)
+    s.over_end(k, i, 0.0)
+    s.time = 0.6
+    assert alike(s.point_on(k, i, 2, v3(0.0, 2.0, 0.0)).x, 3.0)
+}
+
+test "what a part does comes and goes smoothly, and a single move ends by itself" {
+    let o = Over { from: 1.0, rise: 0.5, until: 3.0, fall: 0.5, ..NOTHING_OVER }
+    assert o.much(1.0) == 0.0 && alike(o.much(1.25), 0.5) && o.much(2.0) == 1.0 && alike(o.much(3.25), 0.5) && o.much(4.0) == 0.0
+    assert NOTHING_OVER.much(0.0) == 0.0
+}
+
+test "a copy that was taken away is not drawn, and its number is used again" {
+    let s = Scene.new()
+    s.camera = Camera { eye: v3(0.0, 0.0, 0.0), ahead: v3(0.0, 0.0, 1.0), fov: 1.0, near: 0.1, far: 500.0 }
+    let m = s.mesh(ball(1.0, 8))
+    let p = s.material(plain())
+    let k = s.kind([Level { mesh: m, material: p, error: 0.0 }], 8, true)
+    let q = Inst { x: 0.0, y: 0.0, z: 9.0, scale: 1.0, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 }
+    for _ in 0u64..3 { let _ = s.place(k, q) }
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(40000, 0.0)
+    let _ = s.frame(0.0, 1.6, mut cmd, mut data)
+    assert s.drawn == 3
+    s.remove(k, 1)
+    s.remove(k, 1)
+    let _ = s.frame(0.1, 1.6, mut cmd, mut data)
+    assert s.drawn == 2
+    assert s.place(k, q) == 1 && s.place(k, q) == 3
+    let _ = s.frame(0.2, 1.6, mut cmd, mut data)
+    assert s.drawn == 4
+}

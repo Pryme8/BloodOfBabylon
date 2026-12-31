@@ -1,0 +1,153 @@
+/// Shapes that change their own form: a face that smiles, a slime that squashes, a sail that fills. Beside its corners as they rest a mesh carries pulls: how
+/// far a corner goes when a face, one of the forms it can take on, is there in full. How far each face is there at a moment is part of a body's clips, beside
+/// what its bones do, and lies in the same rows on the graphics card. So a crowd of faces costs the program no more than a crowd of stones: nothing is
+/// worked out or sent for any of them. A corner looks only at the faces that move it, which for most corners of a figure is none.
+/// A shape without bones is a body of one bone that stays where it is.
+namespace bob
+
+/// Corner `corner` goes by `at` and its normal changes by `n` when face `face` is there in full.
+@derive(Copy)
+pub struct Pull { pub corner: u32, pub face: u32, pub at: V3, pub n: V3 }
+
+/// How much farther out than at rest the pulls can bring a corner, all faces at once.
+pub fn Mesh.pulled(m: Mesh) -> f32 {
+    if m.pulls.len() == 0 { return 0.0 }
+    let sum: Vec<f32> = Vec.filled(m.verts.len(), 0.0)
+    let most: f32 = 0.0
+    for p in m.pulls.view_of() {
+        sum[p.corner.to_u64()] += p.at.size()
+        most = std.f32.max(most, sum[p.corner.to_u64()])
+    }
+    most
+}
+/// A mesh that takes on other forms. Before figure() puts it into a crowd.
+pub fn Scene.mould(mut s: Scene, mesh: u64, move pulls: Vec<Pull>) { s.meshes[mesh].pulls = pulls }
+
+/// A body that only takes on forms: one bone at rest and room for so many faces.
+pub fn Body.still(faces: u64) -> Body {
+    let b = Body.new([Bone { parent: 0, turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }])
+    b.faces = faces
+    b
+}
+/// Sets by hand how far a face is there, through all of a clip, for every copy that plays it; as pose() does with bones.
+pub fn Scene.pull(mut s: Scene, body: u64, clip: u32, face: u64, much: f32) requires face < s.bodies[body].faces {
+    let c = s.bodies[body].clips[clip.to_u64()]
+    let wide = s.bodies[body].wide() * 8
+    let slot = s.bodies[body].face_slot() + face
+    for f in c.first.to_u64()..(c.first + c.frames).to_u64() { s.bodies[body].rows[f * wide + slot] = much }
+    let n = s.bodies[body].fresh.len()
+    if n == 0 || s.bodies[body].fresh[n - 1] != clip { s.bodies[body].fresh.push(clip) }
+}
+
+/// All pulls of all meshes lie in one buffer, after those of bodies.
+pub fn Scene.pull_count(s: Scene) -> u64 {
+    let n: u64 = 0
+    for m in s.meshes.view_of() { n += m.pulls.len() }
+    n
+}
+pub fn Scene.pull_buffer(s: Scene) -> u64 { s.move_buffer(s.crowds.len()) }
+
+/// For each corner of a mesh where its pulls begin in that buffer, and in the top byte how many there are.
+pub fn Scene.pull_order(s: Scene, mesh: u64) -> Vec<u32> {
+    let at: u32 = 0
+    for i in 0..mesh { at += s.meshes[i].pulls.len().to_u32() }
+    let o: Vec<u32> = Vec.filled(s.meshes[mesh].verts.len(), 0)
+    for p in s.meshes[mesh].pulls.view_of() { o[p.corner.to_u64()] += 1 }
+    for i in 0..o.len() {
+        let n = o[i]
+        o[i] = at | (std.num.min(n, 255) << 24)
+        at += n
+    }
+    o
+}
+pub fn Scene.send_pulls(s: Scene, mesh: u64, order: [u32], mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let list = s.meshes[mesh].pulls.view_of()
+    let first = (order[0] & 0xff_ffff).to_u64()
+    let done: Vec<u64> = Vec.filled(order.len(), 0)
+    let from = at.d
+    for p in list {
+        let c = p.corner.to_u64()
+        let o = from + ((order[c] & 0xff_ffff).to_u64() - first + done[c]) * 4
+        done[c] += 1
+        data[o] = std.f32.from_bits(half(p.at.x) | (half(p.at.y) << 16))
+        data[o + 1] = std.f32.from_bits(half(p.at.z) | (half(p.n.x) << 16))
+        data[o + 2] = std.f32.from_bits(half(p.n.y) | (half(p.n.z) << 16))
+        data[o + 3] = std.f32.from_bits(p.face + s.meshes[mesh].slot)
+    }
+    at.d += list.len() * 4
+    op(mut cmd, mut at, [1, s.pull_buffer().to_u32(), (first * 16).to_u32(), from.to_u32(), (at.d - from).to_u32()])
+}
+pub fn Scene.any_parted(s: Scene) -> bool {
+    for k in s.looks.view_of() { if k.parted { return true } }
+    false
+}
+
+// ---- shaders ----
+
+/// What a body's shaders read beside the frame's numbers.
+pub fn Scene.bone_groups(s: Scene, k: Look) -> str {
+    if k.body == NONE { return "" }
+    ",[\"buffer\",${s.row_buffer(k.body.to_u64())},24]${if k.pulled { ",[\"buffer\",${s.pull_buffer()},30]" } else { "" }}"
+}
+/// BONES with what this look needs and no more.
+pub fn Scene.bones_for(s: Scene, k: Look) -> str {
+    if !k.pulled && !k.parted && !k.sized { return "$BONES$BEND_PLAIN" }
+    let o = std.text.replace(BONES, "@location(8) moves: vec4f }", "@location(8) moves: vec4f${if k.pulled { ", @location(12) pulls: u32" } else { "" }}${if k.parted { ", @location(13) over: vec4f" } else { "" }} }")
+    let slot = if k.parted { SLOT_PARTED } else { SLOT_PLAIN }
+    o = "$o$SLOT$slot${if k.parted { BEND_PARTED } else { BEND_ONLY }}"
+    if k.pulled { o = "$o$PULLED" }
+    // sizes lie right behind the bones
+    let size = if k.sized { "let u = vec4u(${s.bodies[k.body.to_u64()].bones.len() * 8}u) + t.bones; j.p = vec4f(j.p.xyz * (t.shares.x * slot(t, u.x) + t.shares.y * slot(t, u.y) + t.shares.z * slot(t, u.z) + t.shares.w * slot(t, u.w)) / dot(t.shares, vec4f(1.0)), j.p.w);" } else { "" }
+    "${o}fn mould(i: In, t: Tied, b: Bent) -> In { var j = i;${if k.pulled { " pull(t, &j);" } else { "" }} $size j.p = vec4f(bent(b, j.p.xyz), j.p.w); return j; }\n"
+}
+priv const BEND_ONLY: str = r#"
+fn bend(t: Tied) -> Bent { return whole(gather(t.bones, t.shares, t.moves.xyz, u32(t.moves.w))); }
+"#
+priv const BEND_PLAIN: str = r#"
+fn bend(t: Tied) -> Bent { return whole(gather(t.bones, t.shares, t.moves.xyz, u32(t.moves.w))); }
+fn mould(i: In, t: Tied, b: Bent) -> In { var j = i; j.p = vec4f(bent(b, i.p.xyz), i.p.w); return j; }
+"#
+/// One number of a frame, k counted from its start: between two frames, and between two clips.
+priv const SLOT: str = r#"
+fn number(f: f32, many: u32, k: u32) -> f32 {
+    let at = u32(f) * many * 2u + (k >> 2u); let a = rows[at][k & 3u]; let rest = fract(f); if (rest == 0.0) { return a; } return mix(a, rows[at + many * 2u][k & 3u], rest);
+}
+fn slot_of(m: vec3f, many: u32, k: u32) -> f32 { let a = number(m.x, many, k); if (m.z <= 0.0) { return a; } return mix(a, number(m.y, many, k), m.z); }
+"#
+priv const SLOT_PLAIN: str = r#"
+fn slot(t: Tied, k: u32) -> f32 { return slot_of(t.moves.xyz, u32(t.moves.w), k); }
+"#
+priv const SLOT_PARTED: str = r#"
+fn slot(t: Tied, k: u32) -> f32 {
+    let many = u32(t.moves.w); let a = slot_of(t.moves.xyz, many, k); let much = fract(t.over.w); if (much == 0.0) { return a; }
+    let mine = number(floor(t.over.w), many, k); if (mine == 0.0) { return a; } return mix(a, slot_of(t.over.xyz, many, k), mine * much / 0.998);
+}
+"#
+/// A part that does something of its own is worked out as if all of the body did it, and then carried to where the bone it hangs on really is.
+priv const BEND_PARTED: str = r#"
+fn after(a: vec4f, b: vec4f) -> vec4f { return vec4f(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }
+fn joined(a: Bent, b: Bent) -> Bent { return Bent(after(a.r, b.r), after(a.r, b.d) + after(a.d, b.r)); }
+fn bend(t: Tied) -> Bent {
+    let many = u32(t.moves.w); let much = fract(t.over.w); if (much == 0.0) { return whole(gather(t.bones, t.shares, t.moves.xyz, many)); }
+    let mask = u32(t.over.w) * many * 2u; let m = vec4f(rows[mask + t.bones.x * 2u].x, rows[mask + t.bones.y * 2u].x, rows[mask + t.bones.z * 2u].x, rows[mask + t.bones.w * 2u].x) * t.shares * (much / 0.998);
+    if (m.x + m.y + m.z + m.w == 0.0) { return whole(gather(t.bones, t.shares, t.moves.xyz, many)); }
+    let a = gather(t.bones, max(t.shares - m, vec4f(0.0)), t.moves.xyz, many); var b = gather(t.bones, m, t.over.xyz, many); let holder = u32(rows[mask].y);
+    if (holder > 0u) {
+        let k = vec4u(holder - 1u, 0u, 0u, 0u); let one = vec4f(1.0, 0.0, 0.0, 0.0); let c = whole(gather(k, one, t.over.xyz, many)); let back = vec4f(-1.0, -1.0, -1.0, 1.0);
+        b = joined(joined(whole(gather(k, one, t.moves.xyz, many)), Bent(c.r * back, c.d * back)), b);
+    }
+    let s = select(-1.0, 1.0, dot(a.r, b.r) >= 0.0); return whole(Bent(a.r + b.r * s, a.d + b.d * s));
+}
+"#
+/// A pull: where to and how the normal changes, six halves, and which number of a frame says how far.
+priv const PULLED: str = r#"
+@group(0) @binding(30) var<storage, read> pulls: array<vec4u>;
+fn pull(t: Tied, j: ptr<function, In>) {
+    let first = t.pulls & 0xffffffu; let end = first + (t.pulls >> 24u); if (end == first) { return; } var p = vec3f(0.0); var n = vec3f(0.0);
+    for (var k = first; k < end; k++) {
+        let q = pulls[k]; let w = slot(t, q.w); if (w == 0.0) { continue; }
+        let b = unpack2x16float(q.y); p += w * vec3f(unpack2x16float(q.x), b.x); n += w * vec3f(b.y, unpack2x16float(q.z));
+    }
+    (*j).p += vec4f(p, 0.0); (*j).n += vec4f(n, 0.0);
+}
+"#

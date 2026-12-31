@@ -187,6 +187,7 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
         let list = s.crowds[i].list.view_of()
         for k in 0..list.len() {
             let q = list[k]
+            if q.scale < 0.0 { continue }
             let r = r0 * q.scale
             for g in 0..fours.len() {
                 if !reaches(fours[g], q, r) { continue }
@@ -211,6 +212,7 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
         let body = s.crowds[first].body
         for k in 0..list.len() {
             let q = list[k]
+            if q.scale < 0.0 { continue }
             let r = r0 * q.scale
             for g in 0..fours.len() {
                 if !reaches(fours[g], q, r) { continue }
@@ -230,6 +232,10 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
                             // whole frames only, so a figure's shadow is drawn as often as its moves have frames
                             let m: [f32; 4] = s.kinds[c].moves[k].now(s.bodies[body.to_u64()].clips, s.time, 0.0, true).to_array()
                             now[e] = stir(stir(now[e], m[0], m[1]), m[2], 0.0)
+                            if s.parted(i) {
+                                let m: [f32; 4] = s.kinds[c].overs[k].now(s.bodies[body.to_u64()], s.time, true).to_array()
+                                now[e] = stir(stir(now[e], m[0], m[1]), m[2], m[3])
+                            }
                             any_body = true
                         }
                         picks[e].push((i << 32) | k)
@@ -269,7 +275,7 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
             for p in picks[e].view_of() { if p >> 32 != last { last = p >> 32; runs += 1 } }
             // half the numbers and commands stay free for the picture itself
             let many = std.num.min(picks[e].len(), DARK_ROOM)
-            let fits = total + many <= DARK_ROOM && at.d + (total + many) * 16 + chosen.len() * 16 + 16 + data.len() / 4 <= data.len() && words + runs * 40 + 16 + cmd.len() / 2 <= cmd.len()
+            let fits = total + many <= DARK_ROOM && at.d + (total + many) * 20 + chosen.len() * 16 + 16 + data.len() / 4 <= data.len() && words + runs * 40 + 16 + cmd.len() / 2 <= cmd.len()
             if !fits {
                 if s.lights.dark.next == 0 { s.lights.dark.next = (start + n) % lights.len() }
                 continue
@@ -303,7 +309,8 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
                     let q = s.kinds[kind].copies[k]
                     if s.crowds[i].body != NONE {
                         let b = s.crowds[i].body.to_u64()
-                        std.simd.f32x4.store_slice(s.kinds[kind].moves[k].now(s.bodies[b].clips, s.time, s.bodies[b].bones.len().to_f32(), true), mut data, motion + (at.d - from) / 3)
+                        std.simd.f32x4.store_slice(s.kinds[kind].moves[k].now(s.bodies[b].clips, s.time, s.bodies[b].wide().to_f32(), true), mut data, motion + (at.d - from) / 3)
+                        if s.parted(i) { std.simd.f32x4.store_slice(s.kinds[kind].overs[k].now(s.bodies[b], s.time, true), mut data, motion + total * 4 + (at.d - from) / 3) }
                     }
                     put_inst(mut data, mut at, q)
                 } else { put_inst(mut data, mut at, s.crowds[i].list[k]) }
@@ -314,6 +321,10 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
         if any_body && total > 0 {
             op(mut cmd, mut at, [1, copies + 1, 0, motion.to_u32(), (total * 4).to_u32()])
             at.d = motion + total * 4
+            if s.any_parted() {
+                op(mut cmd, mut at, [1, copies + 1, (DARK_ROOM * 16).to_u32(), at.d.to_u32(), (total * 4).to_u32()])
+                at.d += total * 4
+            }
         }
         for c in chosen {
             op(mut cmd, mut at, [17, base.screen, c[0].to_u32()])
@@ -352,10 +363,10 @@ pub fn Scene.dark_draw(s: Scene, base: Start, i: u64, side: u32, first: u32, man
     let n = s.lights.shadows.to_u32()
     let bodies = s.bodies.len().to_u32()
     let copies = base.buffer + n
-    let own = s.sheer[m].own_shade()
+    let own = s.own_shade(s.looks[s.crowds[i].look])
     if own {
         let j: u32 = 0
-        for k in 0..s.crowds[i].look { if s.sheer[s.looks[k].material].own_shade() { j += 1 } }
+        for k in 0..s.crowds[i].look { if s.own_shade(s.looks[k]) { j += 1 } }
         let group = base.group + n * (1 + bodies) + j * (n + 1)
         op(mut cmd, mut at, [3, base.pipe + 1 + (if bodies > 0 { 1u32 } else { 0 }) + j, 4, 0, group + side])
         if s.sheer[m].how == .Cut && s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, group + n]) }
@@ -363,6 +374,7 @@ pub fn Scene.dark_draw(s: Scene, base: Start, i: u64, side: u32, first: u32, man
     op(mut cmd, mut at, [5, 0, mesh, 0, 8, mesh + 1, 5, 1, copies, 0])
     if s.crowds[i].body != NONE { op(mut cmd, mut at, [5, 3, s.tie_buffer(s.crowds[i].mesh).to_u32(), 0, 5, 4, copies + 1, 0]) }
     if own { s.take_wraps(i, mut cmd, mut at) }
+    if s.parted(i) { op(mut cmd, mut at, [5, 7, copies + 1, (DARK_ROOM * 16).to_u32()]) }
     op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), many, first])
 }
 
@@ -372,7 +384,7 @@ pub fn Scene.dark_draw(s: Scene, base: Start, i: u64, side: u32, first: u32, man
 pub fn Scene.dark_base(s: Scene) -> Start {
     let h = s.holes_from()
     let own: u32 = 0
-    for q in s.looks { if s.sheer[q.material].own_shade() { own += 1 } }
+    for q in s.looks { if s.own_shade(q) { own += 1 } }
     let soft: u32 = if s.corners > 0.0 { 3 } else { 0 }
     let bounce: u32 = if s.bounce > 0.0 { 1 } else { 0 }
     let close: u32 = if s.weather.on && s.weather.close { 4 } else { 0 }
@@ -383,7 +395,7 @@ pub fn Scene.dark_base(s: Scene) -> Start {
 priv fn dark_buffers(s: Scene) -> str {
     let o = ""
     for _ in 0..s.lights.shadows { o.push(",[64,\"uniform\"]") }
-    "$o,[${DARK_ROOM * 48},\"vertex\"],[${if s.bodies.len() > 0 { DARK_ROOM * 16 } else { 16u64 }},\"vertex\"]"
+    "$o,[${DARK_ROOM * 48},\"vertex\"],[${if s.any_parted() { DARK_ROOM * 32 } else if s.bodies.len() > 0 { DARK_ROOM * 16 } else { 16u64 }},\"vertex\"]"
 }
 priv fn dark_groups(s: Scene, mut o: std.bytes.Bytes) {
     let b = s.dark_base()
@@ -394,9 +406,9 @@ priv fn dark_groups(s: Scene, mut o: std.bytes.Bytes) {
     }
     let pipe = b.pipe.to_u64() + 1 + (if s.bodies.len() > 0 { 1u64 } else { 0 })
     for q in s.looks {
-        if !s.sheer[q.material].own_shade() { continue }
+        if !s.own_shade(q) { continue }
         let cut = s.sheer[q.material].how == .Cut
-        let bones = if q.body != NONE { ",[\"buffer\",${s.row_buffer(q.body.to_u64())},24]" } else { "" }
+        let bones = s.bone_groups(q)
         let pictured = if cut && s.materials[q.material].pictures.len() > 0 { ",[\"smooth\",0,3]" } else { "" }
         for k in 0..n { o.push_str(",[$pipe,0,[[\"buffer\",0]$pictured,[\"buffer\",${b.buffer.to_u64() + k},9]$bones]]") }
         o.push_str(",")
@@ -411,7 +423,7 @@ priv const SHADE_DARK: str = r#"
 "#
 priv const SHADE_DARK_BODIES: str = r#"
 @group(0) @binding(1) var<uniform> side_: mat4x4f;
-@vertex fn vs(i: In, t: Tied) -> @builtin(position) vec4f { var j = i; j.p = vec4f(bent(bend(t), i.p.xyz), i.p.w); return side_ * vec4f(place(j), 1.0); }
+@vertex fn vs(i: In, t: Tied) -> @builtin(position) vec4f { let j = mould(i, t, bend(t)); return side_ * vec4f(place(j), 1.0); }
 "#
 /// In place of SUN_CLIP.
 priv const DARK_CLIP: str = r#"

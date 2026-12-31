@@ -90,3 +90,25 @@ test "halves and turns" {
         assert close_to(r.rot(v3(1.0, 2.0, 3.0)), q.rot(v3(1.0, 2.0, 3.0)))
     }
 }
+
+test "a picture is read as its file says: sharp, held at the edge, or plainly when it says nothing" {
+    let more = ",\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},\"metallicRoughnessTexture\":{\"index\":1}}}],\"textures\":[{\"source\":0,\"sampler\":0},{\"source\":1,\"sampler\":1}],\"samplers\":[{\"magFilter\":9728,\"wrapS\":33071},{\"magFilter\":9729}],\"images\":[{\"uri\":\"a.png\"},{\"uri\":\"b.png\"}]"
+    let w = Model.read(one_face("{\"mesh\":0}", more, true), "a.glb")?.paints[0].material.wgsl.clone()
+    assert w.contains("vec2u(33071u, 10497u), true)") && w.contains("textureSample(picture1, smooth_, s.uv, 0)") && w.contains("fn laid(")
+}
+
+test "a copy that leaves makes room for the next, at once and when thinned" {
+    for thin in [false, true] {
+        let s = Scene.new()
+        let m = Model.read(one_face("{\"mesh\":0}", BARE, true), "a.glb")?
+        if thin { m.thin() }
+        let p = s.model(move m, 2, .Moving, true)
+        let q = Inst { x: 1.0, y: 0.0, z: 0.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.0 }
+        let a = p.stand(mut s, q)
+        let b = p.stand(mut s, q)
+        p.leave(mut s, a)
+        p.leave(mut s, a)
+        assert s.crowds[p.crowds[0]].list[a].scale < 0.0 && s.crowds[p.crowds[0]].list[b].scale == 1.0
+        assert p.stand(mut s, q) == a && p.copies == 2 && s.crowds[p.crowds[0]].list[a].scale == 1.0
+    }
+}

@@ -17,7 +17,9 @@ pub struct Bone { pub parent: u64, pub turn: Turn, pub at: V3 }
 pub struct Clip { pub first: u32, pub frames: u32, pub seconds: f32, pub loops: bool }
 
 /// rest: every bone at rest, in the shape's own space. rows: eight numbers a bone a frame. fresh: clips that pose() changed since the last frame. far: how much farther out than at rest any bone gets.
-pub struct Body { pub bones: Vec<Bone>, pub rest: Vec<Pose>, pub clips: Vec<Clip>, pub rows: Vec<f32>, pub far: f32, pub sent: bool, pub fresh: Vec<u32> }
+/// sized: its bones also grow and shrink. faces: how many shapes its corners can be pulled towards, see mould.blood. parts: which rows say what belongs to each
+/// part of it, see part(). Choose the first two before the first clip: they make every row longer.
+pub struct Body { pub bones: Vec<Bone>, pub rest: Vec<Pose>, pub clips: Vec<Clip>, pub rows: Vec<f32>, pub far: f32, pub sent: bool, pub fresh: Vec<u32>, pub sized: bool = false, pub faces: u64 = 0, pub parts: Vec<u32> = [] }
 
 /// Which four bones a corner follows, and how much, a byte each.
 @derive(Copy)
@@ -73,25 +75,89 @@ pub fn Body.new(bones: Vec<Bone>) -> Body requires bones.len() > 0 && bones.len(
 /// Adds a move and returns its number. frames: for each frame every bone's place on its parent, bones in order.
 pub fn Body.clip(mut b: Body, seconds: f32, loops: bool, frames: [Pose]) -> u32 requires frames.len() >= b.bones.len() && frames.len() % b.bones.len() == 0 && seconds > 0.0 {
     let n = b.bones.len()
-    let first = (b.rows.len() / (8 * n)).to_u32()
-    let still: f32 = 0.0
-    for q in b.rest { still = std.f32.max(still, q.at.size()) }
+    let skins: Vec<Pose> = Vec.with_capacity<Pose>(frames.len())
     let now: Vec<Pose> = Vec.filled(n, b.rest[0])
     for f in 0..frames.len() / n {
         for i in 0..n {
             let q = frames[f * n + i]
             let w = if b.bones[i].parent < i { now[b.bones[i].parent].after(q) } else { q }
             now[i] = w
-            b.far = std.f32.max(b.far, w.at.size() - still)
-            // from rest to here, as one turn and one shift, then the shift folded into the second half of a dual quaternion
+            // from rest to here, as one turn and one shift
             let r = w.turn.after(b.rest[i].turn.back())
-            let t = w.at.sub(r.rot(b.rest[i].at))
+            skins.push(Pose { turn: r, at: w.at.sub(r.rot(b.rest[i].at)) })
+        }
+    }
+    b.clip_of(seconds, loops, skins, [], [])
+}
+
+/// The same from what each bone does to the shape at rest: turn it, then shift it. sizes: how large each bone has grown by then, before turning, or none.
+/// pulls: for each frame how far each face is pulled, 0 to 1, or none.
+pub fn Body.clip_of(mut b: Body, seconds: f32, loops: bool, skins: [Pose], sizes: [f32], pulls: [f32]) -> u32 requires skins.len() >= b.bones.len() && skins.len() % b.bones.len() == 0 && seconds > 0.0 {
+    let n = b.bones.len()
+    let first = (b.rows.len() / (8 * b.wide())).to_u32()
+    let count = skins.len() / n
+    b.rows.reserve(count * b.wide() * 8)
+    let still: f32 = 0.0
+    for q in b.rest { still = std.f32.max(still, q.at.size()) }
+    for f in 0..count {
+        for i in 0..n {
+            let r = skins[f * n + i].turn
+            let t = skins[f * n + i].at
+            let size = if sizes.len() > 0 { sizes[f * n + i] } else { 1.0f32 }
+            b.far = std.f32.max(b.far, r.rot(b.rest[i].at.mul(size)).add(t).size() + std.f32.max(0.0, size - 1.0) * still - still)
+            // the shift folded into the second half of a dual quaternion
             let d = Turn { x: t.x * 0.5, y: t.y * 0.5, z: t.z * 0.5, w: 0.0 }.after(r)
             for v in [r.x, r.y, r.z, r.w, d.x, d.y, d.z, d.w] { b.rows.push(v) }
         }
+        if b.sized { for i in 0..eights(n) * 8 { b.rows.push(if i < n && sizes.len() > 0 { sizes[f * n + i] } else { 1.0 }) } }
+        for i in 0..eights(b.faces) * 8 { b.rows.push(if i < b.faces && pulls.len() > 0 { pulls[f * b.faces + i] } else { 0.0 }) }
     }
-    b.clips.push(Clip { first, frames: (frames.len() / n).to_u32(), seconds, loops })
+    b.clips.push(Clip { first, frames: count.to_u32(), seconds, loops })
     b.clips.len().to_u32() - 1
+}
+priv fn eights(n: u64) -> u64 { (n + 7) / 8 }
+/// Makes room in every frame there is for the sizes of bones, all one until now.
+pub fn Body.grow(mut b: Body) {
+    if b.sized { return }
+    let n = b.bones.len()
+    let old = b.wide() * 8
+    let rows = std.mem.take(mut b.rows)
+    let count = rows.len() / old
+    let more = eights(n) * 8
+    b.rows.reserve(count * (old + more))
+    for f in 0..count {
+        let mask = false
+        for p in b.parts { if p.to_u64() == f { mask = true } }
+        for k in 0..n * 8 { b.rows.push(rows[f * old + k]) }
+        for i in 0..more { b.rows.push(if !mask { 1.0 } else if i < n { rows[f * old + i * 8] } else { 0.0 }) }
+        for k in n * 8..old { b.rows.push(rows[f * old + k]) }
+    }
+    b.sized = true
+}
+/// How many bones' worth of numbers a frame has: the bones themselves, then their sizes, then how far each face is pulled.
+pub fn Body.wide(b: Body) -> u64 { b.bones.len() + (if b.sized { eights(b.bones.len()) } else { 0 }) + eights(b.faces) }
+/// Where in a frame the faces begin.
+pub fn Body.face_slot(b: Body) -> u64 { (b.wide() - eights(b.faces)) * 8 }
+
+/// Names a part of the body, for over(): this bone and all that hangs on it. Choose the parts before the body goes into the scene.
+pub fn Body.part(mut b: Body, root: u64) -> u32 requires root < b.bones.len() {
+    let mine: Vec<bool> = Vec.filled(b.bones.len(), false)
+    for i in 0..b.bones.len() { mine[i] = i == root || (b.bones[i].parent < i && mine[b.bones[i].parent]) }
+    b.part_of(mine, false, if b.bones[root].parent < root { b.bones[root].parent + 1 } else { 0 })
+}
+/// The part that is all of its faces and none of its bones: one may smile while running.
+pub fn Body.faces_part(mut b: Body) -> u32 {
+    let none: Vec<bool> = Vec.filled(b.bones.len(), false)
+    b.part_of(none, true, 0)
+}
+/// One more frame, which says for each bone, size and face whether it belongs. holder: the bone the part hangs on, plus one.
+priv fn Body.part_of(mut b: Body, mine: [bool], faces: bool, holder: u64) -> u32 {
+    b.parts.push((b.rows.len() / (8 * b.wide())).to_u32())
+    let n = b.bones.len()
+    for i in 0..n { for k in 0u64..8 { b.rows.push(if k == 0 && mine[i] { 1.0 } else if k == 1 && i == 0 { holder.to_f32() } else { 0.0 }) } }
+    if b.sized { for i in 0..eights(n) * 8 { b.rows.push(if i < n && mine[i] { 1.0 } else { 0.0 }) } }
+    for _ in 0..eights(b.faces) * 8 { b.rows.push(if faces { 1.0 } else { 0.0 }) }
+    b.parts.len().to_u32() - 1
 }
 
 /// Which frame a clip is at, counted from the body's first.
@@ -115,7 +181,8 @@ pub fn Scene.tie(mut s: Scene, mesh: u64, list: Vec<Tie>) requires list.len() ==
 pub fn Scene.figure(mut s: Scene, levels: [Level], body: u64, room: u64, shades: bool) -> u64 requires levels.len() > 0 {
     // a body reaches farther than its shape at rest
     for l in levels {
-        s.meshes[l.mesh].radius += s.bodies[body].far
+        s.meshes[l.mesh].radius += s.bodies[body].far + s.meshes[l.mesh].pulled()
+        s.meshes[l.mesh].slot = s.bodies[body].face_slot().to_u32()
         let known = false
         for t in s.tied { if t.mesh == l.mesh { known = true } }
         if !known { s.tie(l.mesh, Vec.filled(s.meshes[l.mesh].verts.len(), tie([0; 4], [1.0, 0.0, 0.0, 0.0]))) }
@@ -134,7 +201,7 @@ pub fn Scene.act_since(mut s: Scene, kind: u64, copy: u64, clip: u32, start: f32
 /// Puts one bone somewhere by hand: turned by `turn` from how it is at rest, then shifted by `at`, in the shape's own space. It changes the clip for every
 /// copy that plays it, so give a copy that moves by hand a clip of one frame to itself.
 pub fn Scene.pose(mut s: Scene, body: u64, clip: u32, bone: u64, turn: Turn, at: V3) {
-    let first = (s.bodies[body].clips[clip.to_u64()].first.to_u64() * s.bodies[body].bones.len() + bone) * 8
+    let first = (s.bodies[body].clips[clip.to_u64()].first.to_u64() * s.bodies[body].wide() + bone) * 8
     let d = Turn { x: at.x * 0.5, y: at.y * 0.5, z: at.z * 0.5, w: 0.0 }.after(turn)
     let k: u64 = 0
     for v in [turn.x, turn.y, turn.z, turn.w, d.x, d.y, d.z, d.w] {
@@ -147,15 +214,82 @@ pub fn Scene.pose(mut s: Scene, body: u64, clip: u32, bone: u64, turn: Turn, at:
 
 /// Where a point of the shape at rest is now in the world, if it follows this bone: a muzzle, a hand. Leaves out any fade between two clips.
 pub fn Scene.point_on(s: Scene, kind: u64, copy: u64, bone: u64, p: V3) -> V3 {
+    let w = s.pose_on(kind, copy, bone)
+    let i = s.kinds[kind].copies[copy]
+    v3(i.x, i.y, i.z).add(i.turn.rot(w.turn.rot(p).add(w.at).mul(i.scale)))
+}
+/// What a bone of this copy does to the shape at rest just now, a part that does something else of its own included.
+pub fn Scene.pose_on(s: Scene, kind: u64, copy: u64, bone: u64) -> Pose {
     let body = s.crowds[s.kinds[kind].crowds[0]].body.to_u64()
     let m = s.kinds[kind].moves[copy]
     let f = (s.bodies[body].clips[m.clip.to_u64()].frame_at(m.start, m.rate, s.time) + 0.5).to_u64()
-    let at = (f * s.bodies[body].bones.len() + bone) * 8
-    let r = s.bodies[body].rows.view_of()
+    let base = s.bodies[body].pose_at(f, bone)
+    if s.kinds[kind].overs.len() == 0 { return base }
+    let o = s.kinds[kind].overs[copy]
+    if o.much(s.time) < 0.5 { return base }
+    let mask = s.bodies[body].parts[o.part.to_u64()].to_u64() * s.bodies[body].wide() * 8
+    if s.bodies[body].rows[mask + bone * 8] < 0.5 { return base }
+    let g = (s.bodies[body].clips[o.clip.to_u64()].frame_at(o.start, o.rate, s.time) + 0.5).to_u64()
+    let own = s.bodies[body].pose_at(g, bone)
+    let holder = s.bodies[body].rows[mask + 1].to_u64()
+    if holder == 0 { return own }
+    let here = s.bodies[body].pose_at(f, holder - 1)
+    let there = s.bodies[body].pose_at(g, holder - 1)
+    let back = there.turn.back()
+    here.after(Pose { turn: back, at: back.rot(there.at.mul(-1.0)) }).after(own)
+}
+/// Where something held by a bone is: `held` says how it lies against the shape at rest, the answer how it lies in the world.
+pub fn Scene.held(s: Scene, kind: u64, copy: u64, bone: u64, held: Inst) -> Inst {
+    let w = s.pose_on(kind, copy, bone)
+    let i = s.kinds[kind].copies[copy]
+    let p = v3(i.x, i.y, i.z).add(i.turn.rot(w.turn.rot(v3(held.x, held.y, held.z)).add(w.at).mul(i.scale)))
+    Inst { x: p.x, y: p.y, z: p.z, scale: held.scale * i.scale, turn: i.turn.after(w.turn).after(held.turn), a: held.a, b: held.b, c: held.c, d: held.d }
+}
+pub fn Body.pose_at(b: Body, frame: u64, bone: u64) -> Pose {
+    let at = (frame * b.wide() + bone) * 8
+    let r = b.rows.view_of()
     let q = Turn { x: r[at], y: r[at + 1], z: r[at + 2], w: r[at + 3] }
     let d = Turn { x: r[at + 4], y: r[at + 5], z: r[at + 6], w: r[at + 7] }.after(q.back())
-    let i = s.kinds[kind].copies[copy]
-    v3(i.x, i.y, i.z).add(i.turn.rot(q.rot(p).add(v3(d.x, d.y, d.z).mul(2.0)).mul(i.scale)))
+    Pose { turn: q, at: v3(d.x, d.y, d.z).mul(2.0) }
+}
+
+/// What part of a copy does while the rest goes on: which part and which clip, since when and how fast, and the clip it is coming from, as in Move. It comes in
+/// from `from` on over `rise` seconds and goes again from `until` on over `fall` seconds.
+@derive(Copy)
+pub struct Over { pub part: u32, pub clip: u32, pub start: f32, pub rate: f32, pub was: u32, pub was_start: f32, pub was_rate: f32, pub since: f32, pub blend: f32, pub from: f32, pub rise: f32, pub until: f32, pub fall: f32 }
+priv const NOTHING_OVER: Over = Over { part: 0, clip: 0, start: 0.0, rate: 1.0, was: 0, was_start: 0.0, was_rate: 1.0, since: 0.0, blend: 0.0, from: 0.0, rise: 0.0, until: -1.0e9, fall: 0.0 }
+/// How much of it shows, 0 to 1.
+@inline
+pub fn Over.much(o: Over, time: f32) -> f32 {
+    let t = std.f32.min((time - o.from) / std.f32.max(o.rise, 0.0001), 1.0 - (time - o.until) / std.f32.max(o.fall, 0.0001))
+    std.f32.clamp(t, 0.0, 1.0)
+}
+
+/// One part of the copy starts this clip now, whatever the rest of it is doing: it waves while it walks, or fires while it runs. The part stays joined to the
+/// bone it hangs on. It lasts until over_end(), or, if the clip does not loop, until that is done.
+pub fn Scene.over(mut s: Scene, kind: u64, copy: u64, part: u32, clip: u32, rate: f32, blend: f32) requires s.kinds[kind].overs.len() > copy {
+    let t = s.time
+    let o = s.kinds[kind].overs[copy]
+    let much = if o.part == part { o.much(t) } else { 0.0 }
+    let c = s.bodies[s.crowds[s.kinds[kind].crowds[0]].body.to_u64()].clips[clip.to_u64()]
+    let until = if c.loops { 1.0e9 } else { std.f32.max(t, t + c.seconds / std.f32.max(rate, 0.0001) - blend) }
+    s.kinds[kind].overs[copy] = Over { part, clip, start: t, rate, was: o.clip, was_start: o.start, was_rate: o.rate, since: t, blend: if much > 0.0 { blend } else { 0.0 }, from: t - much * blend, rise: blend, until, fall: blend }
+}
+pub fn Scene.over_end(mut s: Scene, kind: u64, copy: u64, blend: f32) requires s.kinds[kind].overs.len() > copy {
+    if s.kinds[kind].overs[copy].until > s.time {
+        s.kinds[kind].overs[copy].until = s.time
+        s.kinds[kind].overs[copy].fall = blend
+    }
+}
+/// Which frame, the frame it is leaving, how much of that is left, and which rows say what belongs to the part, plus how much of all this shows.
+@inline
+pub fn Over.now(o: Over, b: Body, time: f32, coarse: bool) -> simd<f32, 4> {
+    let much = o.much(time)
+    if much <= 0.0 { return std.simd.f32x4.splat(0.0) }
+    let clips = b.clips.view_of()
+    let m = Move { clip: o.clip, start: o.start, rate: o.rate, was: o.was, was_start: o.was_start, was_rate: o.was_rate, since: o.since, blend: o.blend }
+    let q: [f32; 4] = m.now(clips, time, 0.0, coarse).to_array()
+    std.simd.f32x4.from_array([q[0], q[1], q[2], b.parts[o.part.to_u64()].to_f32() + much * much * (3.0 - 2.0 * much) * 0.998])
 }
 
 /// Which frame it is at, the frame of what it is leaving, how much of that is left, how many bones. coarse: whole frames only, which is half the reading,
@@ -178,7 +312,7 @@ pub fn Move.now(m: Move, clips: [Clip], time: f32, bones: f32, coarse: bool) -> 
 }
 
 // Buffers of bodies come right after those of crowds: one per tied mesh, one per body, one per crowd. Without bodies there are none.
-pub fn Scene.body_buffers(s: Scene) -> u64 { if s.bodies.len() > 0 { s.tied.len() + s.bodies.len() + s.crowds.len() } else { 0 } }
+pub fn Scene.body_buffers(s: Scene) -> u64 { if s.bodies.len() > 0 { s.tied.len() + s.bodies.len() + s.crowds.len() + (if s.pull_count() > 0 { 1u64 } else { 0 }) } else { 0 } }
 pub fn Scene.tie_buffer(s: Scene, mesh: u64) -> u64 {
     let at = 1 + 2 * s.meshes.len() + 2 * s.crowds.len()
     for i in 0..s.tied.len() { if s.tied[i].mesh == mesh { return at + i } }
@@ -187,31 +321,32 @@ pub fn Scene.tie_buffer(s: Scene, mesh: u64) -> u64 {
 pub fn Scene.row_buffer(s: Scene, body: u64) -> u64 { 1 + 2 * s.meshes.len() + 2 * s.crowds.len() + s.tied.len() + body }
 pub fn Scene.move_buffer(s: Scene, crowd: u64) -> u64 { s.row_buffer(s.bodies.len()) + crowd }
 
-/// What a shader needs to bend a corner. moves: as move_of() gives them.
+/// What a shader needs to bend a corner. moves: as Move.now() gives them. bend() and mould() come from bones_for().
 priv const BONES: str = r#"
 @group(0) @binding(24) var<storage, read> rows: array<vec4f>;
 struct Tied { @location(6) bones: vec4u, @location(7) shares: vec4f, @location(8) moves: vec4f }
 struct Bent { r: vec4f, d: vec4f }
-fn bend(t: Tied) -> Bent {
-    var r = vec4f(0.0); var d = vec4f(0.0); let many = u32(t.moves.w); let lead = rows[(u32(t.moves.x) * many + t.bones.x) * 2u];
+fn gather(bones: vec4u, shares: vec4f, moves: vec3f, many: u32) -> Bent {
+    var r = vec4f(0.0); var d = vec4f(0.0); let lead = rows[(u32(moves.x) * many + bones.x) * 2u];
     for (var s = 0; s < 2; s++) {
-        let part = select(t.moves.z, 1.0 - t.moves.z, s == 0); if (part <= 0.0) { continue; }
-        let f = select(t.moves.y, t.moves.x, s == 0); let whole = u32(f); let rest = fract(f);
+        let part = select(moves.z, 1.0 - moves.z, s == 0); if (part <= 0.0) { continue; }
+        let f = select(moves.y, moves.x, s == 0); let whole = u32(f); let rest = fract(f);
         for (var k = 0; k < 4; k++) {
-            let w = t.shares[k] * part; if (w == 0.0) { continue; }
-            let at = (whole * many + t.bones[k]) * 2u; let q = rows[at]; let g = select(-w, w, dot(q, lead) >= 0.0) * (1.0 - rest); r += q * g; d += rows[at + 1u] * g;
+            let w = shares[k] * part; if (w == 0.0) { continue; }
+            let at = (whole * many + bones[k]) * 2u; let q = rows[at]; let g = select(-w, w, dot(q, lead) >= 0.0) * (1.0 - rest); r += q * g; d += rows[at + 1u] * g;
             if (rest > 0.0) { let on = at + many * 2u; let o = rows[on]; let h = select(-w, w, dot(o, lead) >= 0.0) * rest; r += o * h; d += rows[on + 1u] * h; }
         }
     }
-    let l = 1.0 / length(r); return Bent(r * l, d * l);
+    return Bent(r, d);
 }
+fn whole(b: Bent) -> Bent { let l = 1.0 / length(b.r); return Bent(b.r * l, b.d * l); }
 fn bent(b: Bent, p: vec3f) -> vec3f { return spin(b.r, p) + 2.0 * (b.r.w * b.d.xyz - b.d.w * b.r.xyz + cross(b.r.xyz, b.d.xyz)); }
 "#
 
 priv const SHADE_BODIES: str = r#"
 @group(0) @binding(1) var<uniform> which: vec4u;
 @vertex fn vs(i: In, t: Tied) -> @builtin(position) vec4f {
-    var j = i; j.p = vec4f(bent(bend(t), i.p.xyz), i.p.w); let q = F.shade * vec4f(place(j), 1.0); let c = F.square[which.x]; return vec4f(q.xy * c.z + c.xy, q.z + c.w, 1.0);
+    let j = mould(i, t, bend(t)); let q = F.shade * vec4f(place(j), 1.0); let c = F.square[which.x]; return vec4f(q.xy * c.z + c.xy, q.z + c.w, 1.0);
 }
 "#
 
@@ -228,7 +363,7 @@ fn wend(q: Way, v: vec3f) -> vec3f { return q.x * v.x + q.y * v.y + q.z * v.z; }
 "#
 priv const BODY_FADES: str = r#"
 @vertex fn vs(i: In, @location(5) fade: f32, t: Tied) -> Out {
-    let b = bend(t); var j = i; j.p = vec4f(bent(b, i.p.xyz), i.p.w); var o = hand(j); o.lp = i.p.xyz * i.at.w; o.fade = fade;
+    let b = bend(t); var o = hand(mould(i, t, b)); o.lp = i.p.xyz * i.at.w; o.fade = fade;
     o.bx = spin(i.turn, spin(b.r, vec3f(1.0, 0.0, 0.0))); o.by = spin(i.turn, spin(b.r, vec3f(0.0, 1.0, 0.0))); return o;
 }
 "#

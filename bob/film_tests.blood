@@ -1,0 +1,38 @@
+namespace bob
+
+test "a picture left alone keeps its shader to the letter, and a graded one is graded once" {
+    assert Film {}.graded(FILM) == FILM
+    let o = Film { contrast: 1.1, colour: 0.5, dim: 0.3 }.graded(FILM)
+    assert o.contains("0.2126") && o.contains("pow(c / 0.18") && o.contains("let mid") && !o.contains(TONED)
+}
+
+test "a flat camera shows as much far off as near, and a click finds the ground" {
+    let c = Camera.flat(v3(5.0, 0.0, 7.0), v3(1.0, -1.0, 1.0), 20.0, 40.0)
+    // ten metres up the picture is its upper edge, whether thirty metres nearer or farther
+    let f = c.ahead
+    let up = f.cross(v3(0.0, 1.0, 0.0).cross(f).unit())
+    for d in [-30.0f32, 0.0, 30.0] {
+        if c.shown(v3(5.0, 0.0, 7.0).add(up.mul(10.0)).add(f.mul(d)), 1.6) is .Some(q) { assert std.f32.abs(q.y - 1.0) < 0.06 && std.f32.abs(q.x) < 0.001 } else { assert false }
+    }
+    if c.ground(0.0, 0.0, 1.6, 0.0) is .Some(p) { assert p.sub(v3(5.0, 0.0, 7.0)).size() < 0.01 } else { assert false }
+    // there and back
+    if c.ground(0.4, -0.3, 1.6, 0.0) is .Some(p) { if c.shown(p, 1.6) is .Some(q) { assert std.f32.abs(q.x - 0.4) < 0.001 && std.f32.abs(q.y + 0.3) < 0.001 } }
+}
+
+test "a line through a figure finds the bone it hits, wherever that has gone" {
+    let up = v3(0.0, 1.0, 0.0)
+    let b = Body.new([Bone { parent: 0, turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }, Bone { parent: 0, turn: NO_TURN, at: up }])
+    let still = Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }
+    let _ = b.clip(1.0, true, [still, Pose { turn: NO_TURN, at: v3(3.0, 1.0, 0.0) }])
+    let s = Scene.new()
+    let m = s.mesh(block(0.4, 2.0, 0.4))
+    s.tie(m, [tie([if v.y > 0.0 { 1 } else { 0 }, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]) for v in s.meshes[m].verts])
+    let body = s.body(move b)
+    let k = s.figure([Level { mesh: m, material: s.material(plain()), error: 0.0 }], body, 4, true)
+    let _ = s.place(k, Inst { x: 10.0, y: 0.0, z: 5.0, scale: 2.0, turn: yaw(std.f32.PI), a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
+    let ahead = v3(0.0, 0.0, 1.0)
+    // turned about, its top leans six metres to the left; its foot stays
+    if s.first_body([k], v3(4.0, 1.9, 0.0), ahead, 99.0) is .Some(h) { assert h.bone == 1 && std.f32.abs(h.far - 4.6) < 0.001 && h.out.z < -0.9 } else { assert false }
+    if s.first_body([k], v3(10.0, -1.9, 0.0), ahead, 99.0) is .Some(h) { assert h.bone == 0 } else { assert false }
+    assert s.first_body([k], v3(10.0, 1.9, 0.0), ahead, 99.0) is .None
+}

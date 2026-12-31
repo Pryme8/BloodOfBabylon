@@ -1,0 +1,45 @@
+/// Grains of every ready-made kind side by side, one source that flies about, and bursts.
+namespace demo
+
+@derive(Copy)
+pub struct Fair { pub on: bool, pub comet: u64, pub burst: u64, pub next: f32 }
+
+/// count: so many grains more, from fountains of sparks behind the rest.
+pub fn strew(mut s: bob.Scene, count: u64) -> Night {
+    s.sprays.room = 1024
+    s.sprays.grains = 2_000_000
+    s.sun.colour = bob.v3(0.9, 0.8, 0.7)
+    s.air = bob.Air { sky: bob.v3(0.05, 0.06, 0.09), ground: bob.v3(0.02, 0.02, 0.02), low: bob.v3(0.035, 0.04, 0.055), high: bob.v3(0.012, 0.016, 0.03), thick: 0.004, exposure: 1.0 }
+    s.sun.reach = 20.0
+    let up = bob.v3(0.0, 1.0, 0.0)
+    let ring = "fn grain(g: Grain) -> vec4f { let r = length(g.at); return vec4f(1.0, 1.0, 1.0, smoothstep(0.55, 0.8, r) * smoothstep(1.0, 0.85, r)); }"
+    let kinds = [s.spray(bob.flames()), s.spray(bob.smoke()), s.spray(bob.sparks()), s.spray(bob.glimmer()), s.spray(bob.drops()), s.spray(bob.dust()), s.spray(bob.Spray { rate: 5.0, life: 1.2, life_spread: 0.0, speed: 0.0, size: 0.1, size_end: 2.2, size_spread: 0.0, colour: bob.v3(1.0, 2.2, 4.0), colour_end: bob.v3(0.6, 0.4, 3.0), glow: 1.0, look: ring }), s.spray(bob.snow())]
+    for i in 0u64..7 { let _ = s.pour(kinds[i], bob.v3(i.to_f32() * 1.9 - 5.7, if i == 6 { 1.2 } else { 0.1 }, 0.0), up) }
+    let _ = s.pour(kinds[1], bob.v3(-5.7, 0.9, 0.0), up)
+    let _ = s.pour(kinds[7], bob.v3(0.0, 6.0, 4.0), up)
+    let comet = s.pour(s.spray(bob.Spray { life: 1.6, speed: 0.4, cone: 3.15, size: 0.16, size_end: 0.02, colour: bob.v3(8.0, 4.0, 1.2), colour_end: bob.v3(2.0, 0.3, 1.6), glow: 1.0, rate: 900.0 }), bob.v3(0.0, 2.0, 0.0), up)
+    let burst = s.spray(bob.Spray { life: 1.6, life_spread: 0.3, speed: 9.0, speed_spread: 0.2, cone: 3.15, fall: bob.v3(0.0, -3.0, 0.0), drag: 1.8, size: 0.09, size_end: 0.03, colour: bob.v3(6.0, 6.0, 6.0), colour_end: bob.v3(2.0, 1.2, 1.0), glow: 1.0, stretch: 0.03 })
+    if count > 0 {
+        let many = s.spray(bob.Spray { life: 2.0, life_spread: 0.2, speed: 8.0, cone: 0.35, fall: bob.v3(0.0, -9.8, 0.0), size: 0.03, size_end: 0.02, colour: bob.v3(2.0, 1.4, 0.6), colour_end: bob.v3(1.6, 0.3, 0.1), glow: 1.0, rate: 2000.0 })
+        for i in 0..count / 4000 { let _ = s.pour(many, bob.v3((i % 20).to_f32() * 1.5 - 15.0, 0.0, 8.0 + (i / 20).to_f32() * 1.5), up) }
+    }
+    let plain = s.material(bob.plain())
+    let floor = s.crowd(s.mesh(bob.block(400.0, 0.2, 400.0)), plain, 1, .Still, false)
+    s.crowds[floor].list.push(bob.Inst { x: 0.0, y: -0.1, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.20, b: 0.19, c: 0.18, d: 0.8 })
+    let posts = s.crowd(s.mesh(bob.block(0.5, 0.2, 0.5)), plain, 8, .Still, true)
+    for i in 0u64..7 { s.crowds[posts].list.push(bob.Inst { x: i.to_f32() * 1.9 - 5.7, y: 0.0, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.3, b: 0.3, c: 0.32, d: 0.5 }) }
+    let o = bob.Orbit.new(bob.v3(0.0, 1.5, 0.0), 12.0)
+    o.tilt = 0.12
+    Night { on: true, orbit: o, last: 0.0, swings: false, fair: Fair { on: true, comet, burst, next: 1.0 } }
+}
+
+pub fn Fair.step(mut f: Fair, mut s: bob.Scene, t: f32) {
+    if !f.on { return }
+    let (x, z) = std.f32.sin_cos(t * 2.2)
+    s.move_source(f.comet, bob.v3(x * 4.0, 3.4 + 0.6 * std.f32.sin(t * 3.7), z * 2.0), bob.v3(0.0, 1.0, 0.0))
+    if t > f.next {
+        let hue = t * 1.7
+        let _ = s.burst_as(f.burst, bob.v3(6.0 * std.f32.sin(t * 5.1), 4.5, 3.0), bob.v3(0.0, 1.0, 0.0), 300, 1.0, bob.v3(1.0 + std.f32.sin(hue), 1.0 + std.f32.sin(hue + 2.1), 1.0 + std.f32.sin(hue + 4.2)))
+        f.next = t + 0.7
+    }
+}

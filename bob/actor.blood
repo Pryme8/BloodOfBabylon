@@ -1,0 +1,461 @@
+/// Whole characters from glTF 2.0 files in one piece (.glb): shapes, materials and pictures as `Model` reads them, and with them bones, every move the file
+/// holds, and the faces a mesh can make. `Actor.read` works all of it out once; from then on a troupe of thousands costs what body.blood says.
+/// Bones may be scaled, and parts that hang on moving nodes without any skin move as well: a turret, a wheel, a sword in a hand.
+namespace bob
+
+/// All corners that share one material, as one shape. Its corners lie as the body rests.
+priv struct ActorPart { mesh: Mesh, ties: Vec<Tie>, paint: u64, coarser: Vec<ActorLevel> }
+priv struct ActorLevel { mesh: Mesh, ties: Vec<Tie>, error: f32 }
+/// What baking a move needs to know of the file the figure came from. calm: how far each face is pulled when no move says so. pulled: which faces each node has.
+priv struct ActorFrame { names: Vec<str>, rest: Vec<ActorPose>, still: Vec<Option<Stand>>, up: Vec<u64>, order: Vec<u64>, bones: Vec<ActorBone>, calm: Vec<f32>, pulled: Vec<(u64, Vec<u64>)> }
+priv fn no_frame() -> ActorFrame { ActorFrame { names: [], rest: [], still: [], up: [], order: [], bones: [], calm: [], pulled: [] } }
+/// moves, bones, faces: their names in the file, by number. low, high: the box round the figure at rest. left_out: see `Model`.
+pub struct Actor { priv parts: Vec<ActorPart>, priv frame: ActorFrame, pub paints: Vec<Paint>, pub body: Body, pub moves: Vec<str>, pub bones: Vec<str>, pub faces: Vec<str>, pub low: V3, pub high: V3, pub left_out: u64 }
+
+/// What moves corners: a node of the file, and how a corner at rest gets into that node's own space. An unmoved one has no node.
+@derive(Copy)
+priv struct ActorBone { node: u64, bind: Stand }
+/// Where a node stands on the node it hangs on.
+@derive(Copy)
+priv struct ActorPose { at: V3, turn: Turn, size: V3 }
+/// One shape to read: which mesh, on which node, moved by which bones.
+priv struct ActorShape { mesh: u64, node: u64, skin: Option<u64>, bones: Vec<u64>, base: Stand, faces: Vec<u64> }
+
+/// The way back: from the world into the space of `s`.
+pub fn Stand.inverse(s: Stand) -> Stand {
+    let u = 1.0 / s.x.cross(s.y).dot(s.z)
+    // the rows of the inverse
+    let a = s.y.cross(s.z).mul(u)
+    let b = s.z.cross(s.x).mul(u)
+    let c = s.x.cross(s.y).mul(u)
+    let o = Stand { x: v3(a.x, b.x, c.x), y: v3(a.y, b.y, c.y), z: v3(a.z, b.z, c.z), at: v3(0.0, 0.0, 0.0) }
+    o.at = o.turned(s.at).mul(-1.0)
+    o
+}
+/// As a turn, a shift and one size, the middle one where it is stretched.
+pub fn Stand.rigid(s: Stand) -> (Pose, f32) {
+    let volume = s.x.cross(s.y).dot(s.z)
+    let size = std.f32.pow(std.f32.abs(volume), 1.0 / 3.0)
+    if size < 1.0e-6 { return (Pose { turn: NO_TURN, at: s.at }, 0.0) }
+    let x = s.x.unit()
+    let y = s.y.sub(x.mul(x.dot(s.y))).unit()
+    (Pose { turn: turn_of(x, y, x.cross(y)), at: s.at }, size)
+}
+priv fn even(size: f32) -> Stand { stand_of(v3(0.0, 0.0, 0.0), NO_TURN, v3(size, size, size)) }
+
+/// How much of the way from one key to the next, and between which: a clip's times are looked through from the front, never searched.
+pub struct ActorTrack { node: u64, path: u32, input: Numbers, output: Numbers, how: u32, key: u64, size: f32 }
+priv const AT: u32 = 0
+priv const TURNS: u32 = 1
+priv const SIZE: u32 = 2
+priv const PULLS: u32 = 3
+/// Number k of what the track says at time t, of `wide` numbers a key. The key must have been brought up to t.
+pub fn ActorTrack.value(q: ActorTrack, b: [u8], t: f32, wide: u64, k: u64) -> f32 {
+    let last = q.input.count - 1
+    let i = q.key
+    let j = std.num.min(i + 1, last)
+    // the numbers of a face lie one by one, all others in threes or fours
+    let per: u64 = if q.how == 2 { 3 } else { 1 }
+    let mid: u64 = if q.how == 2 { 1 } else { 0 }
+    let t0 = q.input.get(b, i, 0)
+    let t1 = q.input.get(b, j, 0)
+    let a = q.read(b, i * per + mid, wide, k)
+    if j == i || t <= t0 || t1 <= t0 { return a }
+    let u = std.f32.min(1.0, (t - t0) / (t1 - t0))
+    if q.how == 0 { return if u >= 1.0 { q.read(b, j, wide, k) } else { a } }
+    let e = q.read(b, j * per + mid, wide, k)
+    if q.how == 1 { return a + (e - a) * u }
+    let out = q.read(b, i * per + 2, wide, k) * (t1 - t0)
+    let in_ = q.read(b, j * per, wide, k) * (t1 - t0)
+    let u2 = u * u
+    let u3 = u2 * u
+    a * (2.0 * u3 - 3.0 * u2 + 1.0) + out * (u3 - 2.0 * u2 + u) + e * (3.0 * u2 - 2.0 * u3) + in_ * (u3 - u2)
+}
+@inline
+pub fn ActorTrack.read(q: ActorTrack, b: [u8], item: u64, wide: u64, k: u64) -> f32 { if q.path == PULLS { q.output.get(b, item * wide + k, 0) } else { q.output.get(b, item, k) } }
+pub fn ActorTrack.turn(q: ActorTrack, b: [u8], t: f32) -> Turn {
+    let r = Turn { x: q.value(b, t, 4, 0), y: q.value(b, t, 4, 1), z: q.value(b, t, 4, 2), w: q.value(b, t, 4, 3) }
+    if q.how == 1 && q.key + 1 < q.input.count {
+        // the short way round
+        let i = q.key
+        let a = Turn { x: q.output.get(b, i, 0), y: q.output.get(b, i, 1), z: q.output.get(b, i, 2), w: q.output.get(b, i, 3) }
+        let e = Turn { x: q.output.get(b, i + 1, 0), y: q.output.get(b, i + 1, 1), z: q.output.get(b, i + 1, 2), w: q.output.get(b, i + 1, 3) }
+        if a.x * e.x + a.y * e.y + a.z * e.z + a.w * e.w < 0.0 {
+            let t0 = q.input.get(b, i, 0)
+            let u = std.f32.clamp((t - t0) / std.f32.max(q.input.get(b, i + 1, 0) - t0, 1.0e-9), 0.0, 1.0)
+            r = Turn { x: a.x * (1.0 - u) - e.x * u, y: a.y * (1.0 - u) - e.y * u, z: a.z * (1.0 - u) - e.z * u, w: a.w * (1.0 - u) - e.w * u }
+        }
+    }
+    let l = std.f32.max(1.0e-9, (r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w).sqrt())
+    Turn { x: r.x / l, y: r.y / l, z: r.z / l, w: r.w / l }
+}
+
+/// Where every node is, from where each stands on the one above it. order: parents before children.
+priv fn worlds(poses: [ActorPose], still: [Option<Stand>], up: [u64], order: [u64], mut out: Vec<Stand>) {
+    for i in order {
+        let own = if still[i] is .Some(m) { m } else { stand_of(poses[i].at, poses[i].turn, poses[i].size) }
+        out[i] = if up[i] == NO_BONE { own } else { out[up[i]].over(own) }
+    }
+}
+
+/// url: where the page fetches this very file, as for `Model.read`. Every move becomes a clip of 30 frames a second that loops; see `once`.
+pub fn Actor.read(file: [u8], url: str) -> Actor fails { std.json.Bad } {
+    let long = word(file, 12).to_u64()
+    let d = std.json.decode_bytes<ModelFile>(file[20..20 + long])?
+    let data = 28 + long
+    let m = Model { meshes: [], paints: [], parts: [], lights: [], sun: .None, low: v3(1.0e9, 1.0e9, 1.0e9), high: v3(-1.0e9, -1.0e9, -1.0e9), left_out: 0 }
+    for p in d.materials { m.paints.push(paint_of(d, p, url, data)) }
+    let bare = m.paints.len()
+    let n = d.nodes.len()
+    // the nodes that are there, parents first
+    let up: Vec<u64> = Vec.filled(n, NO_BONE)
+    for i in 0..n { for c in d.nodes[i].children { up[c] = i } }
+    let order: Vec<u64> = []
+    let next: Vec<u64> = []
+    for r in d.scenes[d.scene].nodes { next.push(r) }
+    while next.len() > 0 {
+        let i = next.pop() ?? break
+        order.push(i)
+        for c in d.nodes[i].children { next.push(c) }
+    }
+    let rest: Vec<ActorPose> = []
+    let still: Vec<Option<Stand>> = []
+    for q in d.nodes {
+        let t = q.translation.view_of()
+        let r = q.rotation.view_of()
+        let s = q.scale.view_of()
+        rest.push(ActorPose { at: if t.len() == 3 { v3(t[0], t[1], t[2]) } else { v3(0.0, 0.0, 0.0) }, turn: if r.len() == 4 { Turn { x: r[0], y: r[1], z: r[2], w: r[3] } } else { NO_TURN }, size: if s.len() == 3 { v3(s[0], s[1], s[2]) } else { v3(1.0, 1.0, 1.0) } })
+        still.push(if q.matrix.len() == 16 { Option<Stand>.Some(own_stand(q)) } else { Option<Stand>.None })
+    }
+    let home: Vec<Stand> = Vec.filled(n, even(1.0))
+    worlds(rest, still, up, order, mut home)
+    // which nodes any move touches, themselves or through what they hang on
+    let stirs: Vec<bool> = Vec.filled(n, false)
+    for a in d.animations { for c in a.channels { if c.target.path != "weights" { if c.target.node is .Some(v) { stirs[v] = true } } } }
+    for i in order { if up[i] != NO_BONE && stirs[up[i]] { stirs[i] = true } }
+    // bones as they are found, and the shapes they move
+    let found: Vec<ActorBone> = []
+    let shapes: Vec<ActorShape> = []
+    let faces: Vec<str> = []
+    for i in order {
+        let mesh = if d.nodes[i].mesh is .Some(v) { v } else { continue }
+        if d.nodes[i].extensions is .Some(e) { if e.KHR_node_visibility is .Some(v) { if !v.visible { continue } } }
+        let q = ActorShape { mesh, node: i, skin: d.nodes[i].skin, bones: [], base: home[i].mirrored(), faces: [] }
+        if d.nodes[i].skin is .Some(k) {
+            let binds = d.numbers_if(data, d.skins[k].inverseBindMatrices)
+            let size: f32 = 0.0
+            for j in 0..d.skins[k].joints.len() {
+                let node = d.skins[k].joints[j]
+                let bind = even(1.0)
+                if binds is .Some(w) { bind = Stand { x: v3(w.get(file, j, 0), w.get(file, j, 1), w.get(file, j, 2)), y: v3(w.get(file, j, 4), w.get(file, j, 5), w.get(file, j, 6)), z: v3(w.get(file, j, 8), w.get(file, j, 9), w.get(file, j, 10)), at: v3(w.get(file, j, 12), w.get(file, j, 13), w.get(file, j, 14)) } }
+                // files often draw a figure in centimetres and scale its bones: the corners take that size once and for all
+                if j == 0 { size = home[node].over(bind).rigid().1 }
+                q.bones.push(bone_among(mut found, node, bind.over(even(1.0 / std.f32.max(size, 1.0e-9))).mirrored()))
+            }
+            q.base = even(size)
+        } else if stirs[i] { q.bones.push(bone_among(mut found, i, home[i].mirrored().inverse())) } else { q.bones.push(bone_among(mut found, NO_BONE, even(1.0))) }
+        // faces of one name are one face, on whatever mesh: teeth go with the mouth
+        let many: u64 = 0
+        for p in d.meshes[mesh].primitives { many = std.num.max(many, p.targets.len()) }
+        for k in 0..many {
+            let name = if d.meshes[mesh].extras is .Some(e) { if k < e.targetNames.len() { e.targetNames[k].clone() } else { "$i.$k" } } else { "$i.$k" }
+            let at = faces.len()
+            for f in 0..faces.len() { if faces[f] == name { at = f } }
+            if at == faces.len() { faces.push(name) }
+            q.faces.push(at)
+        }
+        shapes.push(move q)
+    }
+    if found.len() == 0 { found.push(ActorBone { node: NO_BONE, bind: even(1.0) }) }
+    // in the order of the nodes, so that each comes after what it hangs on
+    let place: Vec<u64> = Vec.filled(found.len(), 0)
+    let bones: Vec<ActorBone> = []
+    let first: Vec<u64> = Vec.filled(n, NO_BONE)
+    for k in 0..found.len() { if found[k].node == NO_BONE { place[k] = bones.len(); bones.push(found[k]) } }
+    for i in order { for k in 0..found.len() {
+        if found[k].node != i { continue }
+        if first[i] == NO_BONE { first[i] = bones.len() }
+        place[k] = bones.len()
+        bones.push(found[k])
+    } }
+    // the bones of the body: where each has its joint in the figure at rest
+    let joints: Vec<Pose> = []
+    let list: Vec<Bone> = []
+    let names: Vec<str> = []
+    for k in 0..bones.len() {
+        let me = bones[k].bind.inverse().rigid().0
+        joints.push(me)
+        let holder = k
+        if bones[k].node != NO_BONE {
+            if first[bones[k].node] < k { holder = first[bones[k].node] }
+            let i = up[bones[k].node]
+            while i != NO_BONE && holder == k {
+                if first[i] != NO_BONE { holder = first[i] }
+                i = up[i]
+            }
+        }
+        names.push(if bones[k].node == NO_BONE { "" } else { d.nodes[bones[k].node].name.clone() })
+        if holder == k { list.push(Bone { parent: k, turn: me.turn, at: me.at }) } else {
+            let back = joints[holder].turn.back()
+            list.push(Bone { parent: holder, turn: back.after(me.turn), at: back.rot(me.at.sub(joints[holder].at)) })
+        }
+    }
+    let body = Body.new(list)
+    body.faces = faces.len()
+    let o = Actor { parts: [], frame: no_frame(), paints: [], body, moves: [], bones: names, faces, low: m.low, high: m.high, left_out: 0 }
+    for q in shapes { o.add_part(mut m, d, file, data, q, place, bare, url) }
+    o.paints = std.mem.take(mut m.paints)
+    o.left_out = m.left_out
+    if o.parts.len() == 0 { o.low = v3(0.0, 0.0, 0.0); o.high = o.low }
+    // how far each face is pulled when no move says so
+    let calm: Vec<f32> = Vec.filled(o.faces.len(), 0.0)
+    for q in shapes {
+        let w = if d.nodes[q.node].weights.len() > 0 { d.nodes[q.node].weights.view_of() } else { d.meshes[q.mesh].weights.view_of() }
+        for k in 0..std.num.min(w.len(), q.faces.len()) { calm[q.faces[k]] = w[k] }
+    }
+    let own: Vec<u64> = []
+    for i in 0..n { own.push(i) }
+    o.frame = ActorFrame { names: [q.name.clone() for q in d.nodes], rest, still, up, order, bones, calm, pulled: [(q.node, q.faces.clone()) for q in shapes] }
+    o.take_moves(d, file, data, own, false)
+    if d.animations.len() == 0 { o.bake("rest", 0.0, [], file) }
+    o
+}
+
+/// Takes over the moves of another file whose bones have the same names, as programs hand out one figure and its moves apart. Bones turn as they do there
+/// but keep their own lengths; only the bone all others hang on also travels, as far as this figure is tall next to that one. Before parts are chosen.
+pub fn Actor.learn(mut o: Actor, file: [u8]) fails { std.json.Bad } {
+    let long = word(file, 12).to_u64()
+    let d = std.json.decode_bytes<ModelFile>(file[20..20 + long])?
+    let known: Map<str, u64> = Map.new()
+    for i in 0..o.frame.names.len() { if o.frame.names[i].len() > 0 { known.insert(o.frame.names[i].clone(), i) } }
+    let to: Vec<u64> = []
+    for q in d.nodes { to.push(known.get(q.name) ?? NO_BONE) }
+    o.take_moves(d, file, 28 + long, to, true)
+}
+
+/// to: which node of the figure each node of the file is.
+pub fn Actor.take_moves(mut o: Actor, d: ModelFile, file: [u8], data: u64, to: [u64], foreign: bool) {
+    // the first bones, those that hang on no other, may travel
+    let tops: Vec<bool> = Vec.filled(o.frame.names.len(), false)
+    for b in o.frame.bones.view_of() {
+        if b.node == NO_BONE { continue }
+        let top = true
+        let i = o.frame.up[b.node]
+        while i != NO_BONE {
+            for c in o.frame.bones.view_of() { if c.node == i { top = false } }
+            i = o.frame.up[i]
+        }
+        if top { tops[b.node] = true }
+    }
+    for a in d.animations {
+        let tracks: Vec<ActorTrack> = []
+        let last: f32 = 0.0
+        for c in a.channels {
+            let there = if c.target.node is .Some(v) { v } else { continue }
+            let node = to[there]
+            let input = d.numbers(data, a.samplers[c.sampler].input)
+            let output = d.numbers(data, a.samplers[c.sampler].output)
+            if input.count == 0 || node == NO_BONE { continue }
+            let path = match c.target.path { "translation" => AT, "rotation" => TURNS, "scale" => SIZE, "weights" => PULLS, _ => continue }
+            let size: f32 = 1.0
+            if foreign {
+                if path == PULLS || path == SIZE || (path == AT && !tops[node]) { continue }
+                let t = d.nodes[there].translation.view_of()
+                if path == AT && t.len() == 3 { size = o.frame.rest[node].at.size() / std.f32.max(v3(t[0], t[1], t[2]).size(), 1.0e-6) }
+            }
+            last = std.f32.max(last, input.get(file, input.count - 1, 0))
+            tracks.push(ActorTrack { node, path, input, output, how: match a.samplers[c.sampler].interpolation { "STEP" => 0u32, "CUBICSPLINE" => 2, _ => 1 }, key: 0, size })
+        }
+        o.bake(a.name, last, tracks, file)
+    }
+}
+
+/// Works out one move, thirty frames a second, and gives it to the body.
+pub fn Actor.bake(mut o: Actor, name: str, last: f32, move tracks: Vec<ActorTrack>, file: [u8]) {
+    let g = std.mem.replace(mut o.frame, no_frame())
+    let frames = std.num.max(2, (last * 30.0 + 0.5).to_u64() + 1)
+    let skins: Vec<Pose> = Vec.with_capacity<Pose>(frames * g.bones.len())
+    let sizes: Vec<f32> = Vec.with_capacity<f32>(frames * g.bones.len())
+    let pulls: Vec<f32> = []
+    let grows = false
+    let now: Vec<Stand> = Vec.filled(g.rest.len(), even(1.0))
+    let poses = g.rest.clone()
+    for f in 0..frames {
+        let t = last * f.to_f32() / (frames - 1).to_f32()
+        let row = pulls.len()
+        for v in g.calm { pulls.push(v) }
+        for k in 0..tracks.len() {
+            while tracks[k].key + 1 < tracks[k].input.count && tracks[k].input.get(file, tracks[k].key + 1, 0) <= t { tracks[k].key += 1 }
+            let q = tracks[k].node
+            if tracks[k].path == TURNS { poses[q].turn = tracks[k].turn(file, t) } else if tracks[k].path == PULLS {
+                for s in g.pulled.view_of() { if s.0 == q { for j in 0..s.1.len() { pulls[row + s.1[j]] = tracks[k].value(file, t, s.1.len(), j) } } }
+            } else {
+                let v = v3(tracks[k].value(file, t, 3, 0), tracks[k].value(file, t, 3, 1), tracks[k].value(file, t, 3, 2)).mul(tracks[k].size)
+                if tracks[k].path == AT { poses[q].at = v } else { poses[q].size = v }
+            }
+        }
+        worlds(poses, g.still, g.up, g.order, mut now)
+        for b in g.bones.view_of() {
+            if b.node == NO_BONE {
+                skins.push(Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) })
+                sizes.push(1.0)
+                continue
+            }
+            let (pose, size) = now[b.node].mirrored().over(b.bind).rigid()
+            skins.push(pose)
+            sizes.push(size)
+            if std.f32.abs(size - 1.0) > 0.005 { grows = true }
+        }
+    }
+    if grows { o.body.grow() }
+    let _ = o.body.clip_of(std.f32.max(last, 0.01), true, skins, sizes, pulls)
+    o.moves.push(name.clone())
+    o.frame = move g
+}
+priv fn bone_among(mut all: Vec<ActorBone>, node: u64, bind: Stand) -> u64 {
+    for i in 0..all.len() {
+        let q = all[i].bind
+        if all[i].node == node && q.at.sub(bind.at).size() + q.x.sub(bind.x).size() + q.y.sub(bind.y).size() + q.z.sub(bind.z).size() < 1.0e-5 * (1.0 + bind.at.size()) { return i }
+    }
+    all.push(ActorBone { node, bind })
+    all.len() - 1
+}
+
+/// Reads one shape and puts it with the others of its material.
+pub fn Actor.add_part(mut o: Actor, mut m: Model, d: ModelFile, b: [u8], data: u64, q: ActorShape, place: [u64], bare: u64, url: str) {
+    for k in 0..d.meshes[q.mesh].primitives.len() {
+        let p = d.meshes[q.mesh].primitives[k].clone()
+        let (mesh, mid) = m.add_shape(d, b, data, p, .Some(q.base)) ?? continue
+        let paint = p.material ?? bare
+        if paint == bare && m.paints.len() == bare { m.paints.push(paint_of(d, ModelPaint { pbrMetallicRoughness: .None, normalTexture: .None, occlusionTexture: .None, emissiveTexture: .None, extensions: .None }, url, data)) }
+        let to = o.parts.len()
+        for i in 0..o.parts.len() { if o.parts[i].paint == paint { to = i } }
+        if to == o.parts.len() { o.parts.push(ActorPart { mesh: Mesh { verts: [], order: [], round: true, radius: 0.0, sent: false }, ties: [], paint, coarser: [] }) }
+        let base = o.parts[to].mesh.verts.len()
+        let n = m.meshes[mesh].verts.len()
+        let from = m.sources[mesh].view_of()
+        for v in m.meshes[mesh].verts.view_of() {
+            let at = v3(v.x, v.y, v.z).add(mid)
+            o.low = least(o.low, at)
+            o.high = most_of(o.high, at)
+            o.parts[to].mesh.radius = std.f32.max(o.parts[to].mesh.radius, at.size())
+            o.parts[to].mesh.verts.push(Vertex { x: at.x, y: at.y, z: at.z, ..v })
+        }
+        for v in m.meshes[mesh].order.view_of() { o.parts[to].mesh.order.push(v + base.to_u32()) }
+        // either all corners have places in pictures or none has
+        let wraps = m.meshes[mesh].wraps.view_of()
+        if wraps.len() > 0 || o.parts[to].mesh.wraps.len() > 0 {
+            while o.parts[to].mesh.wraps.len() < base { o.parts[to].mesh.wraps.push(Wrap.at(0.0, 0.0)) }
+            for i in 0..n { o.parts[to].mesh.wraps.push(if wraps.len() > 0 { wraps[i] } else { Wrap.at(0.0, 0.0) }) }
+        }
+        let joints = if q.skin is .Some(_) { d.numbers_if(data, p.attributes.JOINTS_0) } else { Option<Numbers>.None }
+        let shares = if q.skin is .Some(_) { d.numbers_if(data, p.attributes.WEIGHTS_0) } else { Option<Numbers>.None }
+        for i in 0..n {
+            let c = if from.len() > 0 { from[i].to_u64() } else { i }
+            let bones: [u32; 4] = [place[q.bones[0]].to_u32(), 0, 0, 0]
+            let much: [f32; 4] = [1.0, 0.0, 0.0, 0.0]
+            if joints is .Some(j) { if shares is .Some(w) {
+                let sum: f32 = 0.0
+                for h in 0u64..4 {
+                    much[h] = w.get(b, c, h)
+                    sum += much[h]
+                    if much[h] > 0.0 { bones[h] = place[q.bones[j.get(b, c, h).to_u64()]].to_u32() }
+                }
+                if sum <= 0.0 { much = [1.0, 0.0, 0.0, 0.0] }
+            } }
+            o.parts[to].ties.push(tie(bones, much))
+        }
+        for t in 0..p.targets.len() {
+            let at = if p.targets[t].POSITION is .Some(v) { d.threes(b, data, v) } else { [] }
+            let turn = if p.targets[t].NORMAL is .Some(v) { d.threes(b, data, v) } else { [] }
+            for i in 0..n {
+                let c = if from.len() > 0 { from[i].to_u64() } else { i }
+                let a = if at.len() > 0 { q.base.turned(v3(at[c].x, at[c].y, 0.0 - at[c].z)) } else { v3(0.0, 0.0, 0.0) }
+                let e = if turn.len() > 0 { v3(turn[c].x, turn[c].y, 0.0 - turn[c].z) } else { v3(0.0, 0.0, 0.0) }
+                // most corners stay where they are, whatever the face
+                if a.size() < 1.0e-5 && e.size() < 0.01 { continue }
+                o.parts[to].mesh.pulls.push(Pull { corner: (base + i).to_u32(), face: q.faces[t].to_u32(), at: a, n: e })
+            }
+        }
+    }
+}
+
+priv fn named(names: [str], name: str) -> Option<u64> {
+    for i in 0..names.len() { if names[i] == name { return .Some(i) } }
+    .None
+}
+/// The number of a move by its name in the file.
+pub fn Actor.clip(o: Actor, name: str) -> Option<u32> { if named(o.moves, name) is .Some(i) { .Some(i.to_u32()) } else { .None } }
+pub fn Actor.bone(o: Actor, name: str) -> Option<u64> { named(o.bones, name) }
+pub fn Actor.face(o: Actor, name: str) -> Option<u64> { named(o.faces, name) }
+/// This move ends where it ends and does not start over: a jump, a fall.
+pub fn Actor.once(mut o: Actor, clip: u32) { o.body.clips[clip.to_u64()].loops = false }
+
+/// Works out coarser levels, each with a third of the triangles of the one before, so that a crowd costs what it looks like. It takes some milliseconds for every
+/// ten thousand triangles. Far levels keep still faces.
+pub fn Actor.thin(mut o: Actor) {
+    let tall = o.high.sub(o.low).size()
+    for i in 0..o.parts.len() {
+        o.parts[i].coarser.clear()
+        let whole = o.parts[i].mesh.order.len() / 3
+        let goal = whole / 3
+        let order = o.parts[i].mesh.order.clone()
+        let strays: f32 = 0.0
+        while goal >= 24 {
+            let (next, error) = thinner(o.parts[i].mesh.verts, order, o.parts[i].ties, goal, tall * 0.05)
+            // not worth a level
+            if next.len() * 10 > order.len() * 7 { break }
+            strays += error
+            let (mesh, from) = o.parts[i].mesh.with_only(next)
+            if next.len() / 3 * 8 < whole { mesh.pulls = [] }
+            o.parts[i].coarser.push(ActorLevel { mesh, ties: [o.parts[i].ties[c.to_u64()] for c in from], error: std.f32.max(strays, tall * 0.0002) })
+            order = move next
+            goal /= 3
+        }
+    }
+}
+
+// ---- in a scene ----
+
+/// Characters of one kind in a scene. kinds: one for each material, the copies in the same order in all of them. body: its number in `scene.bodies`.
+pub struct Troupe { pub kinds: Vec<u64>, pub body: u64 }
+
+/// Room for so many copies of a character.
+pub fn Scene.troupe(mut s: Scene, move o: Actor, room: u64, shades: bool) -> Troupe {
+    let body = s.body(std.mem.replace(mut o.body, Body.still(0)))
+    let t = Troupe { kinds: [], body }
+    for i in 0..o.parts.len() {
+        let k = o.parts[i].paint
+        let tinted = false
+        for w in o.parts[i].mesh.wraps.view_of() { if w.tint != 0xffff_ffff { tinted = true } }
+        let wgsl = if tinted { o.paints[k].material.wgsl.clone() } else { std.text.replace(o.paints[k].material.wgsl, " * s.tint", "") }
+        if o.parts[i].mesh.wraps.len() == 0 && o.paints[k].material.pictures.len() > 0 { o.parts[i].mesh.wraps = Vec.filled(o.parts[i].mesh.verts.len(), Wrap.at(0.0, 0.0)) }
+        let paint = s.sheer_material(Material { wgsl, numbers: [], pictures: std.mem.take(mut o.paints[k].material.pictures), sent: false }, o.paints[k].sheer.how, o.paints[k].sheer.both)
+        s.meshes.push(std.mem.replace(mut o.parts[i].mesh, Mesh { verts: [], order: [], round: true, radius: 0.0, sent: false }))
+        let mesh = s.meshes.len() - 1
+        s.tie(mesh, o.parts[i].ties)
+        let levels: Vec<Level> = [Level { mesh, material: paint, error: 0.0 }]
+        for q in std.mem.take(mut o.parts[i].coarser) {
+            s.meshes.push(q.mesh.clone())
+            s.tie(s.meshes.len() - 1, q.ties)
+            levels.push(Level { mesh: s.meshes.len() - 1, material: paint, error: q.error })
+        }
+        t.kinds.push(s.figure(levels, body, room, shades))
+    }
+    t
+}
+/// Puts one down, in clip 0 until act() says otherwise. The first three numbers of q tint it; 1, 1, 1 leaves it as it is.
+pub fn Troupe.stand(t: Troupe, mut s: Scene, q: Inst) -> u64 {
+    let n: u64 = 0
+    for k in t.kinds { n = s.place(k, q) }
+    n
+}
+pub fn Troupe.shift(t: Troupe, mut s: Scene, copy: u64, q: Inst) { for k in t.kinds { s.kinds[k].copies[copy] = q } }
+pub fn Troupe.leave(t: Troupe, mut s: Scene, copy: u64) { for k in t.kinds { s.remove(k, copy) } }
+/// See the same of `Scene`.
+pub fn Troupe.act(t: Troupe, mut s: Scene, copy: u64, clip: u32, rate: f32, blend: f32) { for k in t.kinds { s.act(k, copy, clip, rate, blend) } }
+pub fn Troupe.act_since(t: Troupe, mut s: Scene, copy: u64, clip: u32, start: f32, rate: f32, blend: f32) { for k in t.kinds { s.act_since(k, copy, clip, start, rate, blend) } }
+pub fn Troupe.over(t: Troupe, mut s: Scene, copy: u64, part: u32, clip: u32, rate: f32, blend: f32) { for k in t.kinds { s.over(k, copy, part, clip, rate, blend) } }
+pub fn Troupe.over_end(t: Troupe, mut s: Scene, copy: u64, blend: f32) { for k in t.kinds { s.over_end(k, copy, blend) } }
+/// Where a thing is that this bone holds, see Scene.held.
+pub fn Troupe.held(t: Troupe, s: Scene, copy: u64, bone: u64, held: Inst) -> Inst requires t.kinds.len() > 0 { s.held(t.kinds[0], copy, bone, held) }

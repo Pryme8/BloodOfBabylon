@@ -28,8 +28,7 @@ pub fn darken(mut s: bob.Scene, plain: u64, count: u64) -> Night {
     Night { on: true, orbit: o, last: 0.0, swings: true }
 }
 
-@derive(Copy)
-pub struct Night { pub on: bool, pub orbit: bob.Orbit, pub last: f32, pub swings: bool }
+pub struct Night { pub on: bool, pub orbit: bob.Orbit, pub last: f32, pub swings: bool, pub flat: bool = false, pub fair: Fair = Fair { on: false, comet: 0, burst: 0, next: 0.0 } }
 pub fn Night.none() -> Night { Night { on: false, orbit: bob.Orbit.new(bob.v3(0.0, 0.0, 0.0), 1.0), last: 0.0, swings: true } }
 
 /// Turns the spotlights and steers the camera.
@@ -41,6 +40,8 @@ pub fn Night.step(mut n: Night, mut s: bob.Scene, t: f32) {
         s.lights.list[i].way = bob.v3(x * 0.5, -1.0, z * 0.5).unit()
         i += 3
     }
+    n.fair.step(mut s, t)
     n.orbit.step(std.f32.clamp(t - n.last, 0.0, 0.1), mut s.camera)
+    if n.flat { s.camera = bob.Camera.flat(n.orbit.at, s.camera.ahead, n.orbit.far * 0.8, 80.0) }
     n.last = t
 }

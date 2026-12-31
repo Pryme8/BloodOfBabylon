@@ -1,0 +1,18 @@
+/// The last touch to the finished picture. What stays as it is costs nothing, not even a line in the shader.
+namespace bob
+
+/// contrast: above 1 darker darks and brighter lights. colour: 0 black and white, 1 as it is, more for more. dim: how much darker the corners of the picture are,
+/// 0 to 1. Choose before start(); how bright all of it is, `air.exposure`, may change at any time.
+@derive(Copy)
+pub struct Film { pub contrast: f32 = 1.0, pub colour: f32 = 1.0, pub dim: f32 = 0.0 }
+
+priv const TONED: str = "let c = saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));"
+
+pub fn Film.graded(f: Film, code: str) -> str {
+    if f.contrast == 1.0 && f.colour == 1.0 && f.dim == 0.0 { return code.clone() }
+    let o = "let c0 = saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)); var c = c0;"
+    if f.colour != 1.0 { o.push(" c = max(mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, ${f.colour}), vec3f(0.0));") }
+    if f.contrast != 1.0 { o.push(" c = saturate(0.18 * pow(c / 0.18, vec3f(${f.contrast})));") }
+    if f.dim != 0.0 { o.push(" let mid = p.xy / vec2f(textureDimensions(seen)) - 0.5; c *= 1.0 - ${f.dim} * smoothstep(0.08, 0.55, dot(mid, mid) * 1.1);") }
+    std.text.replace(code, TONED, o)
+}

@@ -14,9 +14,11 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **Morph targets, and moves mixed by part of the body.**
-2. **Particles** of any kind, on the graphics card, out of what `Effects` already does.
-3. **Culling on the graphics card** for crowds beyond some hundred thousand, if it beats the four-at-a-time sums.
+1. **Clearcoat, sheen and the other glTF materials.**
+2. **Compressed files:** Draco, KTX2.
+3. **Sprites and text** in the scene; until then words go on the page above the picture, as `web/game.js` does.
+
+Not coming for now: culling on the graphics card. All of Blood's work on 100,000 boxes that all move, culling included, takes 1.0 ms, and their places have to be sent over anyway, so there is less than that to win.
 
 Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes cut into chunks, bolts, fire and smoke by the ten thousand. Lite's sound is not on its page; ours is in `bob/sound.blood`.
 
@@ -96,8 +98,8 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Auto-Framing (fitToScene) | ✅ | ⚡ | `Orbit.fit` takes a ball |
 | Free Camera | ✅ | ⚡ | the camera is yours to move; no controls |
 | Geospatial Camera | ✅ | — |  |
-| Orthographic Projection | ✅ | — |  |
-| Follow Camera | — | — |  |
+| Orthographic Projection | ✅ | ⚡ | `Camera.flat`: a very long lens, within a degree of flat |
+| Follow Camera | — | ⚡ | in `starter/`, a few lines |
 | Universal Camera | — | — |  |
 | VR / XR Camera | — | — |  |
 | Device Orientation Camera | — | — |  |
@@ -130,14 +132,14 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Skeletal Animation | ✅ | ✅ | dual quaternions, 40,000 figures |
 | 4-Bone Skinning | ✅ | ✅ |  |
 | 8-Bone Skinning | ✅ | — |  |
-| Morph Targets | ✅ | — |  |
-| Animation Groups | ✅ | ⚡ | `Scene.act`: start, speed, loop |
+| Morph Targets | ✅ | ✅ | only corners that move are sent; normals too, no tangents |
+| Animation Groups | ✅ | ⚡ | `Scene.act`, `Troupe.act`: start, speed, loop |
 | Linear Interpolation | ✅ | ✅ | moves are worked out once, 16 bytes a copy a frame |
-| Step Interpolation | ✅ | — |  |
-| Cubic Spline | ✅ | — |  |
+| Step Interpolation | ✅ | ✅ |  |
+| Cubic Spline | ✅ | ✅ |  |
 | Deterministic Seek | ✅ | ✅ | everything follows from the time given |
 | Animation Blending | ✅ | ⚡ | one move into the next; no adding |
-| Animation Masking | ✅ | — |  |
+| Animation Masking | ✅ | ⚡ | `Scene.over`: one part of the body at a time, from a bone outwards |
 | Animation Events | — | — |  |
 | Animation Weights | ✅ | — |  |
 | Vertex Animation Textures (VAT) | ✅ | ✅ | all moves are played this way |
@@ -179,7 +181,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
-| glTF 2.0 / GLB | ✅ | ⚡ | `Model`: shapes, places, materials, pictures, lamps; `Gltf`: bones and moves. No Draco, morphs, separate .bin |
+| glTF 2.0 / GLB | ✅ | ⚡ | `Model`: things that stand; `Actor`: characters with bones, moves and faces; .gltf with .bin too. No Draco |
 | .babylon Format | ✅ | — |  |
 | Environment .env | ✅ | ✅ |  |
 | HDR Panorama .hdr | ✅ | ✅ |  |
@@ -279,14 +281,14 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | Physics Engine | ⚡ | ⚡ | loose blocks and breaking walls; no joints |
-| Particle System | ⚡ | ⚡ | fire, smoke and sparks of `Effects` only |
+| Particle System | ⚡ | ✅ | `Spray`: worked out on the graphics card, a million at once |
 | Post-Processing Pipeline | ✅ | ⚡ | film, corners, glare |
 | GUI (2D / 3D UI) | — | — |  |
 | Sprites / SpriteManager | ⚡ | — |  |
 | Gaussian Splatting | ✅ | — |  |
 | Octree / Frustum Culling | ⚡ | ✅ | all copies, every frame, in Blood; also for each shadow square |
-| Level of Detail (LOD) | ⚡ | ✅ | any count of levels, without a pop |
-| Ray Casting / Picking | ✅ | ⚡ | `Scene.first`; not bodies |
+| Level of Detail (LOD) | ⚡ | ✅ | any count of levels, without a pop; `thin()` makes them by itself |
+| Ray Casting / Picking | ✅ | ✅ | `Scene.first`, and `Scene.first_body`, which names the bone |
 | WebXR / VR / AR | ⚡ | — |  |
 | Glow / Highlight Layer | ⚡ | ⚡ | glare, with `effects.on` |
 | Screen-Space Reflections | ⚡ | — |  |

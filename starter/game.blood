@@ -1,0 +1,256 @@
+/// A whole small game to begin from: run about, gather the lights, keep away from the red ones. Copy this folder, give it a name, and change it.
+///
+/// new_game() says what there is, once: shapes, materials, kinds of grain, room for so many copies. Game.step() is the game itself, in steps of at most a
+/// hundred and twentieth of a second. Game.show() puts what is where the game says. The engine draws it.
+namespace starter
+
+priv const FIELD: f32 = 22.0
+priv const LIGHTS: u64 = 12
+priv const FOES: u64 = 40
+
+/// What the player does just now, see web/game.js.
+@derive(Copy)
+priv struct Input { x: f32, y: f32, held: u32, pressed: u32 }
+priv const JUMP: u32 = 4
+priv const RUN: u32 = 16
+
+@derive(Copy)
+priv struct Foe { at: bob.V3, speed: f32 }
+
+pub struct Game {
+    scene: bob.Scene, input: Input, time: f32, seed: u32
+    // the hero: where, how fast, which way it looks, and what draws it
+    at: bob.V3, going: bob.V3, facing: f32, body: u64, actor: Option<bob.Troupe>, tall: f32, idle: u32, run: u32, runs: bool
+    lights: Vec<bob.V3>, orbs: u64, foes: Vec<Foe>, foe: u64
+    burst: u64, puff: u64, trail: u64, score: u32, best: u32, over: bool, ended: f32, ear: bob.Ear
+}
+
+priv fn inst(p: bob.V3, scale: f32, turn: f32, colour: bob.V3) -> bob.Inst { bob.Inst { x: p.x, y: p.y, z: p.z, scale, turn: bob.yaw(turn), a: colour.x, b: colour.y, c: colour.z, d: 0.45 } }
+
+/// A number from 0 to 1, another one each time.
+pub fn Game.chance(mut g: Game) -> f32 {
+    g.seed = g.seed ^ (g.seed << 13)
+    g.seed = g.seed ^ (g.seed >> 17)
+    g.seed = g.seed ^ (g.seed << 5)
+    (g.seed >> 8).to_f32() / 16777216.0
+}
+pub fn Game.somewhere(mut g: Game) -> bob.V3 { bob.v3((g.chance() * 2.0 - 1.0) * (FIELD - 1.0), 0.0, (g.chance() * 2.0 - 1.0) * (FIELD - 1.0)) }
+
+pub fn new_game(hero: [u8], name: str, moves: [u8]) -> Game {
+    let s = bob.Scene.new()
+    s.sun.from = bob.v3(-0.5, 0.8, -0.4).unit()
+    s.sun.colour = bob.v3(1.15, 0.86, 0.60)
+    s.sun.reach = 34.0
+    s.air = bob.Air { sky: bob.v3(0.06, 0.09, 0.17), ground: bob.v3(0.03, 0.028, 0.03), low: bob.v3(0.16, 0.13, 0.17), high: bob.v3(0.04, 0.06, 0.14), thick: 0.004, exposure: 1.0 }
+    s.corners = 0.7
+    s.lights.room = 64
+    s.film = bob.Film { contrast: 1.08, colour: 1.12, dim: 0.35 }
+    let plain = s.material(bob.plain())
+    // a surface of one's own: squares on the ground
+    let tiles = s.material(bob.Material { wgsl: "fn surface(s: Spot) -> Skin { let q = floor(s.p.xz * 0.5); let odd = abs(q.x + q.y) % 2.0; return Skin(mix(vec3f(0.16, 0.20, 0.17), vec3f(0.19, 0.24, 0.20), odd), s.ln, 0.85, 0.0, 1.0, 0.04, vec3f(0.0)); }", numbers: [], pictures: [], sent: false })
+    let shine = s.material(bob.Material { wgsl: "fn surface(s: Spot) -> Skin { return Skin(vec3f(0.02), s.ln, 0.3, 0.0, 1.0, 0.04, s.own.rgb); }", numbers: [], pictures: [], sent: false })
+    let ground = s.crowd(s.mesh(bob.block(FIELD * 2.0, 1.0, FIELD * 2.0)), tiles, 1, .Still, false)
+    s.crowds[ground].list.push(inst(bob.v3(0.0, -0.5, 0.0), 1.0, 0.0, bob.v3(1.0, 1.0, 1.0)))
+    let orbs = s.crowd(s.mesh(bob.ball(0.28, 20)), shine, LIGHTS, .Moving, false)
+    let foe = s.crowd(s.mesh(bob.torus(0.34, 0.13, 20, 10)), shine, FOES, .Moving, false)
+    let body = s.crowd(s.mesh(bob.capsule(0.35, 1.5, 24)), plain, 1, .Moving, true)
+    let burst = s.spray(bob.Spray { speed: 6.0, cone: 1.4, stretch: 0.03, floor: 0.02, ..bob.sparks() })
+    let puff = s.spray(bob.dust())
+    let trail = s.spray(bob.glimmer())
+    let g = Game { scene: s, input: Input { x: 0.0, y: 0.0, held: 0, pressed: 0 }, time: 0.0, seed: 2_463_534_242, at: bob.v3(0.0, 0.0, 0.0), going: bob.v3(0.0, 0.0, 0.0), facing: 0.0, body, actor: .None, tall: 1.0, idle: 0, run: 0, runs: false, lights: [], orbs, foes: [], foe, burst, puff, trail, score: 0, best: 0, over: false, ended: 0.0, ear: bob.Ear.new() }
+    if hero.len() > 8 { g.take_hero(hero, name, moves) }
+    g.begin()
+    g
+}
+
+/// A character from a file. Its moves are found by their names: one with "idle" in it for standing, one with "run" or "walk" for running.
+pub fn Game.take_hero(mut g: Game, file: [u8], name: str, moves: [u8]) {
+    let a = try { bob.Actor.read(file, name)? } catch { std.json.Bad { .. } => return }
+    // many characters come without moves, and packs of moves without a character
+    if moves.len() > 8 { try { a.learn(moves)? } catch { std.json.Bad { .. } => return } }
+    for i in 0..a.moves.len() {
+        let m = a.moves[i].lower()
+        if m.contains("idle") { g.idle = i.to_u32() }
+        if m.contains("walk") && g.run == 0 { g.run = i.to_u32() }
+        if m.ends_with("run") || m.ends_with("running") { g.run = i.to_u32() }
+    }
+    g.tall = 1.7 / std.f32.max(a.high.y - a.low.y, 0.001)
+    a.thin()
+    let t = g.scene.troupe(move a, 1, true)
+    let _ = t.stand(mut g.scene, inst(g.at, g.tall, 0.0, bob.v3(1.0, 1.0, 1.0)))
+    t.act(mut g.scene, 0, g.idle, 1.0, 0.0)
+    g.actor = .Some(t)
+}
+
+pub fn Game.begin(mut g: Game) {
+    g.at = bob.v3(0.0, 0.0, 0.0)
+    g.going = g.at
+    g.score = 0
+    g.over = false
+    g.foes = []
+    g.lights = []
+    for _ in 0..LIGHTS { g.lights.push(g.somewhere()) }
+}
+
+/// One small step of dt seconds.
+pub fn Game.step(mut g: Game, dt: f32) {
+    if g.over { return }
+    let way = bob.v3(g.input.x, 0.0, g.input.y)
+    let fast: f32 = if g.input.held & RUN != 0 { 9.5 } else { 6.5 }
+    // towards the wished speed quickly, but not at once
+    let k: f32 = 1.0 - std.f32.exp(0.0 - dt * (if g.at.y > 0.0 { 2.5 } else { 12.0 }))
+    g.going.x += (way.x * fast - g.going.x) * k
+    g.going.z += (way.z * fast - g.going.z) * k
+    if g.at.y <= 0.0 && g.input.pressed & JUMP != 0 {
+        g.going.y = 7.0
+        let _ = g.ear.say(HOP, g.at, 0.5, 20.0, 1.0, 0.0, 0.0)
+        let _ = g.scene.burst(g.puff, g.at, bob.v3(0.0, 1.0, 0.0), 12)
+    }
+    g.input.pressed = 0
+    g.going.y -= 18.0 * dt
+    let falling = g.at.y > 0.0
+    g.at = g.at.add(g.going.mul(dt))
+    if g.at.y <= 0.0 {
+        if falling && g.going.y < -3.0 { let _ = g.scene.burst(g.puff, bob.v3(g.at.x, 0.0, g.at.z), bob.v3(0.0, 1.0, 0.0), 10) }
+        g.at.y = 0.0
+        g.going.y = 0.0
+    }
+    g.at.x = std.f32.clamp(g.at.x, 0.5 - FIELD, FIELD - 0.5)
+    g.at.z = std.f32.clamp(g.at.z, 0.5 - FIELD, FIELD - 0.5)
+    for i in 0..g.lights.len() {
+        let d = g.lights[i].sub(g.at)
+        if d.x * d.x + d.z * d.z > 0.8 || g.at.y > 1.4 { continue }
+        g.score += 1
+        g.best = std.num.max(g.best, g.score)
+        // a step higher with every light, eight to the round
+        let _ = g.ear.say(CHIME, g.lights[i], 0.6, 20.0, std.f32.pow(2.0, (g.score % 8).to_f32() / 12.0), 0.0, 0.25)
+        let _ = g.scene.burst_as(g.burst, g.lights[i].add(bob.v3(0.0, 0.8, 0.0)), bob.v3(0.0, 1.0, 0.0), 90, 1.0, bob.v3(0.25, 0.8, 4.0))
+        g.lights[i] = g.somewhere()
+        // every third light brings another foe, in at the edge
+        if g.score % 3 == 0 && g.foes.len() < FOES {
+            let a = g.chance() * std.f32.TAU
+            g.foes.push(Foe { at: bob.v3(std.f32.cos(a) * FIELD, 0.0, std.f32.sin(a) * FIELD), speed: 2.6 + g.chance() * 2.2 })
+        }
+    }
+    for i in 0..g.foes.len() {
+        let d = g.at.sub(g.foes[i].at)
+        let far = std.f32.max(0.001, (d.x * d.x + d.z * d.z).sqrt())
+        g.foes[i].at = g.foes[i].at.add(bob.v3(d.x, 0.0, d.z).mul(g.foes[i].speed * dt / far))
+        if far < 0.65 && g.at.y < 0.8 {
+            g.over = true
+            g.ended = g.time
+            let _ = g.ear.say(CRASH, g.at, 1.0, 20.0, 1.0, 0.0, 0.4)
+            let _ = g.scene.burst_as(g.burst, g.at.add(bob.v3(0.0, 0.8, 0.0)), bob.v3(0.0, 1.0, 0.0), 400, 1.4, bob.v3(1.0, 0.35, 0.2))
+        }
+    }
+}
+
+pub fn Game.show(mut g: Game, dt: f32) {
+    let t = g.time
+    let flat = bob.v3(g.going.x, 0.0, g.going.z)
+    if flat.size() > 0.5 {
+        // the short way round
+        let turn = std.f32.atan2(flat.x, flat.z) - g.facing
+        turn -= std.f32.floor(turn / std.f32.TAU + 0.5) * std.f32.TAU
+        g.facing += turn * (1.0 - std.f32.exp(0.0 - dt * 14.0))
+    }
+    let hidden = g.over
+    if g.actor is .Some(a) {
+        // models of this kind look the other way
+        a.shift(mut g.scene, 0, inst(g.at, if hidden { bob.GONE } else { g.tall }, g.facing + std.f32.PI, bob.v3(1.0, 1.0, 1.0)))
+        let runs = flat.size() > 0.8
+        if runs != g.runs { a.act(mut g.scene, 0, if runs { g.run } else { g.idle }, 1.0, 0.2) }
+        g.runs = runs
+    } else {
+        g.scene.crowds[g.body].list.clear()
+        if !hidden { g.scene.crowds[g.body].list.push(inst(g.at.add(bob.v3(0.0, 0.75, 0.0)), 1.0, g.facing, bob.v3(0.85, 0.45, 0.10))) }
+    }
+    g.scene.lights.list.clear()
+    g.scene.crowds[g.orbs].list.clear()
+    for i in 0..g.lights.len() {
+        let p = g.lights[i].add(bob.v3(0.0, 0.8 + 0.15 * std.f32.sin(t * 2.0 + i.to_f32()), 0.0))
+        g.scene.crowds[g.orbs].list.push(inst(p, 1.0, 0.0, bob.v3(0.6, 2.2, 5.0)))
+        g.scene.lights.list.push(bob.Light.lamp(p, bob.v3(0.25, 0.9, 2.2), 5.0))
+    }
+    g.scene.crowds[g.foe].list.clear()
+    for q in g.foes {
+        let p = q.at.add(bob.v3(0.0, 0.5, 0.0))
+        g.scene.crowds[g.foe].list.push(inst(p, 1.0, t * 5.0, bob.v3(5.0, 0.5, 0.2)))
+        if g.scene.lights.list.len() < 60 { g.scene.lights.list.push(bob.Light.lamp(p, bob.v3(1.8, 0.2, 0.08), 4.0)) }
+    }
+    // the camera hangs behind and above, and comes after
+    let wish = g.at.mul(0.75).add(bob.v3(0.0, 13.0, -13.0))
+    let c = g.scene.camera
+    let k = if dt == 0.0 { 1.0f32 } else { 1.0 - std.f32.exp(0.0 - dt * 5.0) }
+    g.scene.camera = bob.Camera { eye: c.eye.add(wish.sub(c.eye).mul(k)), ahead: bob.v3(0.0, -0.74, 0.70).unit(), fov: 0.75, near: 0.3, far: 400.0 }
+    // the ears are where the hero is, or everything would sound as far off as the camera
+    g.ear.follow(g.at, g.scene.camera.ahead)
+}
+
+@export("game_new")
+pub fn game_new(hero: [u8], name: [u8], moves: [u8]) -> u64 {
+    let n: Vec<u8> = []
+    for b in name { n.push(b) }
+    let g = new_game(hero, std.text.from_utf8(n) ?? "", moves)
+    std.hot.box_new(move g)
+}
+
+@export("game_start")
+pub fn game_start(h: u64, mut text: [u8]) -> u32 {
+    std.hot.with_box<Game, u32>(h, { g =>
+        let b = g.scene.start()
+        if b.len() <= text.len() {
+            let q = b.view_of()
+            for i in 0..q.len() { text[i] = q[i] }
+        }
+        b.len().to_u32()
+    })
+}
+
+@export("game_size")
+pub fn game_size(h: u64, _w: u32, tall: u32) {
+    let g = std.hot.box_take<Game>(h)
+    g.scene.tall = tall.to_f32()
+    std.hot.box_put(h, move g)
+}
+
+@export("game_input")
+pub fn game_input(h: u64, x: f32, y: f32, _aim_x: f32, _aim_y: f32, _look_x: f32, _look_y: f32, held: u32, pressed: u32) {
+    let g = std.hot.box_take<Game>(h)
+    g.input = Input { x, y, held, pressed: g.input.pressed | pressed }
+    if g.over && g.time > g.ended + 0.8 && pressed != 0 { g.begin() }
+    std.hot.box_put(h, move g)
+}
+
+@export("game_move")
+pub fn game_move(h: u64, t: f32) {
+    let g = std.hot.box_take<Game>(h)
+    // after a pause, as when the page was hidden, the game goes on where it was
+    let dt = if g.time == 0.0 { 0.0f32 } else { std.f32.clamp(t - g.time, 0.0, 0.1) }
+    // never more than a hundred and twentieth of a second at once, so that nothing runs through a wall when frames are slow
+    let n = std.f32.ceil(dt * 120.0).to_u64()
+    for _ in 0..n { g.step(dt / n.to_f32()) }
+    g.time = t
+    g.show(dt)
+    std.hot.box_put(h, move g)
+}
+
+@export("game_frame")
+pub fn game_frame(h: u64, t: f32, wide: f32, mut cmd: [u32], mut data: [f32]) -> u32 {
+    let g = std.hot.box_take<Game>(h)
+    let at = g.scene.frame(t, wide, mut cmd, mut data)
+    cmd[at.c] = g.scene.drawn.to_u32()
+    std.hot.box_put(h, move g)
+    at.c.to_u32()
+}
+
+/// The score, then what stands in the middle.
+@export("game_words")
+pub fn game_words(h: u64, mut text: [u8]) -> u32 {
+    std.hot.with_box<Game, u32>(h, { g =>
+        let o = "${g.score}${if g.over { "\nCaught!\n${g.score} lights, best ${g.best}\npress any button" } else if g.score == 0 { "\n\n\n\n\n\n\nWASD to run, Space to jump\ngather the blue, dodge the red" } else { "" }}"
+        let b = std.bytes.of_str(o)
+        for i in 0..b.len() { text[i] = b[i] }
+        b.len().to_u32()
+    })
+}

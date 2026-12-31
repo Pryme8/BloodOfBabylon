@@ -9,8 +9,8 @@ endorsed by the Babylon.js team.
 > **This is early.** The numbers below come from one computer, one graphics card and one browser. We have not run it on other machines yet, and
 > there is a lot of research still to do. Please don't quote them as a general result. So far, though, it looks pretty promising.
 
-What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, glass and cut-outs, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, and your own materials in WGSL. What it lacks:
-morph targets, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
+What it has today: flat and smooth shapes, one sun with shadows near and far, a thousand lamps and spotlights in view, glass and cut-outs, soft shadows in corners, bounced light, a sky with weather, crowds of instances and of figures on bones, levels of detail that change without a pop, packed textures, characters from files with faces that move, sparks and smoke by the million, and your own materials in WGSL. What it lacks:
+sprites and text in the scene, compressed models, and much else Babylon.js has had for years. [PARITY.md](PARITY.md) holds it against Babylon Lite line by line.
 
 ## How it fits together
 - `bob/` is the package. It decides everything: what to make, what to draw, in what order. It never calls the browser.
@@ -162,7 +162,7 @@ Every copy is in the middle of its own move, at its own speed, and fades from on
 
 **Cost:** in the demo, 40,000 figures that each decide for themselves, move, shoot and fall, 10,000 of them in view at 1920 x 1080: 3 to 4 ms in Blood, 1.2 to 1.7 ms playing the commands back, and about 1.3 ms on the graphics card by its own timers. With 10,000 figures it is 0.9, 0.5 and 0.5 ms. All on our one test machine, with other programs running.
 
-**Limits:** bones turn and shift but do not stretch, 256 at most. Moves are not mixed by body part, so nobody waves while running unless there is a move for it. Bounced light reaches the figures but they give none. Feet do not feel for uneven ground.
+**Limits:** bones turn and shift but do not stretch, 256 at most. Bounced light reaches the figures but they give none. Feet do not feel for uneven ground.
 
 See `?battle=moves` and `?battle=people`. The figures are made from nothing in `demo/people.blood`.
 
@@ -178,7 +178,45 @@ let first = houses.stand(mut scene, bob.Inst { .. })          // `shift` moves o
 material becomes a shader of its own with its numbers written into it, and parts that share shape and material are one draw, however many copies stand. Places in pictures travel in a stream of their own that only shapes with pictures have.
 A hundred copies of a small house of 141,802 triangles, 12.6 million triangles in view, with four shadow squares: 4.1 ms on the graphics card, 2.3 of them for shadows, and 0.2 ms in Blood. Try `demo/index.html?model=your.glb`.
 
-**Limits:** no Draco or KTX2, no morphs, no separate `.bin`, pictures always repeat past their edges. Figures on a skin stand as they rest; `Gltf` has their moves. `left_out` says how many shapes were not read.
+**Limits:** no Draco or KTX2. Figures on a skin stand as they rest; `Actor` moves them. `left_out` says how many shapes were not read.
+
+For a wood or a heap of props, `m.thin()` before `scene.model` works out coarser levels, each with a third of the triangles. A `.gltf` with its `.bin` is put into one piece by `web/bob.js` on the way in.
+
+## Characters
+
+```blood
+let a = bob.Actor.read(file, "hero.glb")?
+a.learn(moves)?                                        // moves of another file, by the names of the bones
+a.thin()                                               // coarser levels for those far off
+let cast = scene.troupe(move a, 100, true)             // room for a hundred, before start()
+let hero = cast.stand(mut scene, bob.Inst { .. })
+cast.act(mut scene, hero, RUN, 1.0, 0.2)               // run, over 0.2 seconds
+cast.over(mut scene, hero, 0, WAVE, 1.0, 0.2)          // and wave: only the part of the body named before start()
+```
+
+`Actor` (`bob/actor.blood`) takes the whole character: every shape, bones, moves, and the faces it can pull (morph targets). Faces are moves too: a corner costs something only if a face moves it. `Scene.first_body` finds which figure a line hits, and at which bone.
+
+**Cost:** a thousand characters of the kind avatar makers give out, each with its own move, 1280 x 720, with shadows: 2.5 ms on the graphics card and 0.5 ms in Blood. Without `thin()` it is 12.3 ms. Try `demo/index.html?actor=your.glb&moves=moves.glb&n=100`.
+
+**Limits:** 256 bones, four to a corner. One other part of the body at a time. Moves from another file bring their turns, not their shifts, but for the topmost bone.
+
+## Sparks, smoke, snow
+
+```blood
+let fire = scene.spray(bob.flames())                                  // or a Spray of your own, before start()
+let torch = scene.pour(fire, at, up)                                  // goes on until stop(torch)
+let _ = scene.burst(sparks, at, up, 200)                              // once
+```
+
+Ready-made: `sparks flames smoke dust glimmer snow drops`. Where a grain is follows from its number and the time, so nothing is stored or moved from frame to frame, and Blood only says where the sources are. A grain can have a picture, or WGSL of its own. They fade where they meet the ground and are lit by nothing.
+
+**Cost:** a million grains 0.39 ms on the graphics card and 0.1 ms in Blood, small ones that cover little; large smoke close to the eye costs by the pixels it covers. See `?lights=grains&n=1000000`.
+
+**Limits:** grains do not hit things, but for one level floor. `sprays.grains` bounds how many are drawn; the farthest sources go without.
+
+## The finished picture, and cameras
+
+`scene.film = bob.Film { contrast: 1.1, colour: 1.1, dim: 0.3 }` grades the picture; what is left alone costs nothing. `Camera.flat` sees without depth, for maps and isometric games. `Camera.ground` says where on the ground a click lands, `Camera.shown` where in the picture a place is, for a name over a head.
 
 ## Light from a picture
 
@@ -311,6 +349,15 @@ about **0.1 ms** on the processor, on the same machine as above, with 50 MB of t
 about **0.13 ms** to that; they are off in the race, since the other engines do not draw them there. There is no Babylon version of this scene to compare with.
 The scene and its textures are not in this repository.
 
+## Begin a game
+`starter/` is a small whole game: run, jump, gather, dodge, begin again. Copy the folder, or change it where it is. `starter/game.blood` is the game, `web/game.js` brings keys, mouse, touch, gamepad, sound and a picture as large as the window.
+```
+blood build starter --release --target wasm32-unknown-unknown --emit cdylib -o starter/starter.wasm
+python web/serve.py                # http://localhost:8791/starter/index.html, ?stats for what a frame costs
+python web/pack.py starter         # build/starter.zip with index.html on top, ready for a games site
+```
+`?hero=your.glb&moves=moves.glb` plays a character of yours. Players need a browser with WebGPU.
+
 ## Run it
 You need Blood 0.0.27, an LLVM `wasm-ld`, and Python for the little file server.
 ```
@@ -318,7 +365,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones, `?battle=walls` for walls that break, `?lights=night` for lamps), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones, `?battle=walls` for walls that break, `?lights=night` for lamps, `?lights=grains` for sparks and smoke), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

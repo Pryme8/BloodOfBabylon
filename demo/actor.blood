@@ -1,0 +1,51 @@
+/// Characters from a file: a square of them, each at its own point of one of the file's moves.
+namespace demo
+
+/// moves: another file whose moves it takes over, or nothing. part: the name of a bone; it and all that hangs on it play the next move over the one the rest plays. more: 32 close to the
+/// first one's head, 64 without coarser levels, 128 a camera without depth. Faces are pulled one after another when no move says so.
+pub fn cast(mut s: bob.Scene, file: [u8], name: str, part: str, moves: [u8], more: u32, count: u64) -> Night {
+    let a = try { bob.Actor.read(file, name)? } catch { std.json.Bad { .. } => return Night.none() }
+    if moves.len() > 8 { try { a.learn(moves)? } catch { std.json.Bad { .. } => return Night.none() } }
+    let mid = a.low.add(a.high).mul(0.5)
+    let size = 1.8 / std.f32.max(a.high.y - a.low.y, 0.001)
+    let step = std.f32.max(1.0, std.f32.max(a.high.x - a.low.x, a.high.z - a.low.z) * size * 0.7)
+    let clips = a.moves.len()
+    let grimace = a.faces.len() > 0 && clips == 1
+    if grimace {
+        // the file's only frame, over and over, while each face comes and goes in turn
+        let n = a.body.bones.len()
+        let faces = a.faces.len()
+        let frames = faces * 10 + 1
+        let rows = a.body.rows.view_of()
+        let skins: Vec<bob.Pose> = []
+        let pulls: Vec<f32> = []
+        for f in 0..frames {
+            for b in 0..n {
+                let q = bob.Turn { x: rows[b * 8], y: rows[b * 8 + 1], z: rows[b * 8 + 2], w: rows[b * 8 + 3] }
+                let d = bob.Turn { x: rows[b * 8 + 4], y: rows[b * 8 + 5], z: rows[b * 8 + 6], w: rows[b * 8 + 7] }.after(q.back())
+                skins.push(bob.Pose { turn: q, at: bob.v3(d.x, d.y, d.z).mul(2.0) })
+            }
+            for k in 0..faces { pulls.push(std.f32.max(0.0, 1.0 - std.f32.abs(f.to_f32() / 10.0 - k.to_f32() - 0.5) * 2.0)) }
+        }
+        let _ = a.body.clip_of(frames.to_f32() / 30.0, true, skins, [], pulls)
+    }
+    if more & 64 == 0 { a.thin() }
+    let split = if a.bone(part) is .Some(b) { let _ = a.body.part(b); true } else { false }
+    let floor = s.crowd(s.mesh(bob.block(4000.0, 0.2, 4000.0)), s.material(bob.plain()), 1, .Still, false)
+    s.crowds[floor].list.push(bob.Inst { x: 0.0, y: -0.1, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.16, b: 0.15, c: 0.14, d: 0.9 })
+    let low = a.low.y
+    let t = s.troupe(move a, count, true)
+    let row = std.f32.ceil(count.to_f32().sqrt()).to_u64()
+    for i in 0..count {
+        let x = (i % row).to_f32() - (row - 1).to_f32() * 0.5
+        let n = t.stand(mut s, bob.Inst { x: x * step - mid.x * size, y: 0.0 - low * size, z: (i / row).to_f32() * step - mid.z * size, scale: size, turn: bob.NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.0 })
+        t.act_since(mut s, n, (if grimace { 1u64 } else { i % clips }).to_u32(), 0.0 - i.to_f32() * 0.37, 1.0, 0.0)
+        if split { t.over(mut s, n, 0, ((i + 1) % clips).to_u32(), 1.0, 0.3) }
+    }
+    s.sun.reach = 8.0
+    s.shadows = 150.0
+    s.corners = 0.3
+    let o = bob.Orbit.new(bob.v3(0.0, if more & 32 != 0 { 1.66 } else { 0.95 }, 0.0), if more & 32 != 0 { 0.7 } else { 3.4 })
+    o.tilt = 0.15
+    Night { on: true, orbit: o, last: 0.0, swings: false, flat: more & 128 != 0 }
+}

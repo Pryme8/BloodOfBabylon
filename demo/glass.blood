@@ -77,7 +77,7 @@ priv fn crowd_in(mut s: bob.Scene) {
 }
 
 /// Stands a model on a floor and the camera before it.
-pub fn show(mut s: bob.Scene, file: [u8], name: str, count: u64) -> Night {
+pub fn show(mut s: bob.Scene, file: [u8], name: str, count: u64, thin: bool) -> Night {
     let m = try { bob.Model.read(file, name)? } catch { std.json.Bad { .. } => return Night.none() }
     let mid = m.low.add(m.high).mul(0.5)
     let size = m.high.sub(m.low).size()
@@ -89,6 +89,7 @@ pub fn show(mut s: bob.Scene, file: [u8], name: str, count: u64) -> Night {
     let floor = s.crowd(s.mesh(bob.block(4000.0, 0.2, 4000.0)), s.material(bob.plain()), 1, .Still, false)
     s.crowds[floor].list.push(bob.Inst { x: 0.0, y: -0.1, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.16, b: 0.15, c: 0.14, d: 0.9 })
     let low = m.low.y
+    if thin { m.thin() }
     let p = s.model(move m, count, .Moving, true)
     for i in 0..count {
         let x = (i % row).to_f32() - (row - 1).to_f32() * 0.5

@@ -1,0 +1,59 @@
+namespace bob
+
+priv fn windy() -> Scene {
+    let s = Scene.new()
+    s.camera = Camera { eye: v3(0.0, 1.0, 0.0), ahead: v3(0.0, 0.0, 1.0), fov: 1.0, near: 0.1, far: 500.0 }
+    let _ = s.spray(Spray { life: 1.0, rate: 100.0 })
+    let _ = s.spray(sparks())
+    s
+}
+/// The LOOSE commands of a frame: how many bundles, and the first.
+priv fn drawn(mut s: Scene, t: f32) -> Vec<[u32; 2]> {
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(60000, 0.0)
+    let at = s.frame(t, 1.6, mut cmd, mut data)
+    let o: Vec<[u32; 2]> = []
+    for i in 0..at.c - 3 { if cmd[i] == 18 && cmd[i + 1] == 192 { o.push([cmd[i + 2], cmd[i + 3]]) } }
+    o
+}
+
+test "a source that goes on costs one draw a kind, in bundles, and only what is in view" {
+    let s = windy()
+    let _ = drawn(mut s, 1.0)
+    let up = v3(0.0, 1.0, 0.0)
+    let a = s.pour(0, v3(0.0, 1.0, 20.0), up)
+    let _ = s.pour(0, v3(3.0, 1.0, 30.0), up)
+    let _ = s.pour(0, v3(0.0, 1.0, -50.0), up)
+    let _ = s.burst(1, v3(0.0, 1.0, 25.0), up, 33)
+    // a hundred grains are four bundles, thirty-three are two
+    assert drawn(mut s, 1.1) == [[8, 0], [2, 8]]
+    assert s.sprays.shown == 233
+    s.stop(a)
+    assert s.pours(a)
+    assert drawn(mut s, 2.3) == [[4, 0]]
+    assert !s.pours(a)
+}
+
+test "a number stands for its own source only, and nothing breaks when there is no room" {
+    let s = windy()
+    s.sprays.room = 1
+    let _ = drawn(mut s, 1.0)
+    let up = v3(0.0, 1.0, 0.0)
+    let a = s.burst(0, v3(0.0, 1.0, 20.0), up, 10)
+    let none = s.burst(0, v3(0.0, 1.0, 20.0), up, 10)
+    assert s.pours(a) && !s.pours(none)
+    s.move_source(none, up, up)
+    let _ = drawn(mut s, 2.5)
+    let b = s.burst(0, v3(0.0, 1.0, 20.0), up, 10)
+    assert s.pours(b) && !s.pours(a) && a != b
+}
+
+test "with too many grains the farthest sources go without" {
+    let s = windy()
+    s.sprays.grains = 150
+    let _ = drawn(mut s, 1.0)
+    let up = v3(0.0, 1.0, 0.0)
+    let _ = s.pour(0, v3(0.0, 1.0, 20.0), up)
+    let _ = s.pour(0, v3(0.0, 1.0, 40.0), up)
+    assert drawn(mut s, 1.1) == [[4, 0]] && s.sprays.shown == 100
+}

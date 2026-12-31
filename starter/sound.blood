@@ -1,0 +1,83 @@
+/// The game's sounds, made from nothing. A recording works too: name its address in `sounds` in index.html in place of null.
+/// The program runs a second time on the browser's sound thread and mixes there; the game only says what is to be heard, see bob/sound.blood.
+namespace starter
+
+pub const CHIME: u64 = 0
+pub const HOP: u64 = 1
+pub const CRASH: u64 = 2
+
+/// Sound number i, one channel, so many samples a second.
+pub fn made(i: u64, rate: f32) -> Vec<f32> {
+    let o: Vec<f32> = []
+    let long: f32 = if i == HOP { 0.18 } else { 0.9 }
+    let seed: u32 = 2_463_534_242
+    let low: f32 = 0.0
+    let turn: f32 = 0.0
+    for k in 0..(long * rate).to_u64() {
+        let t = k.to_f32() / rate
+        // no click at the start, none at the end
+        let edge = std.f32.min(1.0, t * 400.0) * std.f32.min(1.0, (long - t) * 60.0)
+        if i == CHIME {
+            let a = std.f32.sin(t * 880.0 * std.f32.TAU) + 0.5 * std.f32.sin(t * 1320.0 * std.f32.TAU) + 0.25 * std.f32.sin(t * 2640.0 * std.f32.TAU) * std.f32.exp(0.0 - t * 9.0)
+            o.push(a * 0.3 * std.f32.exp(0.0 - t * 6.0) * edge)
+        } else if i == HOP {
+            turn += (220.0 + 1500.0 * t) / rate
+            turn -= std.f32.floor(turn)
+            o.push(std.f32.sin(turn * std.f32.TAU) * 0.4 * (1.0 - t / long) * edge)
+        } else {
+            seed = seed ^ (seed << 13)
+            seed = seed ^ (seed >> 17)
+            seed = seed ^ (seed << 5)
+            // noise that grows duller, over a falling note
+            low += ((seed >> 8).to_f32() / 8388608.0 - 1.0 - low) * (0.02 + 0.5 * std.f32.exp(0.0 - t * 12.0))
+            turn += (40.0 + 120.0 * std.f32.exp(0.0 - t * 8.0)) / rate
+            turn -= std.f32.floor(turn)
+            o.push((low * 0.8 + std.f32.sin(turn * std.f32.TAU) * 0.6) * std.f32.exp(0.0 - t * 5.0) * edge)
+        }
+    }
+    o
+}
+
+pub struct Mixing { mixer: bob.Mixer, rate: f32 }
+
+@export("game_sound_new")
+pub fn game_sound_new(rate: f32) -> u64 { std.hot.box_new(Mixing { mixer: bob.Mixer.new(rate), rate }) }
+
+@export("game_sound_add")
+pub fn game_sound_add(h: u64, samples: [f32]) {
+    let m = std.hot.box_take<Mixing>(h)
+    let _ = m.mixer.add(samples)
+    std.hot.box_put(h, move m)
+}
+
+@export("game_sound_make")
+pub fn game_sound_make(h: u64, i: u32) {
+    let m = std.hot.box_take<Mixing>(h)
+    let _ = m.mixer.add(made(i.to_u64(), m.rate))
+    std.hot.box_put(h, move m)
+}
+
+@export("game_sound_tell")
+pub fn game_sound_tell(h: u64, rows: [f32]) {
+    let m = std.hot.box_take<Mixing>(h)
+    m.mixer.tell(rows)
+    std.hot.box_put(h, move m)
+}
+
+@export("game_sound_render")
+pub fn game_sound_render(h: u64, mut out: [f32]) {
+    let m = std.hot.box_take<Mixing>(h)
+    m.mixer.render(mut out)
+    std.hot.box_put(h, move m)
+}
+
+/// What is to be heard since the last time: how many numbers were written.
+@export("game_heard")
+pub fn game_heard(h: u64, mut out: [f32]) -> u32 {
+    let g = std.hot.box_take<Game>(h)
+    let n = std.num.min(g.ear.rows.len(), out.len() / bob.SAY * bob.SAY)
+    for i in 0..n { out[i] = g.ear.rows[i] }
+    g.ear.rows.clear()
+    std.hot.box_put(h, move g)
+    n.to_u32()
+}

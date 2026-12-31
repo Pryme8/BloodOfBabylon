@@ -1,0 +1,296 @@
+/// Grains by the hundred thousand: sparks, smoke, dust, snow, magic. A grain has no memory. Where it is, how large and what colour follow from when it was
+/// born and from the time now, worked out in one go by the graphics card, so nothing is kept, stepped or sent while a source goes on. The program only says
+/// where sources are. A source that moves leaves its last sixteen places behind, so that its grains stay where they were let go.
+/// Kinds are described before start(); sources come and go as one likes.
+namespace bob
+
+/// One kind of grain. life: seconds. cone: how far from the source's way they fly, radians: 0 straight, 3.15 all round. radius: they are born within it.
+/// fall: what pulls them, metres a second a second. drag: how fast the air slows them, a share a second. stir: how far whirls carry them, metres a second.
+/// floor: they come to rest at this height. sizes, colours and covers: at birth and at the end. rise: which share of its life a grain takes to appear.
+/// glow: 0 hides what is behind like smoke, 1 only adds light like a spark. lit: 0 shines by itself, 1 is lit by sun and sky. stretch: drawn out along its
+/// flight by the way it covers in so many seconds. spin: turns, radians a second. rate: grains a second, for sources that go on. Those with `_spread` differ from
+/// grain to grain by up to that share.
+/// picture: a picture instead of a soft dot, cut into columns and rows that are shown one after another over a life. look: WGSL instead of either,
+/// `fn grain(g: Grain) -> vec4f`: colour and cover at g.at, -1 to 1 both ways; g.age goes from 0 to 1 and g.seed differs from grain to grain.
+pub struct Spray {
+    pub life: f32 = 1.0, pub life_spread: f32 = 0.4, pub speed: f32 = 2.0, pub speed_spread: f32 = 0.5, pub cone: f32 = 0.4, pub radius: f32 = 0.0
+    pub fall: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub drag: f32 = 0.0, pub stir: f32 = 0.0, pub floor: f32 = -1.0e9
+    pub size: f32 = 0.1, pub size_end: f32 = 0.1, pub size_spread: f32 = 0.4, pub colour: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, pub colour_end: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub cover: f32 = 1.0, pub cover_end: f32 = 0.0, pub rise: f32 = 0.05, pub glow: f32 = 0.0, pub lit: f32 = 0.0, pub stretch: f32 = 0.0, pub spin: f32 = 0.0, pub rate: f32 = 100.0
+    pub picture: Option<Picture> = .None, pub columns: u32 = 1, pub rows: u32 = 1, pub look: str = ""
+}
+
+/// born: when it began. until: no grain is born after that. many: how many grains it has at most at any moment. gap: seconds between two of its places.
+priv struct Source { kind: u32, turn: u32, at: V3, way: V3, tint: V3, scale: f32, born: f32, until: f32, many: u32, once: bool, on: bool, moves: bool, fresh: bool, step: u32, far: f32 }
+priv const NO_SOURCE: Source = Source { kind: 0, turn: 0, at: V3 { x: 0.0, y: 0.0, z: 0.0 }, way: V3 { x: 0.0, y: 1.0, z: 0.0 }, tint: V3 { x: 1.0, y: 1.0, z: 1.0 }, scale: 1.0, born: 0.0, until: 0.0, many: 0, once: true, on: false, moves: false, fresh: false, step: 0, far: 0.0 }
+priv const PLACES: u64 = 16
+/// Numbers of one kind and of one source on the graphics card.
+priv const KIND_ROOM: u64 = 32
+priv const SOURCE_ROOM: u64 = 16 + PLACES * 4
+/// Grains go out in bundles of so many, a copy each.
+priv const BUNDLE: u32 = 32
+
+/// room: how many sources there can be at once. grains: how many grains can be drawn in a frame; the farthest sources go without when there are more. Choose
+/// both before start(). shown: how many there were room for in the last frame.
+pub struct Sprays { pub kinds: Vec<Spray>, pub room: u64, pub grains: u64, pub shown: u64, priv list: Vec<Source>, priv places: Vec<[V3; 16]>, priv free: Vec<u32>, priv sent: bool, priv order: Vec<u64>, priv runs: Vec<[u32; 3]> }
+pub fn Sprays.new() -> Sprays { Sprays { kinds: [], room: 256, grains: 200_000, shown: 0, list: [], places: [], free: [], sent: false, order: [], runs: [] } }
+
+/// Adds a kind of grain and returns its number. Before start().
+pub fn Scene.spray(mut s: Scene, move k: Spray) -> u64 {
+    s.sprays.kinds.push(k)
+    s.sprays.kinds.len() - 1
+}
+/// How far from its source a grain can get.
+priv fn Spray.far(k: Spray) -> f32 {
+    let t = if k.drag > 0.001 { (1.0 - std.f32.exp(0.0 - k.drag * k.life)) / k.drag } else { k.life }
+    let down = if k.drag > 0.001 { (k.life - t) / k.drag } else { k.life * k.life * 0.5 }
+    k.radius + k.speed * t + k.fall.size() * down + k.stir * k.life + std.f32.max(k.size, k.size_end) + k.speed * k.stretch
+}
+
+/// Grains flow from here until stop(). Returns the source's number, for move_source() and stop(). When there is no room nothing happens, and the number stands for nothing.
+pub fn Scene.pour(mut s: Scene, kind: u64, at: V3, way: V3) -> u64 {
+    let k = s.sprays.kinds[kind].rate
+    let many = std.f32.ceil(k * s.sprays.kinds[kind].life).to_u32()
+    s.add_source(Source { kind: kind.to_u32(), at, way: way.unit(), born: s.time, until: 1.0e9, many: std.num.max(many, 1), once: false, on: true, fresh: true, ..NO_SOURCE })
+}
+/// So many grains, all at once.
+pub fn Scene.burst(mut s: Scene, kind: u64, at: V3, way: V3, many: u32) -> u64 { s.burst_as(kind, at, way, many, 1.0, v3(1.0, 1.0, 1.0)) }
+/// The same in another size and with its colours multiplied by `tint`.
+pub fn Scene.burst_as(mut s: Scene, kind: u64, at: V3, way: V3, many: u32, scale: f32, tint: V3) -> u64 {
+    s.add_source(Source { kind: kind.to_u32(), at, way: way.unit(), scale, tint, born: s.time, until: s.time, many, once: true, on: true, fresh: true, ..NO_SOURCE })
+}
+priv fn Scene.add_source(mut s: Scene, q: Source) -> u64 {
+    let i = s.sprays.list.len()
+    if s.sprays.free.len() > 0 { i = (s.sprays.free.pop() ?? 0).to_u64() } else if i < s.sprays.room {
+        s.sprays.list.push(Source { ..NO_SOURCE })
+        s.sprays.places.push([q.at; 16])
+    } else { return NONE.to_u64() }
+    let turn = s.sprays.list[i].turn + 1
+    let far = s.sprays.kinds[q.kind.to_u64()].far() * q.scale
+    s.sprays.list[i] = Source { turn, far, ..q }
+    s.sprays.places[i] = [q.at; 16]
+    (turn.to_u64() << 32) | i
+}
+/// The source is somewhere else now, and its grains fly another way from here on.
+pub fn Scene.move_source(mut s: Scene, source: u64, at: V3, way: V3) {
+    let i = s.sprays.source(source) ?? return
+    s.sprays.list[i].at = at
+    s.sprays.list[i].way = way.unit()
+    s.sprays.list[i].moves = true
+    s.sprays.list[i].fresh = true
+}
+/// No more grains; those that fly live on.
+pub fn Scene.stop(mut s: Scene, source: u64) {
+    let i = s.sprays.source(source) ?? return
+    s.sprays.list[i].until = std.f32.min(s.sprays.list[i].until, s.time)
+    s.sprays.list[i].fresh = true
+}
+/// Whether a source still has grains, or will have.
+pub fn Scene.pours(s: Scene, source: u64) -> bool { s.sprays.source(source) is .Some(_) }
+pub fn Sprays.source(p: Sprays, source: u64) -> Option<u64> {
+    let i = source & 0xffff_ffff
+    if i < p.list.len() && p.list[i].on && p.list[i].turn.to_u64() == source >> 32 { .Some(i) } else { .None }
+}
+
+/// Lets go of sources that are done, sends what changed, and says which bundles are drawn: per kind one draw, farthest source first.
+pub fn Scene.spray_step(mut s: Scene, see: Sight, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let p = std.mem.replace(mut s.sprays, Sprays.new())
+    let base = s.spray_base()
+    let kinds = p.kinds.len()
+    p.runs.clear()
+    p.order.clear()
+    if !p.sent {
+        let from = at.d
+        for k in p.kinds.view_of() {
+            for v in [k.life, k.life_spread, k.speed, k.speed_spread, std.f32.cos(std.f32.min(k.cone, std.f32.PI)), k.radius, k.drag, k.stir] { put(mut data, mut at, v) }
+            put4(mut data, mut at, k.fall, k.floor)
+            for v in [k.size, k.size_end, k.size_spread, k.stretch] { put(mut data, mut at, v) }
+            put4(mut data, mut at, k.colour, k.cover)
+            put4(mut data, mut at, k.colour_end, k.cover_end)
+            for v in [k.rise, k.glow, k.lit, k.spin, k.columns.to_f32(), k.rows.to_f32(), k.rate, 0.0] { put(mut data, mut at, v) }
+        }
+        op(mut cmd, mut at, [1, base.buffer, 0, from.to_u32(), (at.d - from).to_u32()])
+        p.sent = true
+    }
+    for i in 0..p.list.len() {
+        let q = p.list[i]
+        if !q.on { continue }
+        let life = p.kinds[q.kind.to_u64()].life
+        if s.time > q.until + life || s.time < q.born - 1.0 {
+            p.list[i].on = false
+            p.free.push(i.to_u32())
+            continue
+        }
+        let far = q.far
+        if q.moves {
+            // places lie so far apart in time that all of a life is covered, and one more
+            let step = ((s.time - q.born) * (PLACES - 2).to_f32() / life).to_u32()
+            if step > q.step {
+                for k in std.num.max(q.step + 1, if step > 15 { step - 15 } else { 0 })..step + 1 { p.places[i][(k % 16).to_u64()] = q.at }
+                p.list[i].step = step
+            }
+            for c in p.places[i] { far = std.f32.max(far, q.far + c.sub(q.at).size()) }
+        }
+        if q.fresh || q.moves {
+            let from = at.d
+            put4(mut data, mut at, q.at, q.born)
+            put4(mut data, mut at, q.way, q.until)
+            put4(mut data, mut at, q.tint, q.scale)
+            for v in [q.kind.to_f32(), q.many.to_f32(), if q.once { 1.0 } else { 0.0 }, if q.moves { life / (PLACES - 2).to_f32() } else { 0.0 }] { put(mut data, mut at, v) }
+            if q.moves { for c in p.places[i] { put4(mut data, mut at, c, 0.0) } }
+            op(mut cmd, mut at, [1, base.buffer, ((kinds * KIND_ROOM + i * SOURCE_ROOM) * 4).to_u32(), from.to_u32(), (at.d - from).to_u32()])
+            p.list[i].fresh = false
+        }
+        let d = q.at.sub(see.eye)
+        if inside(see.px, see.py, see.pz, d.x, d.y, d.z).reduce_min() > 0.0 - far { p.order.push((q.kind.to_u64() << 54) | ((0x3fff_ffffu64 - (d.dot(d).to_bits() >> 2).to_u64()) << 20) | i) }
+    }
+    p.order.sort_unstable()
+    let wanted: u64 = 0
+    for i in p.order.view_of() { wanted += p.list[i & 0xf_ffff].many.to_u64() }
+    p.shown = 0
+    let from = at.d
+    for i in p.order.view_of() {
+        let k = (i >> 54).to_u32()
+        let q = p.list[i & 0xf_ffff]
+        // the farthest go without
+        if wanted > p.grains {
+            wanted -= q.many.to_u64()
+            continue
+        }
+        p.shown += q.many.to_u64()
+        let last = p.runs.len()
+        if last == 0 || p.runs[last - 1][0] != k { p.runs.push([k, ((at.d - from) / 2).to_u32(), 0]) }
+        let n = (q.many + BUNDLE - 1) / BUNDLE
+        for j in 0..n {
+            put(mut data, mut at, std.f32.from_bits((i & 0xf_ffff).to_u32()))
+            put(mut data, mut at, std.f32.from_bits(j * BUNDLE))
+        }
+        p.runs[p.runs.len() - 1][2] += n
+    }
+    if at.d > from { op(mut cmd, mut at, [1, base.buffer + 1, 0, from.to_u32(), (at.d - from).to_u32()]) }
+    s.triangles += p.shown * 2
+    s.sprays = move p
+}
+/// Within the picture's pass, after glass.
+pub fn Scene.spray_draw(s: Scene, mut cmd: [u32], mut at: Cursor) {
+    let base = s.spray_base()
+    for r in s.sprays.runs.view_of() { op(mut cmd, mut at, [3, base.pipe + r[0], 4, 0, base.group + r[0], 18, BUNDLE * 6, r[2], r[1]]) }
+}
+
+/// Programs, groups and buffers of grains come after everybody else's.
+pub fn Scene.spray_base(s: Scene) -> Start {
+    let b = s.dark_base()
+    if s.lights.room == 0 || s.lights.shadows == 0 { return Start { buffer: light_place(s) + (if s.lights.room > 0 { 2u32 } else { 0 }), ..b } }
+    let n = s.lights.shadows.to_u32()
+    let bodies = s.bodies.len().to_u32()
+    let own = b.pipe - s.holes_from()[0]
+    Start { pipe: b.pipe + 1 + (if bodies > 0 { 1u32 } else { 0 }) + own, group: b.group + n * (1 + bodies) + own * (n + 1), buffer: b.buffer + n + 2, ..b }
+}
+priv fn spray_buffers(p: Sprays) -> str { ",[${(p.kinds.len() * KIND_ROOM + p.room * SOURCE_ROOM) * 4},\"storage\"],[${(p.grains / BUNDLE.to_u64() + p.room) * 8},\"storage\"]" }
+priv fn spray_groups(s: Scene, mut o: std.bytes.Bytes) {
+    let b = s.spray_base()
+    let file: u64 = 0
+    for m in s.materials.view_of() { file += m.pictures.len() }
+    for k in 0..s.sprays.kinds.len() {
+        o.push_str(",[${b.pipe.to_u64() + k},0,[[\"buffer\",0],[\"buffer\",${b.buffer}],[\"buffer\",${b.buffer + 1}]")
+        if s.sprays.kinds[k].picture is .Some(_) {
+            o.push_str(",[\"smooth\",0],[\"file\",$file]")
+            file += 1
+        }
+        o.push_str("]]")
+    }
+}
+priv fn spray_shader(p: Sprays, k: u64, soft: bool) -> str {
+    let q = p.kinds[k].picture is .Some(_)
+    let look = if p.kinds[k].look.len() > 0 { p.kinds[k].look.clone() } else if q { GRAIN_PICTURE.clone() } else { GRAIN_DOT.clone() }
+    "$COMMON\nconst FIRST = ${p.kinds.len() * KIND_ROOM / 4}u; const KIND = ${k * KIND_ROOM / 4}u; const BUNDLE = ${BUNDLE}u;${if q { "\n@group(0) @binding(3) var smooth_: sampler;\n@group(0) @binding(4) var picture: texture_2d_array<f32>;" } else { "" }}$GRAINS$look${if soft { GRAIN_TWO } else { GRAIN_ONE }}"
+}
+
+priv const GRAINS: str = r#"
+@group(0) @binding(1) var<storage, read> Q: array<vec4f>;
+@group(0) @binding(2) var<storage, read> bundles: array<vec2u>;
+struct Grain { at: vec2f, age: f32, seed: f32, frame: f32, colour: vec3f }
+struct Out { @builtin(position) clip: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) c: vec4f, @location(2) @interpolate(flat) more: vec4f }
+fn chance(n: vec2u) -> vec4f {
+    var v = vec4u(n.x, n.y, n.x ^ 0x9e3779b9u, n.y + 0x7f4a7c15u) * 1664525u + 1013904223u; v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z; v ^= v >> vec4u(16u); v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z; return vec4f(v >> vec4u(8u)) / 16777216.0;
+}
+fn cone(a: vec3f, c: f32, r: vec2f) -> vec3f {
+    let y = mix(1.0, c, r.x); let s = sqrt(max(0.0, 1.0 - y * y)); let u = normalize(cross(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(a.y) > 0.9), a)); return a * y + (u * cos(r.y * 6.2831853) + cross(a, u) * sin(r.y * 6.2831853)) * s;
+}
+const NOWHERE = Out(vec4f(0.0, 0.0, 2.0, 1.0), vec2f(0.0), vec4f(0.0), vec4f(0.0));
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) b: u32) -> Out {
+    let own = bundles[b]; let slot = own.y + i / 6u; let s = FIRST + own.x * 20u; let sd = Q[s + 3u]; if (f32(slot) >= sd.y) { return NOWHERE; }
+    let ka = Q[KIND]; let kb = Q[KIND + 1u]; let kc = Q[KIND + 2u]; let kd = Q[KIND + 3u]; let ke = Q[KIND + 4u]; let kf = Q[KIND + 5u]; let kg = Q[KIND + 6u]; let kh = Q[KIND + 7u];
+    let sa = Q[s]; let sb = Q[s + 1u]; let sc = Q[s + 2u]; let now = F.eye.w - sa.w; var born = 0.0; var number = slot;
+    // a source that goes on uses each place in its list again as soon as its grain must be gone
+    if (sd.z == 0.0) { let round_ = floor((now - f32(slot) / kh.z) * kh.z / sd.y); if (round_ < 0.0) { return NOWHERE; } number += u32(round_ * sd.y); born = f32(number) / kh.z; if (born > sb.w - sa.w) { return NOWHERE; } }
+    let r = chance(vec2u(number, own.x * 7919u + bitcast<u32>(sa.w))); let r2 = chance(vec2u(number ^ 0x55555555u, own.x + 77u));
+    let life = ka.x * (1.0 - ka.y * r.x); let t = now - born; if (t >= life || t < 0.0) { return NOWHERE; } let u = t / life;
+    var from_ = sa.xyz;
+    if (sd.w > 0.0) {
+        let step = floor(born / sd.w); let last = floor(now / sd.w); let a = Q[s + 4u + u32(step) % 16u].xyz;
+        if (step >= last) { from_ = mix(a, sa.xyz, saturate((born - step * sd.w) / max(now - step * sd.w, 1e-4))); } else { from_ = mix(a, Q[s + 4u + (u32(step) + 1u) % 16u].xyz, born / sd.w - step); }
+    }
+    let scale = sc.w; let v0 = cone(sb.xyz, kb.x, r.yz) * ka.z * (1.0 - ka.w * r.w) * scale; var way = t; var down = t * t * 0.5; var slow = 1.0;
+    if (kb.z > 0.001) { slow = exp(-kb.z * t); way = (1.0 - slow) / kb.z; down = (t - way) / kb.z; }
+    if (kb.y > 0.0) { from_ += cone(vec3f(0.0, 1.0, 0.0), -1.0, r2.xy) * pow(r2.z, 0.3333) * kb.y * scale; }
+    var p = from_ + v0 * way + kc.xyz * down; let v = v0 * slow + kc.xyz * way;
+    if (kb.w > 0.0) { let q = p * 0.9 / scale + r2.xyz * 1.5; p += kb.w * scale * t * vec3f(sin(q.y * 1.7 + t * 1.3) + sin(q.z * 2.9), sin(q.z * 1.5 - t) + sin(q.x * 3.1), sin(q.x * 1.9 + t * 0.8) + sin(q.y * 2.7)) * 0.5; }
+    let size = mix(kd.x, kd.y, u) * (1.0 - kd.z * r2.w) * scale; let rests = p.y < kc.w; p.y = max(p.y, kc.w);
+    let corner = vec2f(f32((50u >> (i % 6u)) & 1u), f32((44u >> (i % 6u)) & 1u)) * 2.0 - 1.0;
+    let e = normalize(F.eye.xyz - p); var x = normalize(F.side.xyz); var y = normalize(F.up.xyz); var long = size;
+    if (kd.w > 0.0) { let flat_ = v - dot(v, e) * e; let l = length(flat_); if (l > 1e-4 && !rests) { y = flat_ / l; x = cross(y, e); long = size + l * kd.w * 0.5; } }
+    else if (kg.w != 0.0 || kh.x > 1.0) { let a = kg.w * (r2.x * 2.0 - 1.0) * t + select(0.0, r2.y * 6.2831853, kg.w != 0.0); let c = cos(a); let d = sin(a); let x0 = x; x = x * c + y * d; y = y * c - x0 * d; }
+    let world = p + (x * corner.x * size + y * corner.y * long) * 0.5;
+    // what is right before the eye would fill the picture and show nothing
+    let far = distance(p, F.eye.xyz); let near = saturate(far / max(size, 0.01) - 0.6); let shine = mix(vec3f(1.0), F.light.rgb * 0.45 + F.sky.rgb, kg.z); let clear = exp(-F.sky.w * far);
+    let cover = mix(ke.w, kf.w, u) * saturate(u / max(kg.x, 1e-4)) * near; if (cover <= 0.0) { return NOWHERE; }
+    let glow = kg.y; let c = (mix(ke.rgb, kf.rgb, u) * sc.rgb * shine * clear + F.low.rgb * (1.0 - clear) * (1.0 - glow)) * F.light.w;
+    return Out(F.view * vec4f(world, 1.0), corner, vec4f(c, cover), vec4f(u, r.x, u * kh.x * kh.y, glow));
+}
+fn seen(i: Out) -> vec4f { let k = grain(Grain(i.at, i.more.x, i.more.y, i.more.z, i.c.rgb)); let a = saturate(k.a) * i.c.a; return vec4f(i.c.rgb * k.rgb * a, a * (1.0 - i.more.w)); }
+"#
+priv const GRAIN_DOT: str = r#"
+fn grain(g: Grain) -> vec4f { let a = saturate(1.0 - dot(g.at, g.at)); return vec4f(1.0, 1.0, 1.0, a * a); }
+"#
+/// Frame after frame, one melting into the next.
+priv const GRAIN_PICTURE: str = r#"
+fn cell(g: Grain, f: f32) -> vec4f { let n = Q[KIND + 7u].xy; let k = min(f, n.x * n.y - 1.0); let uv = (vec2f(k % n.x, floor(k / n.x)) + clamp(g.at * vec2f(0.5, -0.5) + 0.5, vec2f(0.004), vec2f(0.996))) / n; return textureSampleGrad(picture, smooth_, uv, 0, dpdx(g.at) * 0.5 / n, dpdy(g.at) * 0.5 / n); }
+fn grain(g: Grain) -> vec4f { let f = floor(g.frame); return mix(cell(g, f), cell(g, f + 1.0), g.frame - f); }
+"#
+priv const GRAIN_ONE: str = r#"
+@fragment fn fs(i: Out) -> @location(0) vec4f { return seen(i); }
+"#
+priv const GRAIN_TWO: str = r#"
+struct Two { @location(0) all: vec4f, @location(1) soft: vec4f }
+@fragment fn fs(i: Out) -> Two { let c = seen(i); return Two(c, vec4f(0.0, 0.0, 0.0, c.a)); }
+"#
+
+// ---- ready-made kinds, to use as they are or to change ----
+
+/// Lumpy and soft at once: a puff out of a few waves, different for each grain.
+priv const PUFF: str = r#"
+fn grain(g: Grain) -> vec4f {
+    let q = g.at * 2.2 + g.seed * 37.0; let w = q + 0.7 * sin(q.yx * 1.9 + g.age * 2.0 + g.seed * 9.0); let n = 0.5 + 0.25 * (sin(w.x * 2.3 + w.y) + sin(w.y * 2.9 - w.x * 1.3)); let r = dot(g.at, g.at);
+    let a = smoothstep(0.0, 0.75, (1.0 - r) * (0.55 + 0.9 * n)); return vec4f(vec3f(0.72 + 0.28 * n + 0.22 * g.at.y), a * saturate((1.0 - r) * 3.0));
+}
+"#
+/// A flame's tongue: hot in the middle, eaten away from its rim as it ages.
+priv const TONGUE: str = r#"
+fn grain(g: Grain) -> vec4f {
+    let q = g.at * 2.6 + vec2f(g.seed * 31.0, g.seed * 17.0 - g.age * 3.0); let n = 0.5 + 0.25 * (sin(q.x * 2.1 + sin(q.y * 1.7)) + sin(q.y * 2.7 + sin(q.x * 2.3))); let r = length(g.at);
+    let a = smoothstep(g.age * 0.7, g.age * 0.7 + 0.45, (1.0 - r) * (0.5 + n)); return vec4f(mix(vec3f(1.0, 0.75, 0.55), vec3f(1.5, 1.6, 1.8), saturate(a * (1.0 - r) * 1.6)), a);
+}
+"#
+/// Little lights that fly in arcs and come to rest: from metal on metal, a shot, a grinder.
+pub fn sparks() -> Spray { Spray { life: 0.9, speed: 7.0, cone: 0.9, fall: v3(0.0, -9.8, 0.0), drag: 0.6, floor: 0.01, size: 0.035, size_end: 0.012, colour: v3(9.0, 5.0, 1.8), colour_end: v3(5.0, 0.9, 0.12), cover_end: 0.6, glow: 1.0, stretch: 0.03, rate: 150.0, rise: 0.0 } }
+pub fn flames() -> Spray { Spray { life: 0.9, speed: 1.6, cone: 0.25, radius: 0.18, fall: v3(0.0, 1.6, 0.0), drag: 1.0, stir: 0.12, size: 0.55, size_end: 0.18, colour: v3(3.4, 1.5, 0.42), colour_end: v3(1.6, 0.25, 0.03), cover: 0.75, cover_end: 0.2, glow: 0.92, spin: 1.2, rate: 70.0, rise: 0.12, look: TONGUE.clone() } }
+pub fn smoke() -> Spray { Spray { life: 4.0, speed: 1.3, cone: 0.3, radius: 0.15, fall: v3(0.0, 0.25, 0.0), drag: 0.5, stir: 0.12, size: 0.5, size_end: 2.4, colour: v3(0.16, 0.155, 0.15), colour_end: v3(0.30, 0.30, 0.31), cover: 0.55, cover_end: 0.0, lit: 0.8, spin: 0.35, rate: 14.0, rise: 0.12, look: PUFF.clone() } }
+/// Kicked up by feet, wheels and things that land.
+pub fn dust() -> Spray { Spray { life: 1.4, speed: 1.4, cone: 1.3, radius: 0.1, fall: v3(0.0, -0.3, 0.0), drag: 2.2, size: 0.25, size_end: 1.1, colour: v3(0.42, 0.36, 0.28), colour_end: v3(0.46, 0.41, 0.34), cover: 0.42, cover_end: 0.0, lit: 0.8, spin: 0.5, rate: 25.0, look: PUFF.clone() } }
+/// Points of light that drift about and rise, for magic, portals and things worth picking up.
+pub fn glimmer() -> Spray { Spray { life: 2.2, speed: 0.5, cone: 3.15, radius: 0.5, fall: v3(0.0, 0.35, 0.0), drag: 0.8, stir: 0.35, size: 0.07, size_end: 0.02, colour: v3(1.2, 3.2, 6.0), colour_end: v3(3.6, 1.0, 5.0), glow: 1.0, rate: 60.0, rise: 0.25 } }
+/// Falls in a wide ball round the source, which goes where the camera goes.
+pub fn snow() -> Spray { Spray { life: 7.0, speed: 0.4, cone: 3.15, radius: 14.0, fall: v3(0.0, -1.1, 0.0), drag: 0.9, stir: 0.22, floor: 0.02, size: 0.05, size_end: 0.05, colour: v3(0.85, 0.88, 0.95), colour_end: v3(0.85, 0.88, 0.95), cover: 0.9, cover_end: 0.5, lit: 0.8, rate: 900.0, rise: 0.15 } }
+/// Drops and splashes.
+pub fn drops() -> Spray { Spray { life: 1.1, speed: 4.5, cone: 0.35, fall: v3(0.0, -9.8, 0.0), drag: 0.1, floor: 0.01, size: 0.05, size_end: 0.04, colour: v3(0.55, 0.68, 0.80), colour_end: v3(0.62, 0.74, 0.85), cover: 0.7, cover_end: 0.35, lit: 0.8, stretch: 0.025, rate: 350.0 } }

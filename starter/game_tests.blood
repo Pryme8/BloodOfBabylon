@@ -1,0 +1,46 @@
+namespace starter
+
+test "running into a light scores, and the third brings a foe that ends the game" {
+    let g = new_game([], "", [])
+    for n in 0u32..3 {
+        g.at = g.lights[0]
+        g.step(0.008)
+        assert g.score >= n + 1
+    }
+    assert g.foes.len() >= 1 && !g.over
+    g.foes[0].at = g.at
+    g.step(0.008)
+    assert g.over
+    let score = g.score
+    g.step(0.008)
+    assert g.score == score && g.best == score
+    g.begin()
+    assert !g.over && g.score == 0 && g.best == score
+}
+
+test "a jump goes up, comes down, and stays inside the field" {
+    let g = new_game([], "", [])
+    g.lights = []
+    g.input = Input { x: 1.0, y: 0.0, held: 0, pressed: JUMP }
+    g.step(0.008)
+    assert g.at.y > 0.0
+    for _ in 0..1200 { g.step(0.008) }
+    assert g.at.y == 0.0 && g.at.x == FIELD - 0.5
+}
+
+test "every sound is heard: loud enough, never past full, and silent again at its end" {
+    for i in 0u64..3 {
+        let m = bob.Mixer.new(48000.0)
+        let _ = m.add(made(i, 48000.0))
+        let e = bob.Ear.new()
+        let loud = e.say(0, bob.v3(0.0, 0.0, 1.0), 1.0, 20.0, 1.0, 0.0, 0.0)
+        assert loud > 0.5
+        m.tell(e.rows)
+        // a second for the left ear, then one for the right
+        let out: Vec<f32> = Vec.filled(96000, 0.0)
+        m.render(mut out)
+        let top: f32 = 0.0
+        for v in out { top = std.f32.max(top, std.f32.abs(v)) }
+        assert top > 0.1 && top <= 1.0 && std.f32.abs(out[47990]) < 0.001 && std.f32.abs(out[95990]) < 0.001
+    }
+}

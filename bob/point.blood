@@ -7,7 +7,7 @@ namespace bob
 pub struct Found { pub crowd: u64, pub copy: u64, pub face: u64, pub far: f32, pub at: V3, pub out: V3 }
 
 /// The first face seen from its front, or from either side where its material shows both, within `far` metres along `way`, which must be one metre long. Things with levels are asked at their finest. Moving
-/// bodies are left out.
+/// bodies are left out: see first_body.
 pub fn Scene.first(s: Scene, from: V3, way: V3, far: f32) -> Option<Found> {
     let best = Found { crowd: 0, copy: 0, face: 0, far, at: from, out: way }
     let any = false
@@ -76,4 +76,80 @@ fn Mesh.enter(m: Mesh, q: Inst, from: V3, way: V3, far: f32, both: bool) -> Opti
         out = n
     }
     if face == NONE.to_u64() { .None } else { .Some((face, best, q.turn.rot(out).unit())) }
+}
+
+/// A figure that was hit. kind, copy: which. bone: what the place hit follows most, so a head is told from a leg. far: how far along the line. out: the way the face looks.
+@derive(Copy)
+pub struct Struck { pub kind: u64, pub copy: u64, pub bone: u64, pub far: f32, pub at: V3, pub out: V3 }
+
+/// As first(), for moving bodies, in the pose they are in. They are asked at their coarsest level, which is wrong by a few centimetres at most and takes
+/// microseconds. kinds: which things to ask, such as the kinds of a troupe.
+pub fn Scene.first_body(s: Scene, kinds: [u64], from: V3, way: V3, far: f32) -> Option<Struck> {
+    let best = Struck { kind: 0, copy: 0, bone: 0, far, at: from, out: way }
+    let any = false
+    for kind in kinds {
+        let crowds = s.kinds[kind].crowds.view_of()
+        let crowd = crowds[crowds.len() - 1]
+        let mesh = s.crowds[crowd].mesh
+        let body = s.crowds[crowd].body
+        if body == NONE { continue }
+        let ties: u64 = 0
+        for i in 0..s.tied.len() { if s.tied[i].mesh == mesh { ties = i } }
+        let copies = s.kinds[kind].copies.view_of()
+        for k in 0..copies.len() {
+            let q = copies[k]
+            let d = v3(q.x, q.y, q.z).sub(from)
+            let r = s.kinds[kind].radius * q.scale
+            let along = d.dot(way)
+            if along + r < 0.0 || along - r > best.far || d.dot(d) - along * along > r * r { continue }
+            // the line comes to the figure, the figure's corners go where its bones have them
+            let small = 1.0 / q.scale
+            let p = q.turn.back().rot(d.mul(-1.0)).mul(small)
+            let w = q.turn.back().rot(way).mul(small)
+            let poses: Vec<Pose> = []
+            for b in 0..s.bodies[body.to_u64()].bones.len() { poses.push(s.pose_on(kind, k, b)) }
+            let spots: Vec<V3> = Vec.with_capacity<V3>(s.meshes[mesh].verts.len())
+            let list = s.tied[ties].list.view_of()
+            for i in 0..list.len() {
+                let v = s.meshes[mesh].verts[i]
+                let sum = v3(0.0, 0.0, 0.0)
+                for h in 0u32..4 {
+                    let much = ((list[i].shares >> (h * 8)) & 255).to_f32() / 255.0
+                    if much == 0.0 { continue }
+                    let b = poses[((list[i].bones >> (h * 8)) & 255).to_u64()]
+                    sum = sum.add(b.turn.rot(v3(v.x, v.y, v.z)).add(b.at).mul(much))
+                }
+                spots.push(sum)
+            }
+            let order = s.meshes[mesh].order.view_of()
+            for t in 0..order.len() / 3 {
+                let o = spots[order[t * 3].to_u64()]
+                let u = spots[order[t * 3 + 1].to_u64()].sub(o)
+                let v = spots[order[t * 3 + 2].to_u64()].sub(o)
+                let n = u.cross(v)
+                let facing = 0.0 - n.dot(w)
+                if facing <= 0.0 { continue }
+                let e = p.sub(o)
+                let at = n.dot(e)
+                if at < 0.0 || at >= best.far * facing { continue }
+                let side = e.cross(w)
+                let x = v.dot(side)
+                let y = 0.0 - u.dot(side)
+                if x < 0.0 || y < 0.0 || x + y > facing { continue }
+                let m = list[order[t * 3].to_u64()]
+                let most: u32 = 0
+                let bone: u32 = 0
+                for h in 0u32..4 {
+                    let much = (m.shares >> (h * 8)) & 255
+                    if much > most {
+                        most = much
+                        bone = (m.bones >> (h * 8)) & 255
+                    }
+                }
+                best = Struck { kind, copy: k, bone: bone.to_u64(), far: at / facing, at: from.add(way.mul(at / facing)), out: q.turn.rot(n).unit() }
+                any = true
+            }
+        }
+    }
+    if any { .Some(best) } else { .None }
 }

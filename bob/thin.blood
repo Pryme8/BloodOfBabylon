@@ -1,0 +1,238 @@
+/// Coarser levels of a shape, worked out from the shape itself, for models that bring only one. Corners are drawn together one edge at a time, always the
+/// edge that is missed least (Garland and Heckbert, 1997), and a corner only ever moves onto one that was there: whatever else it carries, places in
+/// pictures, bones, other forms, stays true. Seams between pictures, hard edges and open rims are kept shut, for they only grow shorter along themselves.
+namespace bob
+
+/// How far a place is from all the planes a corner has stood on, squared and weighed by their areas.
+@derive(Copy)
+priv struct Planes { xx: f32, xy: f32, xz: f32, yy: f32, yz: f32, zz: f32, x: f32, y: f32, z: f32, one: f32, all: f32 }
+priv const NO_PLANES: Planes = Planes { xx: 0.0, xy: 0.0, xz: 0.0, yy: 0.0, yz: 0.0, zz: 0.0, x: 0.0, y: 0.0, z: 0.0, one: 0.0, all: 0.0 }
+priv fn plane_of(n: V3, d: f32, w: f32) -> Planes { Planes { xx: n.x * n.x * w, xy: n.x * n.y * w, xz: n.x * n.z * w, yy: n.y * n.y * w, yz: n.y * n.z * w, zz: n.z * n.z * w, x: n.x * d * w, y: n.y * d * w, z: n.z * d * w, one: d * d * w, all: w } }
+priv fn Planes.add(a: Planes, b: Planes) -> Planes { Planes { xx: a.xx + b.xx, xy: a.xy + b.xy, xz: a.xz + b.xz, yy: a.yy + b.yy, yz: a.yz + b.yz, zz: a.zz + b.zz, x: a.x + b.x, y: a.y + b.y, z: a.z + b.z, one: a.one + b.one, all: a.all + b.all } }
+priv fn Planes.off(q: Planes, p: V3) -> f32 {
+    let e = p.x * (q.xx * p.x + 2.0 * (q.xy * p.y + q.xz * p.z + q.x)) + p.y * (q.yy * p.y + 2.0 * (q.yz * p.z + q.y)) + p.z * (q.zz * p.z + 2.0 * q.z) + q.one
+    std.f32.max(0.0, e) / std.f32.max(q.all, 1.0e-20)
+}
+
+/// For each of `count` groups where its members begin in a list, and the list. of: the group of each item.
+priv fn grouped(of: [u32], count: u64) -> (Vec<u32>, Vec<u32>) {
+    let starts: Vec<u32> = Vec.filled(count + 1, 0)
+    for g in of { starts[g.to_u64() + 1] += 1 }
+    for i in 0..count { starts[i + 1] += starts[i] }
+    let next = starts.clone()
+    let list: Vec<u32> = Vec.filled(of.len(), 0)
+    for i in 0..of.len() {
+        let g = of[i].to_u64()
+        list[next[g].to_u64()] = i.to_u32()
+        next[g] += 1
+    }
+    (starts, list)
+}
+/// How much of what two corners follow is not the same, 0 to 1.
+priv fn Tie.apart(a: Tie, b: Tie) -> f32 {
+    let same: u32 = 0
+    for i in 0u32..4 {
+        for j in 0u32..4 {
+            if (a.bones >> (i * 8)) & 255 == (b.bones >> (j * 8)) & 255 { same += std.num.min((a.shares >> (i * 8)) & 255, (b.shares >> (j * 8)) & 255) }
+        }
+    }
+    std.f32.max(0.0, 1.0 - same.to_f32() / 255.0)
+}
+
+/// The same shape with about `goal` triangles, or as few as can be had without straying farther than `most` metres: three corners each, out of the same
+/// list of corners, and how far it strays. ties: what the corners follow, or none.
+pub fn thinner(verts: [Vertex], order: [u32], ties: [Tie], goal: u64, most: f32) -> (Vec<u32>, f32) {
+    // corners at one place are one spot, whatever else sets them apart
+    let known: Map<str, u32> = Map.new()
+    let spot: Vec<u32> = Vec.with_capacity<u32>(verts.len())
+    let at: Vec<V3> = []
+    for v in verts {
+        let key = spot_key(v)
+        let k = known.get_view(key) ?? NONE
+        if k == NONE {
+            k = at.len().to_u32()
+            known.insert(key, k)
+            at.push(v3(v.x, v.y, v.z))
+        }
+        spot.push(k)
+    }
+    let spots = at.len()
+    let (own_from, own) = grouped(spot, spots)
+    let faces = copied_words(order)
+    let planes: Vec<Planes> = Vec.filled(spots, NO_PLANES)
+    for t in 0..faces.len() / 3 {
+        let k = [spot[faces[t * 3].to_u64()].to_u64(), spot[faces[t * 3 + 1].to_u64()].to_u64(), spot[faces[t * 3 + 2].to_u64()].to_u64()]
+        let n = at[k[1]].sub(at[k[0]]).cross(at[k[2]].sub(at[k[0]]))
+        let area = n.size()
+        if area < 1.0e-20 { continue }
+        let u = n.mul(1.0 / area)
+        for i in k { planes[i] = planes[i].add(plane_of(u, 0.0 - u.dot(at[k[0]]), area)) }
+    }
+    let worst: f32 = 0.0
+    let to: Vec<u32> = []
+    for i in 0..verts.len() { to.push(i.to_u32()) }
+    for round in 0u64..60 {
+        let count = faces.len() / 3
+        if count <= goal { break }
+        // every edge once, and whether only one face has it
+        let edges: Vec<u64> = Vec.with_capacity<u64>(faces.len())
+        let around: Vec<u32> = Vec.with_capacity<u32>(faces.len())
+        for t in 0..count {
+            for j in 0u64..3 {
+                let a = spot[faces[t * 3 + j].to_u64()]
+                let b = spot[faces[t * 3 + (j + 1) % 3].to_u64()]
+                around.push(a)
+                edges.push(if a < b { (a.to_u64() << 32) | b.to_u64() } else { (b.to_u64() << 32) | a.to_u64() })
+            }
+        }
+        edges.sort_unstable()
+        let (near_from, near) = grouped(around, spots)
+        let rim: Vec<bool> = Vec.filled(spots, false)
+        let single: Vec<(u64, bool)> = Vec.with_capacity<(u64, bool)>(edges.len() / 2 + 1)
+        let i: u64 = 0
+        while i < edges.len() {
+            let j = i
+            while j < edges.len() && edges[j] == edges[i] { j += 1 }
+            let open = j - i == 1
+            if open {
+                let a = (edges[i] >> 32)
+                let b = (edges[i] & 0xffff_ffff)
+                rim[a] = true
+                rim[b] = true
+                if round == 0 {
+                    // a wall along the rim, so that it keeps its line
+                    let d = at[b].sub(at[a])
+                    let n = v3(0.0, 0.0, 0.0)
+                    for k in near_from[a].to_u64()..near_from[a + 1].to_u64() {
+                        let t = (near[k] / 3).to_u64()
+                        let x = [spot[faces[t * 3].to_u64()].to_u64(), spot[faces[t * 3 + 1].to_u64()].to_u64(), spot[faces[t * 3 + 2].to_u64()].to_u64()]
+                        if x[0] == b || x[1] == b || x[2] == b { n = at[x[1]].sub(at[x[0]]).cross(at[x[2]].sub(at[x[0]])) }
+                    }
+                    let w = d.cross(n)
+                    if w.size() > 1.0e-20 {
+                        let u = w.unit()
+                        let q = plane_of(u, 0.0 - u.dot(at[a]), d.dot(d) * 4.0)
+                        planes[a] = planes[a].add(q)
+                        planes[b] = planes[b].add(q)
+                    }
+                }
+            }
+            single.push((edges[i], open))
+            i = j
+        }
+        // what each edge would cost, drawn together the cheaper way
+        let costs: Vec<u64> = Vec.with_capacity<u64>(single.len())
+        let ways: Vec<bool> = Vec.with_capacity<bool>(single.len())
+        for k in 0..single.len() {
+            let a = (single[k].0 >> 32)
+            let b = (single[k].0 & 0xffff_ffff)
+            let both = planes[a].add(planes[b])
+            let d = at[b].sub(at[a])
+            let long = d.dot(d)
+            let there = if rim[a] && !single[k].1 { 1.0e30f32 } else { both.off(at[b]) }
+            let back = if rim[b] && !single[k].1 { 1.0e30f32 } else { both.off(at[a]) }
+            let x = own[own_from[a].to_u64()].to_u64()
+            let y = own[own_from[b].to_u64()].to_u64()
+            let bend = 1.0 - (verts[x].nx * verts[y].nx + verts[x].ny * verts[y].ny + verts[x].nz * verts[y].nz)
+            let more = long * 0.02 * (bend + (if ties.len() > 0 { ties[x].apart(ties[y]) } else { 0.0 }))
+            ways.push(there <= back)
+            let cost = std.f32.min(there, back) + more
+            costs.push((cost.to_bits().to_u64() << 32) | k)
+        }
+        costs.sort_unstable()
+        let touched: Vec<bool> = Vec.filled(spots, false)
+        let left = count
+        let done: u64 = 0
+        for q in costs {
+            let cost = std.f32.from_bits((q >> 32).to_u32())
+            if left <= goal || cost > most * most { break }
+            // the dearest wait for the next round, when others may have become cheaper
+            if done > 0 && done * 4 > single.len() { break }
+            let k = q & 0xffff_ffff
+            let a = (single[k].0 >> 32)
+            let b = (single[k].0 & 0xffff_ffff)
+            if !ways[k] { std.mem.swap(mut a, mut b) }
+            if touched[a] || touched[b] { continue }
+            // every corner at a must know the one at b it becomes, and only one: then a seam stays a seam
+            let fine = true
+            let gone: u64 = 0
+            for j in own_from[a].to_u64()..own_from[a + 1].to_u64() { to[own[j].to_u64()] = NONE }
+            for j in near_from[a].to_u64()..near_from[a + 1].to_u64() {
+                let t = (near[j] / 3).to_u64() * 3
+                let me = faces[near[j].to_u64()].to_u64()
+                let other = NONE
+                for e in 0u64..3 { if spot[faces[t + e].to_u64()].to_u64() == b { other = faces[t + e] } }
+                if other == NONE { continue }
+                gone += 1
+                if to[me] != NONE && to[me] != other { fine = false }
+                to[me] = other
+            }
+            for j in near_from[a].to_u64()..near_from[a + 1].to_u64() {
+                if !fine { break }
+                let t = (near[j] / 3).to_u64() * 3
+                if to[faces[near[j].to_u64()].to_u64()] == NONE {
+                    fine = false
+                    continue
+                }
+                // and no face may turn over
+                let x = [spot[faces[t].to_u64()].to_u64(), spot[faces[t + 1].to_u64()].to_u64(), spot[faces[t + 2].to_u64()].to_u64()]
+                if x[0] == b || x[1] == b || x[2] == b { continue }
+                let n = at[x[1]].sub(at[x[0]]).cross(at[x[2]].sub(at[x[0]]))
+                let p = [if x[0] == a { at[b] } else { at[x[0]] }, if x[1] == a { at[b] } else { at[x[1]] }, if x[2] == a { at[b] } else { at[x[2]] }]
+                let m = p[1].sub(p[0]).cross(p[2].sub(p[0]))
+                if n.dot(m) <= 0.25 * n.size() * m.size() { fine = false }
+            }
+            if !fine {
+                for j in own_from[a].to_u64()..own_from[a + 1].to_u64() { to[own[j].to_u64()] = own[j] }
+                continue
+            }
+            for j in near_from[a].to_u64()..near_from[a + 1].to_u64() {
+                let t = (near[j] / 3).to_u64() * 3
+                for e in 0u64..3 { touched[spot[faces[t + e].to_u64()].to_u64()] = true }
+            }
+            for j in own_from[a].to_u64()..own_from[a + 1].to_u64() { if to[own[j].to_u64()] == NONE { to[own[j].to_u64()] = own[j] } }
+            planes[b] = planes[b].add(planes[a])
+            // what the light makes of it counts for the choice, and half as much for how wrong it looks
+            let off = planes[b].off(at[b])
+            worst = std.f32.max(worst, off + (cost - off) * 0.25)
+            left -= std.num.min(gone, left)
+            done += 1
+        }
+        if done == 0 { break }
+        let next: Vec<u32> = Vec.with_capacity<u32>(faces.len())
+        for t in 0..count {
+            let c = [to[faces[t * 3].to_u64()], to[faces[t * 3 + 1].to_u64()], to[faces[t * 3 + 2].to_u64()]]
+            let k = [spot[c[0].to_u64()], spot[c[1].to_u64()], spot[c[2].to_u64()]]
+            if k[0] == k[1] || k[1] == k[2] || k[2] == k[0] { continue }
+            for v in c { next.push(v) }
+        }
+        faces = move next
+        for i in 0..to.len() { to[i] = i.to_u32() }
+    }
+    // planes round a bend lie farther off than the shape itself does: on a ball more than twice as far
+    (faces, worst.sqrt() * 0.5)
+}
+priv fn copied_words(b: [u32]) -> Vec<u32> {
+    let o: Vec<u32> = Vec.with_capacity<u32>(b.len())
+    for v in b { o.push(v) }
+    o
+}
+
+/// A mesh of only the corners `order` names, and from which corner of `m` each came.
+pub fn Mesh.with_only(m: Mesh, order: [u32]) -> (Mesh, Vec<u32>) {
+    let new: Vec<u32> = Vec.filled(m.verts.len(), NONE)
+    let from: Vec<u32> = []
+    let o = Mesh { verts: [], order: Vec.with_capacity<u32>(order.len()), round: m.round, radius: m.radius, sent: false }
+    for v in order {
+        let i = v.to_u64()
+        if new[i] == NONE {
+            new[i] = from.len().to_u32()
+            from.push(v)
+            o.verts.push(m.verts[i])
+            if m.wraps.len() > 0 { o.wraps.push(m.wraps[i]) }
+        }
+        o.order.push(new[i])
+    }
+    for p in m.pulls.view_of() { if new[p.corner.to_u64()] != NONE { o.pulls.push(Pull { corner: new[p.corner.to_u64()], ..p }) } }
+    (o, from)
+}

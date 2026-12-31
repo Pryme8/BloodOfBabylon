@@ -1,0 +1,57 @@
+namespace bob
+
+test "a ball loses triangles, stays closed and stays near" {
+    let s = Scene.new()
+    let i = s.mesh(ball(1.0, 48))
+    let m = s.meshes[i].clone()
+    let whole = m.order.len() / 3
+    let (order, error) = thinner(m.verts, m.order, [], whole / 6, 1.0)
+    assert order.len() / 3 <= whole / 5 && order.len() / 3 > whole / 12
+    assert error < 0.05
+    // every edge between two places has its other side
+    let edges: Map<str, i64> = Map.new()
+    for t in 0..order.len() / 3 {
+        for j in 0u64..3 {
+            let a = spot_key(m.verts[order[t * 3 + j].to_u64()])
+            let b = spot_key(m.verts[order[t * 3 + (j + 1) % 3].to_u64()])
+            edges.insert("$a|$b", (edges.get("$a|$b") ?? 0) + 1)
+        }
+    }
+    for t in 0..order.len() / 3 {
+        let a = spot_key(m.verts[order[t * 3].to_u64()])
+        let b = spot_key(m.verts[order[t * 3 + 1].to_u64()])
+        assert (edges.get("$b|$a") ?? 0) == (edges.get("$a|$b") ?? 0)
+    }
+    // no farther out than before, and not caved in
+    for v in order { assert std.f32.abs(v3(m.verts[v.to_u64()].x, m.verts[v.to_u64()].y, m.verts[v.to_u64()].z).size() - 1.0) < 0.01 }
+}
+
+test "a flat square comes down to two triangles and keeps its rim" {
+    let verts: Vec<Vertex> = []
+    let order: Vec<u32> = []
+    for z in 0u32..9 { for x in 0u32..9 { verts.push(Vertex { x: x.to_f32(), y: 0.0, z: z.to_f32(), part: 0.0, nx: 0.0, ny: 1.0, nz: 0.0, id: 0.0 }) } }
+    for z in 0u32..8 { for x in 0u32..8 {
+        let a = z * 9 + x
+        for v in [a, a + 9, a + 1, a + 1, a + 9, a + 10] { order.push(v) }
+    } }
+    let (less, error) = thinner(verts, order, [], 2, 0.01)
+    let area: f32 = 0.0
+    for t in 0..less.len() / 3 {
+        let p = [verts[less[t * 3].to_u64()], verts[less[t * 3 + 1].to_u64()], verts[less[t * 3 + 2].to_u64()]]
+        let n = v3(p[1].x - p[0].x, 0.0, p[1].z - p[0].z).cross(v3(p[2].x - p[0].x, 0.0, p[2].z - p[0].z))
+        assert n.y > 0.0
+        area += n.y * 0.5
+    }
+    assert less.len() <= 12 && error < 0.001 && std.f32.abs(area - 64.0) < 0.001
+}
+
+test "a coarser mesh keeps what its corners carry" {
+    let s = Scene.new()
+    let i = s.mesh(ball(1.0, 12))
+    s.meshes[i].wraps = [Wrap.at(v.x, v.y) for v in s.meshes[i].verts]
+    s.meshes[i].pulls = [Pull { corner: 5, face: 1, at: v3(1.0, 0.0, 0.0), n: v3(0.0, 0.0, 0.0) }, Pull { corner: 40, face: 0, at: v3(1.0, 0.0, 0.0), n: v3(0.0, 0.0, 0.0) }]
+    let (m, from) = s.meshes[i].with_only([40, 5, 9, 9, 5, 11])
+    assert m.verts.len() == 4 && from == [40, 5, 9, 11] && m.order == [0, 1, 2, 2, 1, 3]
+    for k in 0u64..4 { assert m.wraps[k].u == m.verts[k].x }
+    assert m.pulls.len() == 2 && m.pulls[0].corner == 1 && m.pulls[1].corner == 0
+}

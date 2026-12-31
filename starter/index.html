@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My game</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#0b0d12;color:#fff;font:600 18px/1.4 system-ui}canvas{display:block;width:100vw;height:100vh}
+#score{position:fixed;left:20px;top:14px;font-size:28px;text-shadow:0 2px 6px #000a}#big{position:fixed;inset:0;display:grid;place-items:center;text-align:center;font-size:42px;white-space:pre-line;pointer-events:none;text-shadow:0 2px 12px #000}</style>
+<canvas id="c"></canvas><div id="score"></div><div id="big">Loading</div>
+<script type="module">
+// ?hero=models/fox.glb plays a character of your own instead of the capsule, &moves=models/moves.glb with moves out of another file. ?stats shows what a frame costs.
+import { run } from '../web/game.js';
+const q = new URLSearchParams(location.search), score = document.getElementById('score'), big = document.getElementById('big'), text = t => URL.createObjectURL(new Blob([t]));
+// what the program wrote: the score, a line, and what stands in the middle
+const words = t => { const [a, b] = t.split('\n', 2); score.textContent = a; big.textContent = t.slice(a.length + 1); };
+try {
+  window.game = await run(document.getElementById('c'), 'starter.wasm', 'game', [], { words, sounds: [null, null, null], files: [q.get('hero') ?? text(' '), text(q.get('hero') ?? ' '), q.get('moves') ?? text(' ')], data: 24e6 });
+  if (q.has('stats')) { let n = 0; game.after = s => { if (n++ % 30 === 0) document.title = `blood ${(s.move + s.blood + s.play).toFixed(1)} ms, card ${s.gpu.toFixed(2)} ms`; }; }
+} catch (e) { big.textContent = e.message; throw e; }
+</script>

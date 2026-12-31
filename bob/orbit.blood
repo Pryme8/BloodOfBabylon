@@ -52,6 +52,32 @@ pub fn Orbit.step(mut o: Orbit, dt: f32, mut c: Camera) {
     c.eye = o.at.sub(c.ahead.mul(o.far))
 }
 
+/// A camera without depth, as maps and isometric games have it: what is far off is as large as what is near. at: the middle of the picture. ahead: which way
+/// it looks. tall: how many metres fit between bottom and top. deep: how far before and behind `at` things are still drawn.
+/// It is a lens so long, so far off, that lines run together by no more than a degree. So all the rest of the engine works as with any other camera.
+/// Set `sun.reach` to a little more than half the width of what one sees.
+pub fn Camera.flat(at: V3, ahead: V3, tall: f32, deep: f32) -> Camera {
+    let fov: f32 = 0.035
+    let f = ahead.unit()
+    let back = std.f32.max(tall * 0.5 / std.f32.tan(fov * 0.5), deep * 1.05)
+    Camera { eye: at.sub(f.mul(back)), ahead: f, fov, near: back - deep, far: back + deep, back }
+}
+/// Where the way through a place in the picture (see through) meets the level ground at this height, if it does: what a click on the ground means.
+pub fn Camera.ground(c: Camera, x: f32, y: f32, wide: f32, height: f32) -> Option<V3> {
+    let w = c.through(x, y, wide)
+    let t = (height - c.eye.y) / w.y
+    if std.f32.abs(w.y) < 1.0e-6 || t < 0.0 { .None } else { .Some(c.eye.add(w.mul(t))) }
+}
+/// Where a place in the world is in the picture, -1 to 1 both ways, and how far ahead: for a name over a head. Behind the eye there is none.
+pub fn Camera.shown(c: Camera, p: V3, wide: f32) -> Option<V3> {
+    let f = c.ahead.unit()
+    let r = v3(0.0, 1.0, 0.0).cross(f).unit()
+    let d = p.sub(c.eye)
+    let z = d.dot(f)
+    let h = std.f32.tan(c.fov * 0.5)
+    if z <= c.near { .None } else { .Some(v3(d.dot(r) / (z * h * wide), d.dot(f.cross(r)) / (z * h), z)) }
+}
+
 /// The way through a place in the picture: x from -1 at the left to 1, y from -1 at the bottom to 1. wide: width over height.
 pub fn Camera.through(c: Camera, x: f32, y: f32, wide: f32) -> V3 {
     let f = c.ahead.unit()

@@ -14,19 +14,37 @@ priv struct ModelSeen { visible: bool = true }
 @derive(std.Json)
 priv struct ModelNodeMore { KHR_lights_punctual: Option<ModelLamp>, EXT_mesh_gpu_instancing: Option<ModelCopies>, KHR_node_visibility: Option<ModelSeen> }
 @derive(std.Json)
-priv struct ModelNode { children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], matrix: Vec<f32> = [], mesh: Option<u64>, skin: Option<u64>, extensions: Option<ModelNodeMore> }
+priv struct ModelNode { name: str = "", weights: Vec<f32> = [], children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], matrix: Vec<f32> = [], mesh: Option<u64>, skin: Option<u64>, extensions: Option<ModelNodeMore> }
 @derive(std.Json)
-priv struct ModelPlaces { POSITION: Option<u64>, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>, TEXCOORD_1: Option<u64>, COLOR_0: Option<u64> }
+priv struct ModelPlaces { POSITION: Option<u64>, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>, TEXCOORD_1: Option<u64>, COLOR_0: Option<u64>, JOINTS_0: Option<u64>, WEIGHTS_0: Option<u64> }
+@derive(Copy, std.Json)
+priv struct ModelTarget { POSITION: Option<u64>, NORMAL: Option<u64> }
 @derive(Copy, std.Json)
 priv struct ModelSqueezed { bufferView: u64 }
 @derive(Copy, std.Json)
 priv struct ModelFaceMore { KHR_draco_mesh_compression: Option<ModelSqueezed> }
 @derive(std.Json)
-priv struct ModelFace { attributes: ModelPlaces, indices: Option<u64>, material: Option<u64>, mode: u64 = 4, extensions: Option<ModelFaceMore> }
+priv struct ModelFace { attributes: ModelPlaces, indices: Option<u64>, material: Option<u64>, mode: u64 = 4, targets: Vec<ModelTarget> = [], extensions: Option<ModelFaceMore> }
 @derive(std.Json)
-priv struct ModelMesh { primitives: Vec<ModelFace> }
+priv struct ModelNamed { targetNames: Vec<str> = [] }
 @derive(std.Json)
-priv struct ModelList { bufferView: Option<u64>, byteOffset: u64 = 0, componentType: u32, count: u64, normalized: bool = false, type: str }
+priv struct ModelMesh { primitives: Vec<ModelFace>, weights: Vec<f32> = [], extras: Option<ModelNamed> }
+@derive(Copy, std.Json)
+priv struct ModelSparseAt { bufferView: u64, byteOffset: u64 = 0, componentType: u32 = 5126 }
+@derive(Copy, std.Json)
+priv struct ModelSparse { count: u64, indices: ModelSparseAt, values: ModelSparseAt }
+@derive(std.Json)
+priv struct ModelSkin { joints: Vec<u64>, inverseBindMatrices: Option<u64> }
+@derive(std.Json)
+priv struct ModelAim { node: Option<u64>, path: str }
+@derive(std.Json)
+priv struct ModelChannel { sampler: u64, target: ModelAim }
+@derive(std.Json)
+priv struct ModelSampler { input: u64, output: u64, interpolation: str = "LINEAR" }
+@derive(std.Json)
+priv struct ModelMove { name: str = "", channels: Vec<ModelChannel>, samplers: Vec<ModelSampler> }
+@derive(std.Json)
+priv struct ModelList { bufferView: Option<u64>, sparse: Option<ModelSparse>, byteOffset: u64 = 0, componentType: u32, count: u64, normalized: bool = false, type: str }
 @derive(Copy, std.Json)
 priv struct ModelView { byteOffset: u64 = 0, byteStride: u64 = 0, byteLength: u64 = 0 }
 @derive(std.Json)
@@ -56,7 +74,10 @@ priv struct ModelWebp { source: u64 }
 @derive(Copy, std.Json)
 priv struct ModelTextureMore { EXT_texture_webp: Option<ModelWebp> }
 @derive(Copy, std.Json)
-priv struct ModelTexture { source: Option<u64>, extensions: Option<ModelTextureMore> }
+priv struct ModelTexture { source: Option<u64>, sampler: Option<u64>, extensions: Option<ModelTextureMore> }
+/// How a picture is read: 9728 magFilter is by the nearest dot; wrap 33071 stops at the edge, 33648 turns back there, 10497 begins again.
+@derive(Copy, std.Json)
+priv struct ModelReading { magFilter: u32 = 9729, wrapS: u32 = 10497, wrapT: u32 = 10497 }
 @derive(std.Json)
 priv struct ModelImage { uri: Option<str>, bufferView: Option<u64> }
 @derive(Copy, std.Json)
@@ -70,7 +91,7 @@ priv struct ModelMore { KHR_lights_punctual: Option<ModelLights> }
 @derive(std.Json)
 priv struct ModelScene { nodes: Vec<u64> = [] }
 @derive(std.Json)
-priv struct ModelFile { scene: u64 = 0, scenes: Vec<ModelScene>, nodes: Vec<ModelNode>, meshes: Vec<ModelMesh> = [], materials: Vec<ModelPaint> = [], textures: Vec<ModelTexture> = [], images: Vec<ModelImage> = [], accessors: Vec<ModelList> = [], bufferViews: Vec<ModelView> = [], extensions: Option<ModelMore> }
+pub struct ModelFile { scene: u64 = 0, scenes: Vec<ModelScene>, skins: Vec<ModelSkin> = [], animations: Vec<ModelMove> = [], nodes: Vec<ModelNode>, meshes: Vec<ModelMesh> = [], materials: Vec<ModelPaint> = [], textures: Vec<ModelTexture> = [], images: Vec<ModelImage> = [], samplers: Vec<ModelReading> = [], accessors: Vec<ModelList> = [], bufferViews: Vec<ModelView> = [], extensions: Option<ModelMore> }
 
 /// One shape of a model where it stands in it. mesh, paint: places in the model's own lists.
 @derive(Copy)
@@ -80,19 +101,20 @@ pub struct Paint { pub material: Material, pub sheer: Sheer }
 
 /// What a file holds. low, high: the box round all of it. lights: its lamps and spotlights where they stand in it; put them into `scene.lights.list`
 /// yourself. sun: towards its first directional light, if it has one. left_out: shapes that were not read, for they are packed with Draco or are points or lines.
-pub struct Model { pub meshes: Vec<Mesh>, pub paints: Vec<Paint>, pub parts: Vec<ModelPart>, pub lights: Vec<Light>, pub sun: Option<V3>, pub low: V3, pub high: V3, pub left_out: u64 }
+pub struct Model { pub meshes: Vec<Mesh>, pub paints: Vec<Paint>, pub parts: Vec<ModelPart>, pub lights: Vec<Light>, pub sun: Option<V3>, pub low: V3, pub high: V3, pub left_out: u64, priv sources: Vec<Vec<u32>> = [], priv coarser: Vec<Vec<ModelLevel>> = [] }
+priv struct ModelLevel { mesh: Mesh, error: f32 }
 
 /// The three ways a node's own axes point, scaled, and where it stands.
 @derive(Copy)
-priv struct Stand { x: V3, y: V3, z: V3, at: V3 }
-priv fn Stand.turned(s: Stand, p: V3) -> V3 { s.x.mul(p.x).add(s.y.mul(p.y)).add(s.z.mul(p.z)) }
-priv fn Stand.put(s: Stand, p: V3) -> V3 { s.turned(p).add(s.at) }
-priv fn Stand.over(a: Stand, b: Stand) -> Stand { Stand { x: a.turned(b.x), y: a.turned(b.y), z: a.turned(b.z), at: a.put(b.at) } }
+pub struct Stand { x: V3, y: V3, z: V3, at: V3 }
+pub fn Stand.turned(s: Stand, p: V3) -> V3 { s.x.mul(p.x).add(s.y.mul(p.y)).add(s.z.mul(p.z)) }
+pub fn Stand.put(s: Stand, p: V3) -> V3 { s.turned(p).add(s.at) }
+pub fn Stand.over(a: Stand, b: Stand) -> Stand { Stand { x: a.turned(b.x), y: a.turned(b.y), z: a.turned(b.z), at: a.put(b.at) } }
 priv fn stand_of(t: V3, r: Turn, s: V3) -> Stand { Stand { x: r.rot(v3(s.x, 0.0, 0.0)), y: r.rot(v3(0.0, s.y, 0.0)), z: r.rot(v3(0.0, 0.0, s.z)), at: t } }
 /// The same with z mirrored, inside and out.
-priv fn Stand.mirrored(s: Stand) -> Stand { Stand { x: v3(s.x.x, s.x.y, 0.0 - s.x.z), y: v3(s.y.x, s.y.y, 0.0 - s.y.z), z: v3(0.0 - s.z.x, 0.0 - s.z.y, s.z.z), at: v3(s.at.x, s.at.y, 0.0 - s.at.z) } }
+pub fn Stand.mirrored(s: Stand) -> Stand { Stand { x: v3(s.x.x, s.x.y, 0.0 - s.x.z), y: v3(s.y.x, s.y.y, 0.0 - s.y.z), z: v3(0.0 - s.z.x, 0.0 - s.z.y, s.z.z), at: v3(s.at.x, s.at.y, 0.0 - s.at.z) } }
 /// Its size and turn, if it is no more than that: the same size every way, square, not mirrored.
-priv fn Stand.plain(s: Stand) -> Option<(f32, Turn)> {
+pub fn Stand.plain(s: Stand) -> Option<(f32, Turn)> {
     let size = s.x.size()
     if size < 1.0e-9 { return .None }
     let near = size * 0.001
@@ -122,8 +144,8 @@ pub fn turn_of(x: V3, y: V3, z: V3) -> Turn {
 
 /// A list of numbers in the file: where it begins, how far from one item to the next, what kind the numbers are and how many an item has.
 @derive(Copy)
-priv struct Numbers { at: u64, step: u64, kind: u32, wide: u64, count: u64, whole: bool }
-priv fn ModelFile.numbers(d: ModelFile, data: u64, list: u64) -> Numbers {
+pub struct Numbers { at: u64, step: u64, kind: u32, wide: u64, count: u64, whole: bool }
+pub fn ModelFile.numbers(d: ModelFile, data: u64, list: u64) -> Numbers {
     let kind = d.accessors[list].componentType
     let size: u64 = if kind == 5126 || kind == 5125 { 4 } else if kind == 5123 || kind == 5122 { 2 } else { 1 }
     let wide: u64 = match d.accessors[list].type { "SCALAR" => 1u64, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, _ => 16 }
@@ -132,10 +154,10 @@ priv fn ModelFile.numbers(d: ModelFile, data: u64, list: u64) -> Numbers {
     let step = if d.bufferViews[v].byteStride > 0 { d.bufferViews[v].byteStride } else { size * wide }
     Numbers { at: data + d.bufferViews[v].byteOffset + d.accessors[list].byteOffset, step, kind, wide, count: d.accessors[list].count, whole: !d.accessors[list].normalized }
 }
-priv fn ModelFile.numbers_if(d: ModelFile, data: u64, list: Option<u64>) -> Option<Numbers> { if list is .Some(v) { Option<Numbers>.Some(d.numbers(data, v)) } else { Option<Numbers>.None } }
+pub fn ModelFile.numbers_if(d: ModelFile, data: u64, list: Option<u64>) -> Option<Numbers> { if list is .Some(v) { Option<Numbers>.Some(d.numbers(data, v)) } else { Option<Numbers>.None } }
 /// Number k of item i. Small whole numbers may stand for 0 to 1, or -1 to 1.
 @inline
-priv fn Numbers.get(q: Numbers, b: [u8], i: u64, k: u64) -> f32 {
+pub fn Numbers.get(q: Numbers, b: [u8], i: u64, k: u64) -> f32 {
     let at = q.at + i * q.step
     match q.kind {
         5126 => std.f32.from_bits(word(b, at + k * 4))
@@ -152,7 +174,23 @@ priv fn signed(v: i32, half_: i32, whole: bool) -> f32 {
     if whole { n } else { std.f32.max(-1.0, n / (half_ - 1).to_f32()) }
 }
 @inline
-priv fn Numbers.three(q: Numbers, b: [u8], i: u64) -> V3 { v3(q.get(b, i, 0), q.get(b, i, 1), q.get(b, i, 2)) }
+pub fn Numbers.three(q: Numbers, b: [u8], i: u64) -> V3 { v3(q.get(b, i, 0), q.get(b, i, 1), q.get(b, i, 2)) }
+
+/// All of a list of threes, those written down singly over a common ground included.
+pub fn ModelFile.threes(d: ModelFile, b: [u8], data: u64, list: u64) -> Vec<V3> {
+    let q = d.numbers(data, list)
+    let o: Vec<V3> = Vec.with_capacity<V3>(q.count)
+    for i in 0..q.count { o.push(q.three(b, i)) }
+    if d.accessors[list].sparse is .Some(p) {
+        let size: u64 = if p.indices.componentType == 5125 { 4 } else if p.indices.componentType == 5123 { 2 } else { 1 }
+        let which = Numbers { at: data + d.bufferViews[p.indices.bufferView].byteOffset + p.indices.byteOffset, step: size, kind: p.indices.componentType, wide: 1, count: p.count, whole: true }
+        let kind = d.accessors[list].componentType
+        let long: u64 = if kind == 5126 { 12 } else if kind == 5122 || kind == 5123 { 6 } else { 3 }
+        let what = Numbers { at: data + d.bufferViews[p.values.bufferView].byteOffset + p.values.byteOffset, step: long, kind, wide: 3, count: p.count, whole: q.whole }
+        for i in 0..p.count { o[(if size == 4 { word(b, which.at + i * 4) } else { which.get(b, i, 0).to_u32() }).to_u64()] = what.three(b, i) }
+    }
+    o
+}
 
 /// url: where the page fetches this very file, as `files` of web/bob.js names it: its pictures are cut out of it there.
 pub fn Model.read(file: [u8], url: str) -> Model fails { std.json.Bad } {
@@ -239,7 +277,7 @@ priv fn copies_of(d: ModelFile, b: [u8], data: u64, c: ModelCopyLists, here: Sta
 
 /// Reads one shape, moved so that the middle of its box is its origin: copies are looked at and glass is sorted by that. baked: brings every corner there
 /// first. Returns its number and where its middle was.
-priv fn Model.add_shape(mut m: Model, d: ModelFile, b: [u8], data: u64, q: ModelFace, baked: Option<Stand>) -> Option<(u64, V3)> {
+pub fn Model.add_shape(mut m: Model, d: ModelFile, b: [u8], data: u64, q: ModelFace, baked: Option<Stand>) -> Option<(u64, V3)> {
     let squeezed = if q.extensions is .Some(e) { e.KHR_draco_mesh_compression is .Some(_) } else { false }
     let places = if q.attributes.POSITION is .Some(v) { v } else { return .None }
     if q.mode < 4 || squeezed {
@@ -337,6 +375,8 @@ priv fn Model.add_shape(mut m: Model, d: ModelFile, b: [u8], data: u64, q: Model
             wraps.push(w)
         }
     }
+    // from which of the file's corners each came, where that is not one and the same
+    m.sources.push(if own_corners { order.clone() } else { [] })
     if own_corners { for k in 0..order.len() { order[k] = k.to_u32() } }
     m.meshes.push(Mesh { verts, order, round: true, radius, sent: false, wraps })
     .Some((m.meshes.len() - 1, mid))
@@ -392,7 +432,14 @@ priv fn Painter.look(mut p: Painter, d: ModelFile, q: Option<ModelPicture>, url:
         p.pictures.push(move made)
         p.bindings.push("@group(1) @binding($n) var picture$n: texture_2d_array<f32>;\n")
     }
-    .Some("textureSample(picture$n, smooth_, ${uv_of(t)}, 0)")
+    let uv = uv_of(t)
+    if d.textures[t.index].sampler is .Some(i) {
+        let r = if i < d.samplers.len() { d.samplers[i] } else { ModelReading {} }
+        if r.magFilter == 9728 || r.wrapS != 10497 || r.wrapT != 10497 {
+            return .Some("textureSampleGrad(picture$n, smooth_, laid($uv, vec2f(textureDimensions(picture$n)), vec2u(${r.wrapS}u, ${r.wrapT}u), ${r.magFilter == 9728}), 0, dpdx($uv), dpdy($uv))")
+        }
+    }
+    .Some("textureSample(picture$n, smooth_, $uv, 0)")
 }
 /// Where in the picture, after any shift, turn and scale of its own.
 priv fn uv_of(t: ModelPicture) -> str {
@@ -408,6 +455,14 @@ priv fn uv_of(t: ModelPicture) -> str {
     let oy = if q.offset.len() == 2 { q.offset[1] } else { 0.0f32 }
     "(mat2x2f(${cos * sx}, ${0.0 - sin * sx}, ${sin * sy}, ${cos * sy}) * $uv + vec2f($ox, $oy))"
 }
+
+/// Where to read a picture that does not simply begin again past its edge, or whose dots shall stay sharp close to. One sampler does for all.
+priv const LAID: str = r#"
+fn laid(uv: vec2f, size: vec2f, wrap: vec2u, sharp: bool) -> vec2f {
+    let half_ = 0.5 / size; var o = select(uv, 1.0 - abs(fract(uv * 0.5) * 2.0 - 1.0), wrap == vec2u(33648u)); o = select(o, clamp(o, half_, 1.0 - half_), wrap != vec2u(10497u));
+    if (sharp) { o = (floor(o * size) + 0.5) / size; } return o;
+}
+"#
 
 /// A normal from a picture, without tangents in the file: which way u and v grow over the surface is seen from the neighbouring pixels.
 priv const NORMAL_FROM: str = r#"
@@ -461,16 +516,40 @@ priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
     if how == .Cut { o.push("fn cover(s: Spot) -> f32 { return base_of(s).a + 0.5 - ${p.alphaCutoff}; }\n") }
     if how == .Glass { o.push("fn cover(s: Spot) -> f32 { return base_of(s).a * ${1.0 - through}; }\n") }
     let bumps = if o.contains("normal_from(") { NORMAL_FROM } else { "" }
-    let wgsl = "${w.bindings}$bumps$o"
+    let reads = if o.contains("laid(") { LAID } else { "" }
+    let wgsl = "${w.bindings}$reads$bumps$o"
     Paint { material: Material { wgsl, numbers: [], pictures: std.mem.take(mut w.pictures), sent: false }, sheer: Sheer { how, both: p.doubleSided } }
 }
 
 // ---- in a scene ----
 
 /// A model in a scene: which crowds its parts are copies in. Every copy of the model has `each[k]` copies in crowd k.
-pub struct Placed { pub crowds: Vec<u64>, priv each: Vec<u64>, priv parts: Vec<PlacedPart>, pub copies: u64 }
+/// kinds: for a crowd that is the first of a thing with levels which thing, for others NONE.
+pub struct Placed { pub crowds: Vec<u64>, pub kinds: Vec<u64>, priv each: Vec<u64>, priv parts: Vec<PlacedPart>, pub copies: u64, priv free: Vec<u64> }
 @derive(Copy)
 priv struct PlacedPart { crowd: u64, nth: u64, at: Inst }
+
+/// Works out coarser levels for every shape of more than some hundred triangles, each with a third of those before, so that many copies cost what they look
+/// like. Its copies are then looked at one by one every frame, also those that are `.Still`: for a town that stands once it is not worth it, for a wood it is.
+pub fn Model.thin(mut m: Model) {
+    m.coarser.clear()
+    for i in 0..m.meshes.len() {
+        let all: Vec<ModelLevel> = []
+        let whole = m.meshes[i].order.len() / 3
+        let order = m.meshes[i].order.clone()
+        let goal = whole / 3
+        let strays: f32 = 0.0
+        while goal >= 40 {
+            let (next, error) = thinner(m.meshes[i].verts, order, [], goal, m.meshes[i].radius * 0.1)
+            if next.len() * 10 > order.len() * 7 { break }
+            strays += error
+            all.push(ModelLevel { mesh: m.meshes[i].with_only(next).0, error: std.f32.max(strays, m.meshes[i].radius * 0.0002) })
+            order = move next
+            goal /= 3
+        }
+        m.coarser.push(all)
+    }
+}
 
 /// Room for so many copies of a whole model. Parts that share a shape and a material are one draw, however many copies there are.
 pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shades: bool) -> Placed {
@@ -482,6 +561,7 @@ pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shade
     }
     // and one whose corners carry no colours of their own is spared them
     let tinted: Vec<bool> = Vec.filled(m.paints.len(), false)
+    if m.coarser.len() > 0 { for q in m.parts { for l in 0..m.coarser[q.mesh].len() { if m.meshes[q.mesh].wraps.len() > 0 && m.coarser[q.mesh][l].mesh.wraps.len() == 0 { m.coarser[q.mesh][l].mesh.wraps = Vec.filled(m.coarser[q.mesh][l].mesh.verts.len(), Wrap.at(0.0, 0.0)) } } } }
     for q in m.parts { for w in m.meshes[q.mesh].wraps.view_of() { if w.tint != 0xffff_ffff { tinted[q.paint] = true } } }
     let first = s.meshes.len()
     for i in 0..m.meshes.len() {
@@ -492,7 +572,7 @@ pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shade
         let q = Material { wgsl: if tinted[i] { m.paints[i].material.wgsl.clone() } else { std.text.replace(m.paints[i].material.wgsl, " * s.tint", "") }, numbers: [], pictures: std.mem.take(mut m.paints[i].material.pictures), sent: false }
         paints.push(s.sheer_material(move q, m.paints[i].sheer.how, m.paints[i].sheer.both))
     }
-    let p = Placed { crowds: [], each: [], parts: [], copies: 0 }
+    let p = Placed { crowds: [], kinds: [], each: [], parts: [], copies: 0, free: [] }
     let made: Vec<(u64, u64)> = []
     for q in m.parts {
         let k = made.len()
@@ -504,7 +584,22 @@ pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shade
         p.parts.push(PlacedPart { crowd: k, nth: p.each[k], at: q.at })
         p.each[k] += 1
     }
-    for k in 0..made.len() { p.crowds.push(s.crowd(first + made[k].0, paints[made[k].1], room * p.each[k], motion, shades)) }
+    for k in 0..made.len() {
+        let (mesh, paint) = (first + made[k].0, paints[made[k].1])
+        if m.coarser.len() == 0 || m.coarser[made[k].0].len() == 0 {
+            p.kinds.push(NONE.to_u64())
+            p.crowds.push(s.crowd(mesh, paint, room * p.each[k], motion, shades))
+            continue
+        }
+        let levels: Vec<Level> = [Level { mesh, material: paint, error: 0.0 }]
+        for l in 0..m.coarser[made[k].0].len() {
+            s.meshes.push(m.coarser[made[k].0][l].mesh.clone())
+            levels.push(Level { mesh: s.meshes.len() - 1, material: paint, error: m.coarser[made[k].0][l].error })
+        }
+        let kind = s.kind(levels, room * p.each[k], shades)
+        p.kinds.push(kind)
+        p.crowds.push(s.kinds[kind].crowds[0])
+    }
     p
 }
 
@@ -515,11 +610,25 @@ priv fn Inst.with(q: Inst, part: Inst) -> Inst {
 }
 /// Puts a copy of the model down and returns its number. The first three numbers of q tint it; 1, 1, 1 leaves it as it is.
 pub fn Placed.stand(mut p: Placed, mut s: Scene, q: Inst) -> u64 {
-    for t in p.parts.view_of() { s.crowds[p.crowds[t.crowd]].list.push(q.with(t.at)) }
+    if p.free.len() > 0 {
+        let i = p.free.pop() ?? 0
+        p.shift(mut s, i, q)
+        return i
+    }
+    for t in p.parts.view_of() { if p.kinds[t.crowd] == NONE.to_u64() { s.crowds[p.crowds[t.crowd]].list.push(q.with(t.at)) } else { let _ = s.place(p.kinds[t.crowd], q.with(t.at)) } }
     p.copies += 1
     p.copies - 1
 }
 /// Moves a copy that stands already. Only for crowds that are `.Moving`.
 pub fn Placed.shift(p: Placed, mut s: Scene, copy: u64, q: Inst) requires copy < p.copies {
-    for t in p.parts.view_of() { s.crowds[p.crowds[t.crowd]].list[copy * p.each[t.crowd] + t.nth] = q.with(t.at) }
+    for t in p.parts.view_of() {
+        let i = copy * p.each[t.crowd] + t.nth
+        if p.kinds[t.crowd] == NONE.to_u64() { s.crowds[p.crowds[t.crowd]].list[i] = q.with(t.at) } else { s.kinds[p.kinds[t.crowd]].copies[i] = q.with(t.at) }
+    }
+}
+/// Takes a copy away; the next that is put down gets its number. Only for crowds that are `.Moving`, or a model that was thinned.
+pub fn Placed.leave(mut p: Placed, mut s: Scene, copy: u64) requires copy < p.copies {
+    for k in p.free { if k == copy { return } }
+    p.shift(mut s, copy, Inst { x: 0.0, y: 0.0, z: 0.0, scale: GONE, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
+    p.free.push(copy)
 }

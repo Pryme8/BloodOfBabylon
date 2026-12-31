@@ -1,0 +1,7 @@
+Package {
+    name: "starter"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "bob" }]
+    ffi: Ffi { symbols: ["game_*"] }
+}
