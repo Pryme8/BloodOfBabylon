@@ -1,0 +1,21 @@
+[package]
+name = "bob"
+version = "0.1.0"
+edition = "2021"
+description = "Plays a Blood of Babylon program on Windows, by way of DirectX 12 or Vulkan."
+
+[dependencies]
+wgpu = { version = "=24.0.5", features = ["naga-ir"] }
+winit = "0.30.13"
+libloading = "0.8"
+serde_json = "1"
+pollster = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+
+[workspace]

@@ -108,3 +108,26 @@ test "no word of Blood strays into the shaders" {
     assert text.len() > 10000
     for word in ["priv fn", "priv struct", "priv const", "pub fn", "pub struct"] { assert !text.contains(word) }
 }
+
+test "a crowd changes into what it may wear, and a renewed scene asks the page once" {
+    let s = Scene.new()
+    let (a, b, c) = (s.material(plain()), s.material(plain()), s.material(plain()))
+    let k = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), a, 1, .Still, true)
+    s.may_wear(k, b)
+    s.may_wear(k, b)
+    assert s.looks.len() == 2 && s.dress(k, b) && s.crowds[k].material == b && s.crowds[k].look == 1
+    assert !s.dress(k, c) && s.crowds[k].material == b && s.dress(k, a) && s.crowds[k].look == 0
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(65536, 0.0)
+    let _ = s.frame(0.0, 1.6, mut cmd, mut data)
+    s.renew()
+    assert s.frame(0.1, 1.6, mut cmd, mut data).c == 1 && cmd[0] == 21
+    s.again()
+    assert s.frame(0.2, 1.6, mut cmd, mut data).c > 1 && cmd[0] != 21
+}
+
+test "shadows left alone keep the shader to the letter" {
+    assert Shade {}.fitted(LIT.clone()) == LIT
+    let o = Shade { pixels: 1024, light: 0.3 }.fitted(LIT.clone())
+    assert o.contains("0.5 / 1024.0") && o.contains("return mix(0.3")
+}

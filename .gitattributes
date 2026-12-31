@@ -1,0 +1,6 @@
+# shaders are edited as text, line by line: the same line ends everywhere
+*.blood text eol=lf
+*.js text eol=lf
+*.html text eol=lf
+*.rs text eol=lf
+*.md text eol=lf

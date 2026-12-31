@@ -520,3 +520,28 @@ Copyright 2026 Pryme8. [Apache 2.0](LICENSE), the same as Babylon.js.
 ## When the graphics card is lost
 
 A new driver or a laptop going to sleep can take the card away. Export `<app>_again(h)`, which calls `scene.again()`, as the starter does, and `web/bob.js` makes everything anew on the next card, in about a tenth of a second, while the game keeps its state. Bolts and bursts under way are gone and clouds begin anew. Without that export the page loads again. Pictures the page paints itself it must paint once more: set `game.again`.
+
+## Another level, another material, while the game runs
+
+`scene.may_wear(crowd, material)` before start(), then `scene.dress(crowd, material)` any time puts a crowd in another material, at no cost; `kind_may_wear` and `dress_kind` do it for things with levels. For anything larger, a new level, new shapes, another shader, more room, change the scene or put a new one in its place and call `scene.renew()`: the page makes everything anew, half a second for a small scene and as long as new files take, and lets go of the old. It needs the `<app>_again` export. `scene.shade = bob.Shade { pixels: 4096, light: 0.2 }` before start() sets how fine the sun's shadows are and how much light reaches into them.
+
+## On Windows, without a browser
+
+The same game, built as a library, plays in a window of its own by way of Vulkan, or DirectX 12 with `--dx12`:
+
+```
+blood build starter --release --emit cdylib -o build/game.dll
+cd native && cargo build --release && cd ..
+native/target/release/bob build/demo.dll demo --number 12 --number 0
+```
+
+`native/` does what `web/bob.js` does and decides nothing either: it reads what `<app>_start` says, then plays the commands of `<app>_frame`. `--free` does not wait for the screen, F11 fills it, `--bench 600` measures without a window and `--shot out.png` keeps a picture. `BOB_TELL=1` says which program or pass is slow or stuck. Use Vulkan: DirectX 12 for now goes through Microsoft's old compiler, which took 16 seconds over bounced light and was not done with the simulated sky after 50, where Vulkan has either ready in a tenth of one.
+
+| 1280×720, RTX 5080, ms a frame | page | Windows |
+| --- | --- | --- |
+| 100,000 moving things | 6.5 | 1.3 |
+| nine lamps with shadows | 0.89 | 0.46 |
+| 300 lights | 0.35 | 0.27 |
+| simulated sky over a city | 1.5 | 1.4 |
+
+**Not there yet:** text and buttons (fonts are made by the page), sound, gamepads, light from a picture of the surroundings, squeezed models and pictures, films, and pictures from other cameras.

@@ -46,7 +46,7 @@ test "a material of one's own has the last word on the picture, once, with its n
     let m = s.material(Material { wgsl, numbers: [[1.0]], pictures: [Picture.image("a.png", 0, 0, false)], sent: false })
     s.film.own = .Some(m)
     let o = s.start().to_str() ?? ""
-    assert o.split("max(finish(").len() == 2 && o.contains("@binding(51) var bumps") && !o.contains("@group(1) @binding(0) var<storage, read> dials")
+    assert o.split("read_all(); let x = max(finish(").len() == 2 && o.contains("@binding(51) var bumps") && !o.contains("@group(1) @binding(0) var<storage, read> dials")
     assert o.contains("[\"smooth\",0,49],[\"buffer\",${s.number_buffer(m, 0)},50],[\"file\",0,51]")
 }
 

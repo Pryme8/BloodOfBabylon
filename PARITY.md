@@ -167,8 +167,8 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | ESM Shadows (Directional) | ✅ | — |  |
-| Shadow Map Size Config | ✅ | — | 2048 for the sun, 512 a side for lamps |
-| Shadow Bias / Darkness | ✅ | ⚡ | the bias sets itself |
+| Shadow Map Size Config | ✅ | ✅ | `scene.shade.pixels`; lamps have 512 a side |
+| Shadow Bias / Darkness | ✅ | ✅ | `scene.shade.light`; the bias sets itself |
 | Frustum Edge Falloff | ✅ | ✅ |  |
 | PCF Shadows | ✅ | ✅ | sun, lamps and spotlights |
 | Cascaded Shadow Maps | ✅ | ✅ | four, the two widest by turns |
@@ -271,8 +271,8 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | TypeScript | ✅ | 🚫 | Blood |
 | Vite Native | ✅ | 🚫 | Blood |
 | Familiar BJS-like API | ✅ | ⚡ | the ideas, not the names |
-| Hot Material Swap | ✅ | — |  |
-| Dispose / Cleanup | ✅ | — |  |
+| Hot Material Swap | ✅ | ✅ | `scene.dress`, among those a crowd `may_wear`; any other by `scene.renew` |
+| Dispose / Cleanup | ✅ | ✅ | `scene.renew`: what is not in the scene is let go of |
 | GPU Frame Timer | ✅ | ✅ | by pass, in `run.stats` |
 | Multi-Canvas / Multi-Scene | ✅ | — |  |
 

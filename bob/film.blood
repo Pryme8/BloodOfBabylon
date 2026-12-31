@@ -37,8 +37,7 @@ pub fn Scene.finished(s: Scene, code: str) -> str {
     let pictured = s.materials[i].pictures.len() > 0
     let named = std.text.replace("$own${read_all(own, pictured)}", "@group(1) @binding(", "@group(0) @binding(5")
     let sampler = if pictured { "@group(0) @binding(49) var smooth_: sampler;\n" } else { "" }
-    o = std.text.replace(o, "max($call(p.xy) * 0.95", "max(finish(p.xy / vec2f(textureDimensions(seen))) * 0.95")
-    o = std.text.replace(o, "-> @location(0) vec4f {\n    let x =", "-> @location(0) vec4f {\n    read_all(); let x =")
+    o = std.text.replace(o, "let x = max($call(p.xy) * 0.95", "read_all(); let x = max(finish(p.xy / vec2f(textureDimensions(seen))) * 0.95")
     "$o$sampler${std.text.replace(LOOKED, "CALL", call)}$named"
 }
 /// What that material brings, for the group of each such program.

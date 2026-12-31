@@ -15,9 +15,9 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const game = { x, h, paint: (name, source) => live.paint(name, source), get dev() { return live.dev; }, get stats() { return live.stats; }, memory: () => x.memory.buffer.byteLength, again: null, frame: t => game.lost ? live.stats : live.frame(t), lost: false };
   const watch = () => live.dev.lost.then(e => { if (e.reason !== 'destroyed') game.restart(); });
   game.restart = async () => {
-    if (game.lost) return; game.lost = true; if (!x[app + '_again']) return location.reload();
+    if (game.lost) return; game.lost = true; const was = live.dev; if (!x[app + '_again']) return location.reload();
     for (let k = 0; ; k++) try { x[app + '_again'](h); live = await onCard(); break; } catch (e) { if (k > 9) return location.reload(); console.warn('no graphics card yet: ' + e.message); await new Promise(r => setTimeout(r, 300 * (k + 1))); }
-    game.lost = false; watch(); game.again?.();
+    was.destroy(); game.lost = false; watch(); game.again?.();
   };
   watch(); return game;
   /// Everything that is on the graphics card, and what plays the commands.
@@ -33,7 +33,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const around = S.around && await loadAround(dev, base + S.around[0], ...S.around.slice(1));
   const glow = want.includes('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float'; for (const s of S.screens) s[0] = s[0] === 'rgba16float' ? glow : s[0] === 'with-alpha' ? 'rgba16float' : s[0];   // half the size where the card can draw to it
   const shaders = S.shaders.map(code => dev.createShaderModule({ code }));
-  const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device: dev, format, alphaMode: 'opaque' });
+  const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); 
   const four = o => ({ shaderLocation: o, offset: 0, format: 'float32x4' }), verts = [{ arrayStride: 32, attributes: [four(0), { ...four(1), offset: 16 }] }, { arrayStride: 48, stepMode: 'instance', attributes: [four(2), { ...four(3), offset: 16 }, { ...four(4), offset: 32 }] }];
   const depth = more => ({ format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', ...more });
   const light = S.corners ? [{ format: glow }, { format: glow }] : [{ format: glow }];
@@ -117,12 +117,13 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
     if (dev.films) films(dev);
     resize(); const z = performance.now(); x[app + '_move'](h, t); const a = performance.now(); let count; const ask = () => (count = x[app + '_frame'](h, t, W / H, cmdAt, words, dataAt, data)) && new Uint32Array(x.memory.buffer, cmdAt, 2);
     // pictures from other cameras come first, each a whole list of its own
-    for (let c; (c = ask())[0] === 19;) { const to = dev.live?.[base + S.views[c[1]]]; if (to) { const q = aside(to); playback(count, q.view, false, q); fit(dev, q.view, to); } }
+    let c; while ((c = ask())[0] === 19) { const to = dev.live?.[base + S.views[c[1]]]; if (to) { const q = aside(to); playback(count, q.view, false, q); fit(dev, q.view, to); } }
+    if (c[0] === 21) { game.restart(); return stats; }   // `Scene.renew`: what there is on the card no longer fits
     const b = performance.now(), read = playback(count, ctx.getCurrentTexture().createView(), true, { screens, groups });
     if (read) read.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(read.getMappedRange()); const ms = (a, b) => { const v = Number(q[b] - q[a]) / 1e6; return v >= 0 && v < 1e4 ? v : 0; }; stats.gpu = ms(0, 5); stats.shade = ms(0, 1); stats.main = ms(2, 3); stats.film = ms(4, 5); if (S.corners) stats.corner = ms(6, 7); if (S.volumes.length) { stats.cells = ms(8, 9); stats.bounce = ms(10, 11); stats.sky = ms(12, 13); } if (S.air) stats.air = ms(14, 15); if (S.effects) { stats.effects = ms(16, 17); stats.smoke = ms(18, 19); stats.glare = ms(20, 21); } read.unmap(); timing.free.push(read); });
     stats.move = a - z; stats.blood = b - a; stats.play = performance.now() - b; stats.drawn = new Uint32Array(x.memory.buffer, cmdAt, count + 1)[count]; stats.commands = count; return stats;
   };
-  resize();
+  ctx.configure({ device: dev, format, alphaMode: 'opaque' }); resize();   // so late that the last picture stays as long as it can
   // `Picture.live`: the page draws it, from a canvas, an image or a film
   const paint = (name, source) => { const t = dev.live?.[base + name]; if (!t) throw Error('no picture called ' + name); dev.queue.copyExternalImageToTexture({ source }, { texture: t }, [Math.min(t.width, source.displayWidth ?? source.videoWidth ?? source.width), Math.min(t.height, source.displayHeight ?? source.videoHeight ?? source.height)]); };
   return { frame, stats, paint, dev };

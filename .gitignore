@@ -3,3 +3,6 @@ build/
 *.exe
 node_modules/
 package*.json
+native/target/
+*.dll
+*.lib

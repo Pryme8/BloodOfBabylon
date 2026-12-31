@@ -15,6 +15,11 @@ pub fn Scene.view(mut s: Scene, name: str, wide: u32, tall: u32, camera: Camera,
 /// Fills the frame. Returns how much of each array was used. wide: width over height of the picture. When a view is due it is that instead, which the first command
 /// says, and web/bob.js asks again.
 pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data: [f32]) -> Cursor {
+    if s.asks {
+        // for the page alone, which calls again() and start()
+        cmd[0] = 21
+        return Cursor { c: 1, d: 0 }
+    }
     // the first two frames send what never changes
     if s.shots > 1 { for i in 0..s.views.len() { if s.views[i].on && s.views[i].wait == 0 {
         s.views[i].wait = s.views[i].every

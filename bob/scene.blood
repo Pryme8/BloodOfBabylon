@@ -83,15 +83,23 @@ pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thi
 /// around: light from a picture of the surroundings, see around.blood.
 /// words: text and panes, see words.blood.
 /// calm: true spreads the shine of surfaces that bend within a pixel, so bumps and far edges do not glitter; it costs a few steps a pixel. Choose before start().
+/// shade: how fine and how dark the sun's shadows are. asks: whether renew() was called.
 /// film: the last touch to the finished picture, see film.blood.
 /// sprays: grains such as sparks and smoke, see sprays.blood.
 /// bends: glass of models shows what is behind it bent, asked for before start(). glimpses: how many times a frame at most it may look again, for glass behind glass; more than there were at start() are not to be had.
 /// sheer: how each material is drawn, see cover.blood. panes: the glass drawn in the last frame.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub effects: Effects, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around, pub sprays: Sprays, pub film: Film, pub words: Words, pub views: Vec<View>, priv glance: Option<u32>, priv borrows: bool, pub echo: Echo, pub bends: bool, pub glimpses: u32, pub calm: bool }
+pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub effects: Effects, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around, pub sprays: Sprays, pub film: Film, pub words: Words, pub views: Vec<View>, priv glance: Option<u32>, priv borrows: bool, pub echo: Echo, pub bends: bool, pub glimpses: u32, pub calm: bool, pub shade: Shade, pub asks: bool }
 
-/// Size of the shadow picture, pixels.
-pub const SHADOW: u32 = 2048
+/// The sun's shadows, chosen before start(). pixels: across each of its squares; 1024 costs less and is softer, 4096 is sharper. light: how much of the sun reaches
+/// into them all the same, 0 for none, up to 1; an old stage trick, not how light behaves.
+@derive(Copy)
+pub struct Shade { pub pixels: u32 = 2048, pub light: f32 = 0.0 }
+pub fn Shade.fitted(q: Shade, move code: str) -> str {
+    if q.pixels != 2048 { code = std.text.replace(code, "let e = 0.5 / 2048.0;", "let e = 0.5 / ${q.pixels}.0;") }
+    if q.light > 0.0 { code = std.text.replace(code, "return sum + left;", "return mix(${std.f32.min(q.light, 0.999)}, 1.0, sum + left);") }
+    code
+}
 
 pub fn Scene.new() -> Scene {
     Scene {
@@ -99,7 +107,7 @@ pub fn Scene.new() -> Scene {
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
         meshes: [], materials: [], crowds: [], looks: [], drawn: 0, waiting: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
-        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), effects: Effects.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none(), sprays: Sprays.new(), film: Film {}, words: Words.new(), views: [], glance: .None, borrows: false, echo: Echo.new(), bends: false, calm: false, glimpses: 2
+        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), effects: Effects.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none(), sprays: Sprays.new(), film: Film {}, words: Words.new(), views: [], glance: .None, borrows: false, echo: Echo.new(), bends: false, calm: false, shade: Shade {}, asks: false, glimpses: 2
     }
 }
 
@@ -421,12 +429,12 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     for k in 0..count {
         if !fresh[k] { continue }
         let mid = if cam.back > 0.0 { cam.eye.add(cam.ahead.unit().mul(cam.back)) } else { cam.eye.add(v3(cam.ahead.x, 0.0, cam.ahead.z).mul(reach[k] * 0.8)) }
-        let p = 2.0 * reach[k] / SHADOW.to_f32()
+        let p = 2.0 * reach[k] / s.shade.pixels.to_f32()
         s.squares[k] = v3(std.f32.floor((l.m[0] * mid.x + l.m[4] * mid.y + l.m[8] * mid.z) / p) * p, std.f32.floor((l.m[1] * mid.x + l.m[5] * mid.y + l.m[9] * mid.z) / p) * p, l.m[2] * mid.x + l.m[6] * mid.y + l.m[10] * mid.z)
     }
     if !s.borrows { s.sun_was = s.sun.from }
     if main { s.shots += 1 }
-    let px = 2.0 * s.sun.reach / SHADOW.to_f32()
+    let px = 2.0 * s.sun.reach / s.shade.pixels.to_f32()
     let first = s.squares[0]
     let moved = l
     moved.m[12] = 0.0 - first.x
@@ -582,7 +590,7 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     for k in 0..count {
         let q = s.squares[k]
         see.sw[k] = std.simd.f32x4.from_array([reach[k] - q.x, reach[k] + q.x, reach[k] - q.y, reach[k] + q.y])
-        see.tiny[k] = reach[k] / SHADOW.to_f32()
+        see.tiny[k] = reach[k] / s.shade.pixels.to_f32()
     }
     s.choose(time, see)
     // for each crowd, copies per square, and the picture's three runs as first and count
@@ -1012,7 +1020,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let soft = s.corners > 0.0
     // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
     // 6 the corners, half size
-    o.push_str("],\"screens\":[[\"depth32float\",$SHADOW,1,${s.square_count()}],[\"rgba16float\",0,4],[\"depth32float\",0,4],[\"rgba16float\",0,1]")
+    o.push_str("],\"screens\":[[\"depth32float\",${s.shade.pixels},1,${s.square_count()}],[\"rgba16float\",0,4],[\"depth32float\",0,4],[\"rgba16float\",0,1]")
     if soft { o.push_str(",[\"rgba16float\",0,4],[\"rgba16float\",0,1],[\"rg16float\",-1,1]") }
     // bounced light draws into its cells, not into a picture, but a pass must have one
     if bounce { o.push_str(",[\"r8unorm\",256,1]") }
@@ -1113,6 +1121,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         if echo { lit = s.echo.heard(lit) }
         if shows { lit = bent(lit) }
         if echo || shows { lit = "$BEHELD$lit" }
+        lit = s.shade.fitted(lit)
         let end = end_for(s.sheer[k.material], soft)
         o.push_str(",")
         let code = "$COMMON$open$squares$fire${s.lights_for(near_by, k.material)}$shape$about$lit$change$end${s.materials[k.material].wgsl}"
@@ -1280,9 +1289,48 @@ priv fn Scene.last_ones(s: Scene) -> [u32; 2] {
     if s.effects.on { [b.pipe + 13 + close + domes, b.group + 30 + 2 * close + domes] } else { [b.pipe, b.group] }
 }
 
+/// Has the page make all there is on the graphics card anew at the next frame, for a scene that is no longer the one start() told of: a new level, another shader,
+/// more room. Change this scene as before start(), or put a new one in its place, and call this on it; what is not in it is let go of. The last picture stays until
+/// then, about a tenth of a second and as long as new files take. It needs `<app>_again`, see again().
+pub fn Scene.renew(mut s: Scene) { s.asks = true }
+
+/// Lets a crowd wear another material later on, see dress(). Before start(): the graphics card wants a program for each.
+pub fn Scene.may_wear(mut s: Scene, crowd: u64, material: u64) requires crowd < s.crowds.len() && material < s.materials.len() {
+    if s.look_with(s.crowds[crowd].look, material) is .None { s.looks.push(Look { material, ..s.looks[s.crowds[crowd].look] }) }
+}
+priv fn Scene.look_with(s: Scene, look: u64, material: u64) -> Option<u64> {
+    let q = s.looks[look]
+    for i in 0..s.looks.len() {
+        let o = s.looks[i]
+        if o.material == material && o.round == q.round && o.levelled == q.levelled && o.body == q.body && o.wrapped == q.wrapped && o.pulled == q.pulled && o.parted == q.parted && o.sized == q.sized && o.eight == q.eight { return .Some(i) }
+    }
+    .None
+}
+/// Puts all of a crowd in another material from the next frame on, at no cost: one of those it may_wear, or its first. Whether it could: not from glass to what is solid,
+/// nor back.
+pub fn Scene.dress(mut s: Scene, crowd: u64, material: u64) -> bool requires crowd < s.crowds.len() && material < s.materials.len() {
+    if (s.sheer[material].how == .Glass) != (s.sheer[s.crowds[crowd].material].how == .Glass) { return false }
+    if s.look_with(s.crowds[crowd].look, material) is .Some(i) {
+        s.crowds[crowd].look = i
+        s.crowds[crowd].material = material
+        // holes in it may be others, and lamps keep their shadows
+        s.lights.dark.epoch += 1
+        return true
+    }
+    false
+}
+/// The same for a thing with levels, all of them.
+pub fn Scene.kind_may_wear(mut s: Scene, kind: u64, material: u64) requires kind < s.kinds.len() { for c in s.kinds[kind].crowds.clone() { s.may_wear(c, material) } }
+pub fn Scene.dress_kind(mut s: Scene, kind: u64, material: u64) -> bool requires kind < s.kinds.len() {
+    let all = true
+    for c in s.kinds[kind].crowds.clone() { if !s.dress(c, material) { all = false } }
+    all
+}
+
 /// Forgets what the graphics card has been given, for a page whose card was taken away: export it as `<app>_again` and web/bob.js calls it, then start() once more, and
 /// the game goes on. Bursts and bolts under way are gone and clouds begin anew; all else comes back as it was.
 pub fn Scene.again(mut s: Scene) {
+    s.asks = false
     for i in 0..s.meshes.len() { s.meshes[i].sent = false }
     for i in 0..s.materials.len() { s.materials[i].sent = false }
     for i in 0..s.tied.len() { s.tied[i].sent = false }
