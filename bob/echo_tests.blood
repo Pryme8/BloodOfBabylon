@@ -38,6 +38,23 @@ test "glass behind glass has the picture put away once more, as often as is allo
         let cmd: Vec<u32> = Vec.filled(65536, 0)
         let data: Vec<f32> = Vec.filled(400_000, 0.0)
         let _ = s.frame(0.0, 1.6, mut cmd, mut data)
-        assert s.panes.stops.len() == looks && s.panes.runs.len() == looks + 1
+        assert s.panes.stops.len() == looks && s.panes.runs.len() == looks + 1 && s.panes.nears.len() == looks + 1
+
+        assert (s.panes.nears[looks] - 19.0).abs() < 0.01
+    }
+}
+
+test "only a scene with bending glass has fire, smoke and text drawn for it again" {
+    for bends in [false, true] {
+        let s = Scene.new()
+        s.bends = bends
+        s.effects.on = true
+        s.effects.bubbles = true
+        let fire = s.spray(flames())
+        let _ = s.pour(fire, v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))
+        let _ = s.thing_of_test()
+        let text = s.start().to_str() ?? ""
+        assert text.contains("fn unseen(") == bends && text.contains("\"laid\"") == bends && text.contains("\"laid_add\"") == bends
+        assert s.looks_most() == (if bends { 3u32 } else { 0 })
     }
 }

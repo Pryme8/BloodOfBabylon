@@ -1,4 +1,4 @@
-/// Walkers on their way through a yard with walls, crates and two gates that open and shut. A click sends all of them there; without one they go from end to end.
+/// Walkers on their way through a yard with walls, crates and two gates that open and shut; in the middle the wall is low, and three places are good for jumping it. A click sends all of them there; without one they go from end to end.
 namespace demo
 
 priv const YARD: f32 = 60.0
@@ -17,8 +17,9 @@ pub fn stroll(mut s: bob.Scene, file: [u8], count: u64) -> Night {
     s.crowds[floor].list.push(bob.Inst { x: YARD * 0.5, y: -0.1, z: YARD * 0.5, scale: 1.0, turn: bob.NO_TURN, a: 0.32, b: 0.31, c: 0.28, d: 0.9 })
     let things: Vec<bob.Area> = []
     for q in [(30.0f32, 6.0f32, 12.0f32), (30.0, 30.0, 24.0), (30.0, 54.0, 12.0)] {
-        let wall = s.crowd(s.mesh(bob.block(1.0, 2.4, q.2)), plain, 1, .Still, true)
-        s.crowds[wall].list.push(bob.Inst { x: q.0, y: 1.2, z: q.1, scale: 1.0, turn: bob.NO_TURN, a: 0.42, b: 0.36, c: 0.3, d: 0.8 })
+        let tall = if q.1 == 30.0 { 0.9f32 } else { 2.4 }
+        let wall = s.crowd(s.mesh(bob.block(1.0, tall, q.2)), plain, 1, .Still, true)
+        s.crowds[wall].list.push(bob.Inst { x: q.0, y: tall * 0.5, z: q.1, scale: 1.0, turn: bob.NO_TURN, a: 0.42, b: 0.36, c: 0.3, d: 0.8 })
         things.push(bob.Area.rect(q.0 - 0.5, q.1 - q.2 * 0.5, q.0 + 0.5, q.1 + q.2 * 0.5))
     }
     let crates = s.crowd(s.mesh(bob.block(2.0, 1.4, 2.0)), plain, 40, .Still, true)
@@ -38,6 +39,7 @@ pub fn stroll(mut s: bob.Scene, file: [u8], count: u64) -> Night {
     let crowd = s.crowd(s.mesh(bob.capsule(0.28, 1.5, 14)), plain, count, .Moving, true)
     let w = Stroll { on: true, crowd, doors, mark, goal: bob.v3(52.0, 0.0, 30.0) }
     let p = bob.Paths.from_land(bob.Land.flat(), 0.0, 0.0, YARD, YARD, things, bob.Stride.new())
+    for z in [22.0f32, 30.0, 38.0] { let _ = p.hop(bob.Hop { both: true, seconds: 0.8, rise: 1.3, cost: 6.0, ..bob.Hop.jump(bob.v3(28.6, 0.0, z), bob.v3(31.4, 0.0, z)) }) }
     w.flows.push(bob.Flow.new())
     for i in 0..count {
         let a = p.random(i * 7919 + 1)
@@ -92,6 +94,7 @@ pub fn Stroll.step(mut w: Stroll, mut s: bob.Scene, t: f32) {
     let there: u64 = 0
     for i in 0..w.herd.len() {
         s.crowds[w.crowd].list[i].x = w.herd.at[i].x
+        s.crowds[w.crowd].list[i].y = w.herd.at[i].y + 0.75
         s.crowds[w.crowd].list[i].z = w.herd.at[i].z
         if w.herd.arrived[i] { there += 1 }
     }

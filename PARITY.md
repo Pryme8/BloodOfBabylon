@@ -15,7 +15,7 @@ here, with an honest mark, and moves the commit above.
 ## Next, in this order
 
 1. **Light:** which lights shine on which things.
-2. **Loose ends:** variants and visibility that change while the game runs, animation of materials, strips of sprites that play.
+2. **Loose ends:** animation of materials, strips of sprites that play.
 3. **Small gaps** listed below.
 
 Waiting: Gaussian splatting. Not wanted: VR and AR, the `.babylon` format.
@@ -75,7 +75,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | PBR Sheen | ✅ | ✅ |  |
 | PBR Anisotropy | ✅ | ✅ |  |
 | PBR Subsurface / Translucency | ✅ | — |  |
-| Material Variants (KHR_materials_variants) | ✅ | ⚡ | chosen before the model is placed |
+| Material Variants (KHR_materials_variants) | ✅ | ✅ | `Model.wear` for all copies, `Placed.wear` for one, while it runs |
 | PBR Iridescence | ✅ | ✅ | `shimmer` |
 | Grid Material | ✅ | ⚡ | a few lines of WGSL; none ready-made |
 
@@ -201,7 +201,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | KHR_materials_pbrSpecularGlossiness | ✅ | ✅ |  |
-| KHR_materials_variants | ✅ | ⚡ | chosen before the model is placed, `Model.wear` |
+| KHR_materials_variants | ✅ | ✅ | `Model.wear`, `Placed.wear` |
 | KHR_materials_unlit | ✅ | ✅ |  |
 | KHR_materials_clearcoat | ✅ | ✅ |  |
 | KHR_materials_sheen | ✅ | ✅ | lamps light it as they do plain cloth |
@@ -219,7 +219,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | KHR_draco_mesh_compression | ✅ | ✅ | made plain once, on loading |
 | KHR_mesh_quantization | ✅ | ✅ |  |
 | KHR_animation_pointer | ✅ | — |  |
-| KHR_node_visibility | ✅ | ⚡ | read once |
+| KHR_node_visibility | ✅ | ✅ | `Placed.show`, for each copy |
 | KHR_audio / KHR_audio_emitter | — | — |  |
 | KHR_xmp_json_ld | ✅ | — |  |
 | EXT_mesh_gpu_instancing | ✅ | ✅ | each copy is an ordinary one |
@@ -301,7 +301,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Solid Particle System | — | — |  |
 | Fluid Rendering | — | — |  |
 | Bones IK | — | — |  |
-| Navigation Mesh | ⚡ | ✅ | `Paths`, `Flow`, `Herd`: paths, fields for crowds, walkers that keep apart, gates that shut |
+| Navigation Mesh | ⚡ | ✅ | `Paths`, `Flow`, `Herd`: paths, fields for crowds, walkers that keep apart, gates that shut, jumps and ladders |
 | Device Lost Recovery | ✅ | — |  |
 | OffscreenCanvas / Worker Rendering | ✅ | — |  |
 | Text Rendering | ✅ | ✅ | `scene.words`: distance fields, any fonts, tags in the text, one draw |

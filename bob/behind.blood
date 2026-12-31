@@ -1,0 +1,84 @@
+/// Fire, smoke, sparks and text seen through glass that bends. They have no place in the depth of the picture, so when it is put away for the glass, see
+/// Scene.glimpse, they are drawn once more into what is put away: all but what stands nearer than the glass that is about to look. Only scenes with such
+/// glass have these programs, and only frames that show some run them.
+namespace bob
+
+/// How many times a frame at most the picture is put away.
+pub fn Scene.looks_most(s: Scene) -> u32 { if s.bends { s.glimpses + 1 } else { 0 } }
+/// A number for each time, how near the nearest glass begins, right behind the buffer of echo.blood.
+pub fn Scene.behind_buffers(s: Scene) -> str {
+    let o = ""
+    for _ in 0..s.looks_most() { o.push(",[16,\"uniform\"]") }
+    o
+}
+/// The programs, in this order: each kind of grain, text, bolts, flashes, bubbles, smoke, and the picture with that smoke in it. Each has a group for every time.
+pub fn Scene.behind_roles(s: Scene) -> str {
+    if !s.bends { return "" }
+    let o = ""
+    for _ in s.sprays.kinds { o.push(",\"laid\"") }
+    if s.words.on() { o.push(",\"laid\"") }
+    if s.effects.on { o.push(",\"laid_add\",\"laid_add\"${if s.effects.bubbles { ",\"laid_add\"" } else { "" }},\"puff\",\"blend\"") }
+    o
+}
+/// open: what a program that knows the open air is given.
+pub fn Scene.behind_shaders(s: Scene, open: str) -> Vec<str> {
+    if !s.bends { return [] }
+    let o: Vec<str> = []
+    for k in 0..s.sprays.kinds.len() { o.push(laid(spray_shader(s.sprays, k, false), "i")) }
+    if s.words.on() { o.push(laid(word_flat(s.words), "i")) }
+    if s.effects.on { for q in effects_behind(open, s.effects.bubbles) { o.push(q.clone()) } }
+    o
+}
+/// The same program for a picture without depth: it looks for itself what is hidden, and leaves out what stands nearer than the glass.
+pub fn laid(code: str, name: str) -> str {
+    let o = std.text.replace(code, "@fragment fn fs($name: Out) -> @location(0) vec4f", "fn whole_($name: Out) -> vec4f")
+    "$o$UNSEEN@fragment fn fs($name: Out) -> @location(0) vec4f { let c = whole_($name); if (unseen($name.clip)) { discard; } return c; }\n"
+}
+priv const UNSEEN: str = r#"
+@group(0) @binding(40) var wall_: texture_depth_multisampled_2d;
+@group(0) @binding(41) var<uniform> nearest_: vec4f;
+fn unseen(c: vec4f) -> bool { let far = 1.0 / c.w; return far < nearest_.x || far > F.side.w / (F.up.w - textureLoad(wall_, vec2i(c.xy), 0)); }
+"#
+
+pub fn Scene.behind_groups(s: Scene, mut o: std.bytes.Bytes, open: str) {
+    if !s.bends { return }
+    let b = s.echo_base()
+    let lists = s.spray_lists()
+    if s.words.on() { lists.push(s.word_list()) }
+    for k in 0..lists.len() { lists[k].push(",[\"screen\",2,40]") }
+    if s.effects.on { for q in effect_lists(s.effect_start(), open, s.effects.bubbles) { lists.push(q.clone()) } }
+    for k in 0..lists.len() {
+        for n in 0..s.looks_most() { o.push_str(",[${b.pipe.to_u64() + 1 + k},0,[${lists[k]}${if s.effects.on && k + 1 == lists.len() { "" } else { ",[\"buffer\",${b.buffer + 1 + n},41]" }}]]") }
+    }
+}
+
+/// Puts away what there is of the picture, with all that has no depth and stands behind the glass drawn next, and goes on where it was. n: the how manieth time.
+/// main: not a further camera's picture; those have no bolts, smoke or bubbles.
+pub fn Scene.glimpse(s: Scene, n: u32, main: bool, mut cmd: [u32], mut at: Cursor) {
+    let b = s.echo_base()
+    let many = s.looks_most()
+    let kinds = s.sprays.kinds.len().to_u32() + (if s.words.on() { 1u32 } else { 0 })
+    let glows = if s.effects.bubbles { 3u32 } else { 2 }
+    let e = s.effect_start()
+    let smokes = main && s.effects.on && !s.effects.still
+    op(mut cmd, mut at, [7])
+    if smokes { op(mut cmd, mut at, [16, 0, 0, 3, e.screen + 2, 0, 0, 0, e.screen + 3, 0, 0, 1, e.screen + 4, 0, 0, 0, 3, b.pipe + 1 + kinds + glows, 4, 0, b.group + 1 + (kinds + glows) * many + n, 15, e.buffer + 2, 32, 7]) }
+    op(mut cmd, mut at, [16, 0, 0, 1, b.screen, 0, 0, 0])
+    if smokes { op(mut cmd, mut at, [3, b.pipe + 2 + kinds + glows, 4, 0, b.group + 1 + (kinds + glows + 1) * many + n, 9, 3]) } else { op(mut cmd, mut at, [3, b.pipe, 4, 0, b.group, 9, 3]) }
+    for r in s.sprays.runs.view_of() { op(mut cmd, mut at, [3, b.pipe + 1 + r[0], 4, 0, b.group + 1 + r[0] * many + n, 18, BUNDLE * 6, r[2], r[1]]) }
+    if main && s.effects.on {
+        let domes = std.num.min(DOMES, s.effects.domes.len()).to_u32()
+        if s.effects.bubbles && domes > 0 { op(mut cmd, mut at, [3, b.pipe + 3 + kinds, 4, 0, b.group + 1 + (kinds + 2) * many + n, 9, domes * 32 * 132]) }
+        if smokes { op(mut cmd, mut at, [3, b.pipe + 2 + kinds, 4, 0, b.group + 1 + (kinds + 1) * many + n, 15, e.buffer + 2, 16, 3, b.pipe + 1 + kinds, 4, 0, b.group + 1 + kinds * many + n, 15, e.buffer + 2, 0]) }
+    }
+    if s.words.on() && s.words.scene.len() > 0 { op(mut cmd, mut at, [3, b.pipe + kinds, 4, 0, b.group + 1 + (kinds - 1) * many + n, 18, 6, s.words.scene.len().to_u32(), 0]) }
+    op(mut cmd, mut at, [7, 20])
+}
+/// Says how near the glass begins each time. Before the picture is begun.
+pub fn Scene.behind_step(s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let b = s.echo_base()
+    for n in 0..s.panes.nears.len() {
+        op(mut cmd, mut at, [1, b.buffer + 1 + n.to_u32(), 0, at.d.to_u32(), 4])
+        put4(mut data, mut at, v3(s.panes.nears[n], 0.0, 0.0), 0.0)
+    }
+}

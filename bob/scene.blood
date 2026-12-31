@@ -84,7 +84,7 @@ pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thi
 /// words: text and panes, see words.blood.
 /// film: the last touch to the finished picture, see film.blood.
 /// sprays: grains such as sparks and smoke, see sprays.blood.
-/// bends: glass of models shows what is behind it bent, asked for before start(). glimpses: how many times a frame at most it may look again, for glass behind glass.
+/// bends: glass of models shows what is behind it bent, asked for before start(). glimpses: how many times a frame at most it may look again, for glass behind glass; more than there were at start() are not to be had.
 /// sheer: how each material is drawn, see cover.blood. panes: the glass drawn in the last frame.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
 pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub effects: Effects, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around, pub sprays: Sprays, pub film: Film, pub words: Words, pub views: Vec<View>, priv glance: Option<u32>, priv borrows: bool, pub echo: Echo, pub bends: bool, pub glimpses: u32 }
@@ -684,6 +684,7 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     if any_glass { s.glass_step(see, coarse, mut cmd, mut data, mut at) } else {
         s.panes.runs.clear()
         s.panes.stops.clear()
+        s.panes.nears.clear()
     }
     let which = s.number_buffer(s.materials.len(), 0) + (if s.bounce > 0.0 { 6u64 } else { 0 })
     let more = 3 + 2 * s.looks.len() + (if s.corners > 0.0 { 1u64 } else { 0 }) + (if s.bounce > 0.0 { 4 * s.looks.len() + 3 } else { 0 })
@@ -731,6 +732,7 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     if s.sprays.kinds.len() > 0 { s.spray_step(see, mut cmd, mut data, mut at) }
     let written = s.words.on()
     if main && written { s.word_step(wide, mut cmd, mut data, mut at) }
+    if s.bends { s.behind_step(mut cmd, mut data, mut at) }
     if s.echo.smooth > 0.0 { if main { s.echo_step(view, mut cmd, mut data, mut at) } else if s.bends { s.echo_none(mut cmd, mut data, mut at) } }
     op(mut cmd, mut at, [2, 1])
     // cut-outs after what is whole, which hides many of them
@@ -745,9 +747,9 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     }
     // the sky last, only where nothing else was drawn
     op(mut cmd, mut at, [3, 2, 4, 0, if w.on { (more_groups + 26).to_u32() + w.cur * 3 + w.next } else { 2 }, 9, 3])
-    if s.bends {
+    if s.panes.nears.len() > 0 {
         // glass shows what was drawn until here: put that away, and go on where we were
-        s.glimpse(mut cmd, mut at)
+        s.glimpse(0, main, mut cmd, mut at)
     }
     // glass over all of it, farthest first
     let held = NONE
@@ -756,8 +758,8 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
         let q = s.panes.runs[k]
         let i = q[0].to_u64()
         if next < s.panes.stops.len() && s.panes.stops[next].to_u64() == k {
-            s.glimpse(mut cmd, mut at)
             next += 1
+            s.glimpse(next.to_u32(), main, mut cmd, mut at)
             held = NONE
         }
         if q[0] != held { s.take_up(i, mut cmd, mut at) }
@@ -1005,7 +1007,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if written { o.push_str(word_buffers(s.words)) }
     let echo = s.echo.smooth > 0.0
     let keeps = s.keeps()
-    if keeps { o.push_str(",[80,\"uniform\"]") }
+    if keeps { o.push_str(",[80,\"uniform\"]${s.behind_buffers()}") }
     let soft = s.corners > 0.0
     // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
     // 6 the corners, half size
@@ -1043,7 +1045,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     }
     for _ in s.sprays.kinds { o.push_str(",\"grains\"") }
     if written { o.push_str(",\"grains\",\"print\"") }
-    if keeps { o.push_str(",\"blend\"") }
+    if keeps { o.push_str(",\"blend\"${s.behind_roles()}") }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${if s.looks[i].body != NONE { 2u32 } else if s.looks[i].levelled { 1u32 } else { 0u32 }}") }
     o.push_str("],\"sheer\":[")
@@ -1192,6 +1194,10 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if keeps {
         o.push_str(",")
         std.json.push_str(mut o, "const SHARE = ${if s.bends { 1u32 } else { 2 }};\n$COMMON$DEEP$KEEP")
+        for q in s.behind_shaders(open) {
+            o.push_str(",")
+            std.json.push_str(mut o, q)
+        }
     }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
@@ -1258,6 +1264,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if s.sprays.kinds.len() > 0 { spray_groups(s, mut o) }
     if written { word_groups(s, mut o) }
     if keeps { o.push_str(",[${s.echo_base().pipe},0,[[\"buffer\",0],[\"screen\",2],[\"screen\",3]]]") }
+    s.behind_groups(mut o, open_all)
     o.push_str("]}")
     o
 }

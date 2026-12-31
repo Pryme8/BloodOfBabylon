@@ -139,3 +139,62 @@ test "a model puts on the look it is asked for" {
     assert !m.wear("noon") && m.parts[0].paint == was
     assert m.wear("night") && m.parts[0].paint == 2
 }
+
+priv fn dressed(s: Scene, p: Placed, copy: u64) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for c in p.crowds { if s.crowds[c].list[copy].scale > 0.0 { o.push(s.crowds[c].material) } }
+    o
+}
+test "copies of one model wear looks of their own, changed while it runs" {
+    let file = face_with("{\"mesh\":0}", ",\"materials\":[{},{},{}],\"extensions\":{\"KHR_materials_variants\":{\"variants\":[{\"name\":\"day\"},{\"name\":\"night\"}]}}", true, ",\"extensions\":{\"KHR_materials_variants\":{\"mappings\":[{\"material\":0,\"variants\":[0]},{\"material\":2,\"variants\":[1]}]}}")
+    let s = Scene.new()
+    let m = Model.read(file, "a.glb")?
+    m.changes = true
+    let p = s.model(move m, 4, .Moving, true)
+    // the first look and "day" are one paint, so there are two crowds and not three
+    assert p.crowds.len() == 2 && p.variants.len() == 2
+    let at = Inst { x: 5.0, y: 0.0, z: 0.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 }
+    for _ in 0u64..2 { let _ = p.stand(mut s, at) }
+    let day = dressed(s, p, 0)
+    assert day.len() == 1 && p.wear(mut s, 1, "night") && !p.wear(mut s, 1, "noon")
+    let night = dressed(s, p, 1)
+    assert night.len() == 1 && night[0] != day[0] && dressed(s, p, 0)[0] == day[0]
+    p.shift(mut s, 1, Inst { x: 9.0, ..at })
+    assert dressed(s, p, 1)[0] == night[0]
+    assert p.wear(mut s, 1, "day") && dressed(s, p, 1)[0] == day[0]
+    // one that is put down where another was has the first look again
+    assert p.wear(mut s, 0, "night")
+    p.leave(mut s, 0)
+    assert dressed(s, p, 0).len() == 0 && p.stand(mut s, at) == 0 && dressed(s, p, 0)[0] == day[0]
+}
+
+priv fn showing(s: Scene, p: Placed, copy: u64) -> u64 {
+    let n: u64 = 0
+    for i in copy * 3..copy * 3 + 3 { if s.crowds[p.crowds[0]].list[i].scale > 0.0 { n += 1 } }
+    n
+}
+test "a part of a copy hides with all that hangs on it, and what the file hides can be brought out" {
+    let nodes = "{\"name\":\"body\",\"mesh\":0,\"children\":[1]},{\"name\":\"arm\",\"mesh\":0,\"translation\":[3,0,0],\"children\":[2]},{\"name\":\"hand\",\"mesh\":0,\"translation\":[1,0,0],\"extensions\":{\"KHR_node_visibility\":{\"visible\":false}}}"
+    let file = one_face(nodes, BARE, true)
+    assert Model.read(file, "a.glb")?.parts.len() == 2
+    let s = Scene.new()
+    let p = s.model(Model.read_all(file, "a.glb")?, 4, .Moving, true)
+    let at = Inst { x: 0.0, y: 0.0, z: 0.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 }
+    for _ in 0u64..2 { let _ = p.stand(mut s, at) }
+    assert p.crowds.len() == 1 && showing(s, p, 0) == 2
+    assert p.show(mut s, 0, "hand", true) && showing(s, p, 0) == 3 && showing(s, p, 1) == 2
+    assert p.show(mut s, 0, "arm", false) && showing(s, p, 0) == 1
+    p.shift(mut s, 0, at)
+    assert showing(s, p, 0) == 1 && p.show(mut s, 0, "arm", true) && showing(s, p, 0) == 3
+    assert !p.show(mut s, 0, "tail", false) && p.show(mut s, 1, "body", false) && showing(s, p, 1) == 0
+}
+
+test "a picture given to a material is always one its program reads" {
+    for more in [",\"materials\":[{}]", ",\"materials\":[{\"extensions\":{\"KHR_materials_unlit\":{}}}]"] {
+        let m = Model.read(one_face("{\"mesh\":0}", more, true), "a.glb")?
+        m.bake(0, Picture.image("l.png", 0, 0, true), false, 1.0, 1.0)
+        m.screen(0, Picture.image("a.png", 0, 0, true), 1.0)
+        m.screen(0, Picture.image("b.png", 0, 0, true), 2.0)
+        for i in 0..m.paints[0].material.pictures.len() { assert m.paints[0].material.wgsl.contains("textureSample(picture$i,") }
+    }
+}

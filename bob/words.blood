@@ -1300,11 +1300,18 @@ pub fn Scene.word_base(s: Scene) -> Start {
 priv fn word_buffers(w: Words) -> str { ",[${(4 + w.tones * BLOCK + w.letters * 4) * 4},\"storage\"],[${w.fonts.letters.len() * 32},\"storage\"]" }
 priv fn word_groups(s: Scene, mut o: std.bytes.Bytes) {
     let b = s.word_base()
+    for late in 0u32..2 { o.push_str(",[${b.pipe + late},0,[${s.word_list()}]]") }
+}
+/// What the programs of text read.
+pub fn Scene.word_list(s: Scene) -> str {
+    let b = s.word_base()
     let file: u64 = 0
     for m in s.materials.view_of() { file += m.pictures.len() }
     for k in s.sprays.kinds.view_of() { if k.picture is .Some(_) { file += 1 } }
-    for late in 0u32..2 { o.push_str(",[${b.pipe + late},0,[[\"buffer\",0],[\"buffer\",${b.buffer}],[\"buffer\",${b.buffer + 1}],[\"mips\",0],[\"file\",$file],[\"file\",${file + 1}]]]") }
+    "[\"buffer\",0],[\"buffer\",${b.buffer}],[\"buffer\",${b.buffer + 1}],[\"mips\",0],[\"file\",$file],[\"file\",${file + 1}]"
 }
+/// The text of the world, for a picture without depth of its own.
+pub fn word_flat(w: Words) -> str { word_shader(w, false, false) }
 priv fn word_shader(w: Words, late: bool, soft: bool) -> str {
     "$COMMON\nconst LETTERS = ${(4 + w.tones * BLOCK) / 4}u; const ICONS = ${w.fonts.signs}u; const LIGHT = ${!late};$WRITTEN${if late { WRITTEN_LATE } else if soft { WRITTEN_TWO } else { WRITTEN_ONE }}"
 }

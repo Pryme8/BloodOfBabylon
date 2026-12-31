@@ -119,13 +119,17 @@ pub struct ModelFile { scene: u64 = 0, scenes: Vec<ModelScene>, skins: Vec<Model
 /// One shape of a model where it stands in it. mesh, paint: places in the model's own lists.
 @derive(Copy)
 pub struct ModelPart { pub mesh: u64, pub paint: u64, pub at: Inst }
+/// A node of the file: its name, the one it hangs on, if any, and whether it shows to begin with.
+struct ModelLimb { name: str, above: Option<u64>, seen: bool }
 /// A material and how it is drawn.
 pub struct Paint { pub material: Material, pub sheer: Sheer }
 
 /// What a file holds. low, high: the box round all of it. lights: its lamps and spotlights where they stand in it; put them into `scene.lights.list`
 /// yourself. sun: towards its first directional light, if it has one. variants: names of the looks it comes in, see Model.wear.
 /// left_out: shapes that were not read, for they are packed with Draco or are points or lines.
-pub struct Model { pub meshes: Vec<Mesh>, pub paints: Vec<Paint>, pub parts: Vec<ModelPart>, pub lights: Vec<Light>, pub sun: Option<V3>, pub low: V3, pub high: V3, pub left_out: u64, pub variants: Vec<str> = [], priv worn: Vec<(u64, u64, u64)> = [], priv sources: Vec<Vec<u32>> = [], priv coarser: Vec<Vec<ModelLevel>> = [] }
+/// changes: set it before `scene.model` when copies are to change their look or hide parts of themselves later, see Placed.wear and Placed.show. Then every
+/// look has crowds of its own. Left off, nothing is spent on that.
+pub struct Model { pub meshes: Vec<Mesh>, pub paints: Vec<Paint>, pub parts: Vec<ModelPart>, pub lights: Vec<Light>, pub sun: Option<V3>, pub low: V3, pub high: V3, pub left_out: u64, pub variants: Vec<str> = [], pub changes: bool = false, priv limbs: Vec<ModelLimb> = [], priv hangs: Vec<u64> = [], priv worn: Vec<(u64, u64, u64)> = [], priv sources: Vec<Vec<u32>> = [], priv coarser: Vec<Vec<ModelLevel>> = [] }
 priv struct ModelLevel { mesh: Mesh, error: f32 }
 
 /// The three ways a node's own axes point, scaled, and where it stands.
@@ -217,12 +221,21 @@ pub fn ModelFile.threes(d: ModelFile, b: [u8], data: u64, list: u64) -> Vec<V3> 
 }
 
 /// url: where the page fetches this very file, as `files` of web/bob.js names it: its pictures are cut out of it there.
-pub fn Model.read(file: [u8], url: str) -> Model fails { std.json.Bad } {
+pub fn Model.read(file: [u8], url: str) -> Model fails { std.json.Bad } { Model.read_by(file, url, false)? }
+/// The same with the parts the file hides (KHR_node_visibility), for a model that `changes`: they stay hidden until Placed.show brings them out.
+pub fn Model.read_all(file: [u8], url: str) -> Model fails { std.json.Bad } {
+    let m = Model.read_by(file, url, true)?
+    m.changes = true
+    m
+}
+priv fn Model.read_by(file: [u8], url: str, hidden: bool) -> Model fails { std.json.Bad } {
     let long = word(file, 12).to_u64()
     let d = std.json.decode_bytes<ModelFile>(file[20..20 + long])?
     let data = 28 + long
     let m = Model { meshes: [], paints: [], parts: [], lights: [], sun: .None, low: v3(1.0e9, 1.0e9, 1.0e9), high: v3(-1.0e9, -1.0e9, -1.0e9), left_out: 0 }
     if d.extensions is .Some(e) { if e.KHR_materials_variants is .Some(w) { for q in w.variants { m.variants.push(q.name.clone()) } } }
+    for q in d.nodes { m.limbs.push(ModelLimb { name: q.name.clone(), above: .None, seen: true }) }
+    for i in 0..d.nodes.len() { for c in d.nodes[i].children { m.limbs[c].above = .Some(i) } }
     for p in d.materials { m.paints.push(paint_of(d, p, url, data)) }
     let bare = m.paints.len()
     // shapes already read, by their number in the file: the mesh, and its middle, to which it was moved
@@ -240,7 +253,10 @@ pub fn Model.read(file: [u8], url: str) -> Model fails { std.json.Bad } {
         let (i, above) = next.pop() ?? break
         let copies: Option<ModelCopies> = .None
         if d.nodes[i].extensions is .Some(e) {
-            if e.KHR_node_visibility is .Some(v) { if !v.visible { continue } }
+            if e.KHR_node_visibility is .Some(v) {
+                if !v.visible && !hidden { continue }
+                m.limbs[i].seen = v.visible
+            }
             copies = e.EXT_mesh_gpu_instancing
         }
         let here = above.over(own_stand(d.nodes[i]))
@@ -268,6 +284,7 @@ pub fn Model.read(file: [u8], url: str) -> Model fails { std.json.Bad } {
                     m.parts.push(ModelPart { mesh: f.0, paint, at: Inst { x: f.1.x, y: f.1.y, z: f.1.z, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 } })
                 }
             }
+            for _ in before..m.parts.len() { m.hangs.push(i) }
             if d.meshes[mesh].primitives[k].extensions is .Some(e) { if e.KHR_materials_variants is .Some(w) {
                 for q in w.mappings { for v in q.variants { for i in before..m.parts.len() { m.worn.push((i, v, q.material)) } } }
             } }
@@ -282,8 +299,8 @@ pub fn Model.read(file: [u8], url: str) -> Model fails { std.json.Bad } {
     }
     m
 }
-/// Puts on one of the looks the file has, by its name in `variants`; whether there is such a one. Do it before `scene.model`: to have two looks at once, read the
-/// file twice.
+/// Puts on one of the looks the file has, by its name in `variants`; whether there is such a one. Do it before `scene.model`; for copies
+/// with looks of their own see Placed.wear.
 pub fn Model.wear(mut m: Model, name: str) -> bool {
     for i in 0..m.variants.len() {
         if m.variants[i] != name { continue }
@@ -620,7 +637,11 @@ priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
 
 /// A model in a scene: which crowds its parts are copies in. Every copy of the model has `each[k]` copies in crowd k.
 /// kinds: for a crowd that is the first of a thing with levels which thing, for others NONE.
-pub struct Placed { pub crowds: Vec<u64>, pub kinds: Vec<u64>, priv each: Vec<u64>, priv parts: Vec<PlacedPart>, pub copies: u64, priv free: Vec<u64> }
+pub struct Placed { pub crowds: Vec<u64>, pub kinds: Vec<u64>, priv each: Vec<u64>, priv parts: Vec<PlacedPart>, pub copies: u64, priv free: Vec<u64>, pub variants: Vec<str>,
+    // only for one that changes. looks: for each part a bit for every look it belongs to, the first for the look it was read with. Then for each copy: where
+    // it stands, which look it wears, which nodes are hidden, and which parts are not to be seen because of either
+    priv changes: bool, priv looks: Vec<u64>, priv limbs: Vec<ModelLimb>, priv hangs: Vec<u64>, priv places: Vec<Inst>, priv worn: Vec<u64>, priv dark: Vec<bool>, priv off: Vec<bool>,
+}
 @derive(Copy)
 priv struct PlacedPart { crowd: u64, nth: u64, at: Inst }
 
@@ -646,8 +667,40 @@ pub fn Model.thin(mut m: Model) {
     }
 }
 
+/// Makes of each part one for every paint it may wear, and says to which looks each belongs.
+priv fn Model.spread(mut m: Model) -> Vec<u64> {
+    let all: Vec<ModelPart> = []
+    let looks: Vec<u64> = []
+    let hangs: Vec<u64> = []
+    let every = ((1u64 << m.variants.len()) - 1) * 2 + 1
+    for i in 0..m.parts.len() {
+        let q = m.parts[i]
+        let first = all.len()
+        all.push(q)
+        looks.push(every)
+        hangs.push(m.hangs[i])
+        for w in m.worn.view_of() {
+            if w.0 != i { continue }
+            let bit = 2u64 << w.1
+            looks[first] = looks[first] & (every ^ bit)
+            let k = first
+            while k < all.len() && all[k].paint != w.2 { k += 1 }
+            if k == all.len() {
+                all.push(ModelPart { paint: w.2, ..q })
+                looks.push(0)
+                hangs.push(m.hangs[i])
+            }
+            looks[k] = looks[k] | bit
+        }
+    }
+    m.parts = move all
+    m.hangs = move hangs
+    looks
+}
+
 /// Room for so many copies of a whole model. Parts that share a shape and a material are one draw, however many copies there are.
-pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shades: bool) -> Placed {
+pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shades: bool) -> Placed requires !m.changes || (motion == .Moving && m.variants.len() < 64) {
+    let looks = if m.changes { m.spread() } else { [] }
     // a shape without places in pictures cannot ask for them
     let wrapped: Vec<bool> = Vec.filled(m.paints.len(), false)
     for q in m.parts { if m.meshes[q.mesh].wraps.len() > 0 { wrapped[q.paint] = true } }
@@ -667,9 +720,10 @@ pub fn Scene.model(mut s: Scene, move m: Model, room: u64, motion: Motion, shade
         let q = Material { wgsl: if tinted[i] { m.paints[i].material.wgsl.clone() } else { std.text.replace(m.paints[i].material.wgsl, " * s.tint", "") }, numbers: [], pictures: std.mem.take(mut m.paints[i].material.pictures), sent: false }
         paints.push(s.sheer_material(move q, m.paints[i].sheer.how, m.paints[i].sheer.both))
     }
-    let p = Placed { crowds: [], kinds: [], each: [], parts: [], copies: 0, free: [] }
+    let p = Placed { crowds: [], kinds: [], each: [], parts: [], copies: 0, free: [], changes: m.changes, looks: move looks, variants: std.mem.take(mut m.variants), limbs: std.mem.take(mut m.limbs), hangs: std.mem.take(mut m.hangs), places: [], worn: [], dark: [], off: [] }
     let made: Vec<(u64, u64)> = []
-    for q in m.parts {
+    for n in 0..m.parts.len() {
+        let q = m.parts[n]
         let k = made.len()
         for i in 0..made.len() { if made[i].0 == q.mesh && made[i].1 == q.paint { k = i } }
         if k == made.len() {
@@ -707,23 +761,94 @@ priv fn Inst.with(q: Inst, part: Inst) -> Inst {
 pub fn Placed.stand(mut p: Placed, mut s: Scene, q: Inst) -> u64 {
     if p.free.len() > 0 {
         let i = p.free.pop() ?? 0
+        if p.changes {
+            p.worn[i] = 0
+            for k in 0..p.limbs.len() { p.dark[i * p.limbs.len() + k] = !p.limbs[k].seen }
+            p.sort_out(i)
+        }
         p.shift(mut s, i, q)
         return i
+    }
+    if p.changes {
+        p.places.push(q)
+        p.worn.push(0)
+        for l in p.limbs.view_of() { p.dark.push(!l.seen) }
+        for t in p.parts.view_of() {
+            p.off.push(false)
+            if p.kinds[t.crowd] == NONE.to_u64() { s.crowds[p.crowds[t.crowd]].list.push(NOWHERE_AT_ALL) } else { let _ = s.place(p.kinds[t.crowd], NOWHERE_AT_ALL) }
+        }
+        p.copies += 1
+        p.sort_out(p.copies - 1)
+        p.shift(mut s, p.copies - 1, q)
+        return p.copies - 1
     }
     for t in p.parts.view_of() { if p.kinds[t.crowd] == NONE.to_u64() { s.crowds[p.crowds[t.crowd]].list.push(q.with(t.at)) } else { let _ = s.place(p.kinds[t.crowd], q.with(t.at)) } }
     p.copies += 1
     p.copies - 1
 }
 /// Moves a copy that stands already. Only for crowds that are `.Moving`.
-pub fn Placed.shift(p: Placed, mut s: Scene, copy: u64, q: Inst) requires copy < p.copies {
-    for t in p.parts.view_of() {
+pub fn Placed.shift(mut p: Placed, mut s: Scene, copy: u64, q: Inst) requires copy < p.copies {
+    if p.changes { p.places[copy] = q }
+    let own = copy * p.parts.len()
+    for k in 0..p.parts.len() {
+        let t = p.parts[k]
         let i = copy * p.each[t.crowd] + t.nth
-        if p.kinds[t.crowd] == NONE.to_u64() { s.crowds[p.crowds[t.crowd]].list[i] = q.with(t.at) } else { s.kinds[p.kinds[t.crowd]].copies[i] = q.with(t.at) }
+        let at = if p.changes && p.off[own + k] { NOWHERE_AT_ALL } else { q.with(t.at) }
+        if p.kinds[t.crowd] == NONE.to_u64() { s.crowds[p.crowds[t.crowd]].list[i] = at } else { s.kinds[p.kinds[t.crowd]].copies[i] = at }
     }
+}
+const NOWHERE_AT_ALL: Inst = Inst { x: 0.0, y: 0.0, z: 0.0, scale: GONE, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 }
+/// Which parts of a copy are to be seen, after its look or what it hides changed.
+priv fn Placed.sort_out(mut p: Placed, copy: u64) {
+    let own = copy * p.parts.len()
+    let nodes = copy * p.limbs.len()
+    for k in 0..p.parts.len() {
+        let off = (p.looks[k] >> p.worn[copy]) & 1 == 0
+        let n: Option<u64> = .Some(p.hangs[k])
+        while !off {
+            let i = n ?? break
+            off = p.dark[nodes + i]
+            n = p.limbs[i].above
+        }
+        p.off[own + k] = off
+    }
+}
+/// Has one copy put on a look, by its name in `variants`, or "" for the one the model was placed with; whether there is such a one. For a model that `changes`.
+pub fn Placed.wear(mut p: Placed, mut s: Scene, copy: u64, name: str) -> bool requires p.changes && copy < p.copies {
+    let k: u64 = 0
+    if name != "" {
+        while k < p.variants.len() && p.variants[k] != name { k += 1 }
+        if k == p.variants.len() { return false }
+        k += 1
+    }
+    if p.worn[copy] == k { return true }
+    p.worn[copy] = k
+    p.sort_out(copy)
+    p.shift(mut s, copy, p.places[copy])
+    true
+}
+/// Shows or hides a part of one copy, by the name its node has in the file, with all that hangs on it; whether there is such a node. For a model that `changes`.
+pub fn Placed.show(mut p: Placed, mut s: Scene, copy: u64, name: str, on: bool) -> bool requires p.changes && copy < p.copies {
+    let some = false
+    let change = false
+    for i in 0..p.limbs.len() {
+        if p.limbs[i].name != name { continue }
+        some = true
+        let at = copy * p.limbs.len() + i
+        if p.dark[at] == on {
+            p.dark[at] = !on
+            change = true
+        }
+    }
+    if change {
+        p.sort_out(copy)
+        p.shift(mut s, copy, p.places[copy])
+    }
+    some
 }
 /// Takes a copy away; the next that is put down gets its number. Only for crowds that are `.Moving`, or a model that was thinned.
 pub fn Placed.leave(mut p: Placed, mut s: Scene, copy: u64) requires copy < p.copies {
     for k in p.free { if k == copy { return } }
-    p.shift(mut s, copy, Inst { x: 0.0, y: 0.0, z: 0.0, scale: GONE, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
+    p.shift(mut s, copy, NOWHERE_AT_ALL)
     p.free.push(copy)
 }

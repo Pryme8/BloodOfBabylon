@@ -221,6 +221,13 @@ pub fn demo_model(file: [u8], name: [u8], light: [u8], light_name: [u8], count: 
     if more & 1 != 0 { scene.bounce = 0.25 }
     if more & 2048 != 0 { scene.echo.smooth = 0.4 }
     scene.bends = more & 4096 != 0
+    if more & 16384 != 0 {
+        // behind the glass and before it: fires, and shots for demo_shoot
+        for w in [shell(), rocket(), lance()] { let _ = scene.effect(w.clone()) }
+        let fire = scene.spray(bob.flames())
+        let _ = scene.pour(fire, bob.v3(0.35, 0.3, -0.1), bob.v3(0.0, 1.0, 0.0))
+        let _ = scene.pour(fire, bob.v3(-1.0, 0.0, -1.6), bob.v3(0.0, 1.0, 0.0))
+    }
     if more & 8192 != 0 {
         // a strip of light on the floor to one side, a window on the other, and a weak blue sun against the first
         scene.lights.room = 32
@@ -291,6 +298,14 @@ pub fn demo_words(file: [u8], count: u32, more: u32) -> u64 {
     }
     if more & 16 != 0 { scene.weather.on = true }
     if more & 32 != 0 { scene.weather.close = true }
+    if more & 64 != 0 {
+        // two lenses, one behind the other, before the words, the fire and the bolts
+        scene.bends = true
+        for w in [shell(), rocket(), lance()] { let _ = scene.effect(w.clone()) }
+        let clear = scene.sheer_material(bob.lens(1.5, 1.2), .Glass, false)
+        let round = scene.crowd(scene.mesh(bob.ball(0.8, 48)), clear, 4, .Moving, false)
+        for p in [bob.v3(0.0, 1.5, -1.6), bob.v3(0.5, 1.3, -3.2), bob.v3(-2.4, 1.3, -1.6)] { scene.crowds[round].list.push(bob.Inst { x: p.x, y: p.y, z: p.z, scale: 1.0, turn: bob.NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.02 }) }
+    }
     let r = Demo { scene, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night }
     std.hot.box_new(move r)
 }

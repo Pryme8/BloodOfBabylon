@@ -189,18 +189,26 @@ pub fn Scene.spray_base(s: Scene) -> Start {
 priv fn spray_buffers(p: Sprays) -> str { ",[${(p.kinds.len() * KIND_ROOM + p.room * SOURCE_ROOM) * 4},\"storage\"],[${(p.grains / BUNDLE.to_u64() + p.room) * 8},\"storage\"]" }
 priv fn spray_groups(s: Scene, mut o: std.bytes.Bytes) {
     let b = s.spray_base()
+    let lists = s.spray_lists()
+    for k in 0..lists.len() { o.push_str(",[${b.pipe.to_u64() + k},0,[${lists[k]}]]") }
+}
+/// What the program of each kind reads.
+pub fn Scene.spray_lists(s: Scene) -> Vec<str> {
+    let b = s.spray_base()
+    let all: Vec<str> = []
     let file: u64 = 0
     for m in s.materials.view_of() { file += m.pictures.len() }
     for k in 0..s.sprays.kinds.len() {
-        o.push_str(",[${b.pipe.to_u64() + k},0,[[\"buffer\",0],[\"buffer\",${b.buffer}],[\"buffer\",${b.buffer + 1}]")
+        let o = "[\"buffer\",0],[\"buffer\",${b.buffer}],[\"buffer\",${b.buffer + 1}]"
         if s.sprays.kinds[k].picture is .Some(_) {
-            o.push_str(",[\"smooth\",0],[\"file\",$file]")
+            o.push(",[\"smooth\",0],[\"file\",$file]")
             file += 1
         }
-        o.push_str("]]")
+        all.push(move o)
     }
+    all
 }
-priv fn spray_shader(p: Sprays, k: u64, soft: bool) -> str {
+pub fn spray_shader(p: Sprays, k: u64, soft: bool) -> str {
     let q = p.kinds[k].picture is .Some(_)
     let look = if p.kinds[k].look.len() > 0 { p.kinds[k].look.clone() } else if q { GRAIN_PICTURE.clone() } else { GRAIN_DOT.clone() }
     "$COMMON\nconst FIRST = ${p.kinds.len() * KIND_ROOM / 4}u; const KIND = ${k * KIND_ROOM / 4}u; const BUNDLE = ${BUNDLE}u;${if q { "\n@group(0) @binding(3) var smooth_: sampler;\n@group(0) @binding(4) var picture: texture_2d_array<f32>;" } else { "" }}$GRAINS$look${if soft { GRAIN_TWO } else { GRAIN_ONE }}"

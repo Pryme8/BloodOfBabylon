@@ -43,14 +43,21 @@ pub fn Model.deepen(mut m: Model, paint: u64, heights: Picture, deep: f32) {
 pub fn Model.screen(mut m: Model, paint: u64, picture: Picture, bright: f32) {
     let n = m.paints[paint].material.pictures.len()
     m.paints[paint].material.pictures.push(picture.clone())
-    let o = std.text.replace(m.paints[paint].material.wgsl, "    return Skin(base.rgb,", "    glow += textureSample(picture$n, smooth_, s.uv, 0).rgb * $bright;\n    return Skin(vec3f(0.01),")
+    let seen = "textureSample(picture$n, smooth_, s.uv, 0).rgb * $bright"
+    let o = m.paints[paint].material.wgsl.clone()
+    if o.contains("    return Skin(vec3f(0.01),") {
+        // a screen already: the new picture takes the place of the old
+        o = std.text.replace(o, "    let glow =", "    var glow =")
+        o = std.text.replace(o, "    return Skin(vec3f(0.01),", "    glow = $seen;\n    return Skin(vec3f(0.01),")
+    } else if o.contains("    return Skin(base.rgb,") { o = std.text.replace(o, "    return Skin(base.rgb,", "    glow += $seen;\n    return Skin(vec3f(0.01),") } else { o = std.text.replace(o, " return Skin(vec3f(0.0), s.ln, 1.0, 0.0, 0.0, 0.0, base.rgb);", "\n    let glow = $seen;\n    return Skin(vec3f(0.01), s.ln, 1.0, 0.0, 0.0, 0.0, glow);") }
     m.paints[paint].material.wgsl = "@group(1) @binding($n) var picture$n: texture_2d_array<f32>;\n$o"
 }
 /// Gives a material light that was worked out beforehand, in a picture laid out by the shape's second set of places, or by the first. strong: times what the picture
 /// says. instead: how much of the light from all round it stands in for, 0 to 1; what the sun and lamps give comes on top.
 pub fn Model.bake(mut m: Model, paint: u64, light: Picture, second: bool, strong: f32, instead: f32) {
     let n = m.paints[paint].material.pictures.len()
-    if m.paints[paint].material.wgsl.contains("var<private> baked:") { return }
+    // one with light already, or one that no light falls on
+    if m.paints[paint].material.wgsl.contains("var<private> baked:") || !m.paints[paint].material.wgsl.contains("    return Skin(") { return }
     let uv = if second { "s.uv2" } else { "s.uv" }
     m.paints[paint].material.pictures.push(light.clone())
     let o = std.text.replace(m.paints[paint].material.wgsl, "    return Skin(", "    baked = vec4f(textureSample(picture$n, smooth_, $uv, 0).rgb * $strong, $instead);\n    return Skin(")

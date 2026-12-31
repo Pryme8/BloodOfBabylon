@@ -329,3 +329,117 @@ test "best paths are as good as the shortest, and quick ones nearly: measured ag
     assert sum / many < 1.02
     assert worst < 1.03
 }
+
+/// Two floors with a gap between them, and a third high up beside the second; nothing leads on foot from one to another.
+priv fn three_floors() -> Paths {
+    let s = Soup.new()
+    s.floor(0.0, 0.0, 10.0, 10.0, 0.0)
+    s.floor(12.0, 0.0, 22.0, 10.0, 0.0)
+    s.block(22.0, 0.0, 0.0, 30.0, 4.0, 10.0)
+    s.build()
+}
+priv fn walks(mut h: Herd, mut p: Paths, flows: [Flow], seconds: f32) -> f32 {
+    let highest: f32 = 0.0
+    for _ in 0..(seconds * 60.0).to_u64() {
+        h.step(mut p, flows, 1.0 / 60.0)
+        for q in h.at { highest = std.f32.max(highest, q.y) }
+    }
+    highest
+}
+
+test "jumps and ladders join floors that nothing else joins" {
+    let p = three_floors()
+    let (from, to) = (v3(2.0, 0.0, 5.0), v3(28.0, 4.0, 5.0))
+    let way: Vec<V3> = []
+    assert !p.path(from, to, mut way)
+    let jump = p.hop(Hop.jump(v3(9.5, 0.0, 5.0), v3(12.5, 0.0, 5.0)))
+    let climb = p.hop(Hop.ladder(v3(21.5, 0.0, 8.0), v3(22.5, 4.0, 8.0), 2.0))
+    for best in [false, true] {
+        assert if best { p.best_path(from, to, mut way) } else { p.path(from, to, mut way) }
+        let hops: u64 = 0
+        for k in 1..way.len() { if p.hop_between(way[k - 1], way[k]) is .Some(_) { hops += 1 } else { assert p.clear_line(way[k - 1], way[k]) } }
+        assert hops == 2 && way[way.len() - 1].sub(to).size() < 0.01
+    }
+    // the ladder leads back down, the jump does not lead back over
+    assert p.path(to, v3(14.0, 0.0, 5.0), mut way) && !p.path(to, from, mut way)
+    assert way[way.len() - 1].x > 12.0
+    // no way while something stands at its end, or once it is gone
+    let crate = Area.circle(12.5, 5.0, 0.5)
+    p.block(crate)
+    assert !p.path(from, to, mut way)
+    p.free(crate)
+    assert p.path(from, to, mut way)
+    p.unhop(climb)
+    assert !p.path(from, to, mut way) && p.path(from, v3(14.0, 0.0, 5.0), mut way)
+    p.unhop(jump)
+    assert !p.path(from, v3(14.0, 0.0, 5.0), mut way)
+}
+
+test "a hop is taken only where it is less trouble than walking" {
+    let s = Soup.new()
+    s.floor(0.0, 0.0, 20.0, 20.0, 0.0)
+    s.block(9.0, 0.0, 0.0, 10.0, 0.8, 16.0)
+    let p = s.build()
+    let _ = p.hop(Hop { both: true, ..Hop.jump(v3(8.5, 0.0, 2.0), v3(10.5, 0.0, 2.0)) })
+    let way: Vec<V3> = []
+    assert p.path(v3(4.0, 0.0, 2.0), v3(16.0, 0.0, 2.0), mut way) && length(way) < 12.5
+    assert p.path(v3(16.0, 0.0, 2.0), v3(4.0, 0.0, 2.0), mut way) && length(way) < 12.5
+    // next to the end of the wall it is nearer to walk round it
+    assert p.path(v3(8.0, 0.0, 15.5), v3(11.0, 0.0, 15.5), mut way) && holds(p, way)
+}
+
+test "a hop is where it says at its ends and goes over the edge at the top" {
+    let l = Hop.ladder(v3(0.0, 0.0, 0.0), v3(1.0, 4.0, 0.0), 1.0)
+    let back = Hop { from: l.to, to: l.from, ..l }
+    for w in [l, back, Hop.jump(v3(0.0, 2.0, 0.0), v3(3.0, 0.0, 1.0))] { assert w.at(0.0).sub(w.from).size() < 0.001 && w.at(1.0).sub(w.to).size() < 0.001 }
+    assert l.at(0.5).x < 0.001 && l.at(0.5).y > 2.0 && back.at(0.1).y > 3.99 && back.at(0.5).x < 0.001
+    let j = Hop.jump(v3(0.0, 0.0, 0.0), v3(3.0, 1.0, 0.0))
+    assert j.at(0.5).y > 1.0 && j.seconds > 0.5 && j.seconds < 1.2
+}
+
+test "walkers jump and climb, by their own way and by a flow, one after the other" {
+    let p = three_floors()
+    let _ = p.hop(Hop.jump(v3(9.5, 0.0, 5.0), v3(12.5, 0.0, 5.0)))
+    let _ = p.hop(Hop.ladder(v3(21.5, 0.0, 8.0), v3(22.5, 4.0, 8.0), 4.0))
+    let to = v3(26.0, 4.0, 4.0)
+    let f = Flow.new()
+    p.flow(to, mut f)
+    assert f.reaches(p, v3(2.0, 0.0, 5.0))
+    for by_flow in [false, true] {
+        let h = Herd.new()
+        for k in 0u64..12 {
+            let i = h.add(p, v3(2.0 + (k % 4).to_f32(), 0.0, 3.0 + (k / 4).to_f32()), 0.3, 4.0)
+            if by_flow { h.follow(i, 0) } else { assert h.go(mut p, i, to) }
+        }
+        let busy = false
+        let flows = [f.clone()]
+        for _ in 0u64..240 {
+            h.step(mut p, flows, 1.0 / 60.0)
+            let on: u64 = 0
+            for i in 0..h.len() { if h.hopping(p, i) is .Some(_) { on += 1 } }
+            if on > 0 { busy = true }
+            assert on < 8
+        }
+        assert busy
+        let highest = walks(mut h, mut p, flows, 26.0)
+        assert highest < 4.6
+        for i in 0..h.len() { assert h.arrived[i] && h.at[i].y > 3.9 && h.at[i].sub(to).size() < 4.0 }
+    }
+}
+
+test "one sent elsewhere in the middle of a jump lands first" {
+    let p = three_floors()
+    let _ = p.hop(Hop { both: true, ..Hop.jump(v3(9.5, 0.0, 5.0), v3(12.5, 0.0, 5.0)) })
+    let h = Herd.new()
+    let i = h.add(p, v3(8.0, 0.0, 5.0), 0.3, 4.0)
+    assert h.go(mut p, i, v3(18.0, 0.0, 5.0))
+    let steps: u64 = 0
+    while steps < 200 && h.at[i].x < 11.0 {
+        h.step(mut p, [], 1.0 / 60.0)
+        steps += 1
+    }
+    assert h.at[i].x >= 11.0 && h.at[i].y > 0.3
+    assert h.go(mut p, i, v3(4.0, 0.0, 5.0))
+    let _ = walks(mut h, mut p, [], 6.0)
+    assert h.arrived[i] && h.at[i].x < 5.0 && h.at[i].y < 0.01
+}

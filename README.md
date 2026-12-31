@@ -178,6 +178,8 @@ let first = houses.stand(mut scene, bob.Inst { .. })          // `shift` moves o
 material becomes a shader of its own with its numbers written into it, and parts that share shape and material are one draw, however many copies stand. Places in pictures travel in a stream of their own that only shapes with pictures have.
 A hundred copies of a small house of 141,802 triangles, 12.6 million triangles in view, with four shadow squares: 4.1 ms on the graphics card, 2.3 of them for shadows, and 0.2 ms in Blood. Try `demo/index.html?model=your.glb`.
 
+`bob.Model.read_all` also reads what the file itself hides (KHR_node_visibility), for `placed.show` to bring out. A model that changes keeps every copy once in the list of each look, seen in one of them, so leave `changes` off where nothing does.
+
 **Limits:** Figures on a skin stand as they rest; `Actor` moves them. `left_out` says how many shapes were not read.
 
 For a wood or a heap of props, `m.thin()` before `scene.model` works out coarser levels, each with a third of the triangles. A `.gltf` with its `.bin` is put into one piece on the way in.
@@ -188,7 +190,8 @@ For a wood or a heap of props, `m.thin()` before `scene.model` works out coarser
 glTF's clearcoat, sheen, anisotropy, iridescence, specular colour and the older specular-glossiness are read. Each is code in the shader only of a material that has it, and a material of your own gets one by declaring its variable, see `bob/layers.blood`. Before `scene.model`:
 
 ```blood
-m.wear("night")                                              // one of the looks in m.variants
+m.wear("night")                                              // one of the looks in m.variants, for all copies
+m.changes = true                                             // or each copy changes later: placed.wear(scene, copy, "night"), placed.show(scene, copy, "helmet", false)
 m.deepen(0, bob.Picture.image("bricks_height.png", 0, 0, false), 0.05)   // paint 0 goes 5 cm down where the picture is black
 m.bake(1, bob.Picture.image("light.png", 0, 0, true), true, 1.0, 1.0)    // light worked out beforehand, instead of that from all round
 m.screen(2, bob.Picture.video("film.webm"), 1.0)             // a screen; Picture.live is one the page paints: game.paint("map", canvas)
@@ -319,7 +322,9 @@ would take more than 600 draws, the nearest keep their exact order and the rest 
 
 Glass behind glass shows too: where they overlap the picture is put away once more, `scene.glimpses` times a frame at most, 2 unless you say otherwise; glass side by side costs nothing extra.
 
-**Limits:** it shows what is on the picture, so nothing from beyond its rim; and fire, smoke and text behind such glass are not seen through it.
+Fire, smoke, bolts, bubbles and text behind such glass show through it as well, and what stands before it does not. `bob.lens(1.5, 1.2)` is such a glass ready made, with how strongly it bends and how thick it is; give it to `sheer_material` as `.Glass`.
+
+**Limits:** light that it bends in from outside the picture brings the colour of the open sky and ground, not the things that stand there. `scene.glimpses` is chosen before start().
 
 ## Wet streets and polished floors
 `scene.echo.smooth = 0.35` before `start()`: surfaces smoother than that mirror what stands on them, as the picture of the frame before showed it. About 0.1 ms on the graphics card at 1280×720 with a floor that fills half the picture; nothing when it is off. See `?model=your.glb&more=2048`.
@@ -434,7 +439,9 @@ It finds the ground a walker can stand on by height, step and slope, floors abov
 
 `path` is within two in a hundred of the shortest way on average, now and then a sixth longer, and takes about 0.24 ms on 100 by 100 metres full of walls; `best_path` is never more than three in a hundred longer and takes about 0.8 ms. One that a gate shuts on is pushed out along the ground, never through a wall.
 
-**Limits:** no walker wider than the `Stride` it was built with: build a second one for giants; no jumps or ladders.
+**Jumps and ladders** join places that nobody can walk between: `paths.hop(bob.Hop.jump(from, to))` over a gap or off a ledge, one way unless `both` is set, and `paths.hop(bob.Hop.ladder(foot, top, 2.0))` up and down at two metres a second. From then on paths, flows and walkers use them wherever that is less trouble than walking; `cost` says how much trouble. A crowd goes one after the other. `herd.hopping(paths, i)` tells which kind walker i is on and how far along, for its animation; on a path of your own, `paths.hop_between(corner, next)` does. `unhop` takes one away. See `?lights=walk`.
+
+**Limits:** no walker wider than the `Stride` it was built with: build a second one for giants; places to jump and ladders are not found by themselves, and a crowd going up a ladder does not wait for one coming down.
 
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the

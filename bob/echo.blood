@@ -34,12 +34,6 @@ pub fn Scene.echo_keep(s: Scene, mut cmd: [u32], mut at: Cursor) {
     let b = s.echo_base()
     op(mut cmd, mut at, [16, 0, 0, 1, b.screen, 0, 0, 0, 3, b.pipe, 4, 0, b.group, 9, 3, 7])
 }
-/// In the middle of the picture: puts away what there is of it, and goes on where it was.
-pub fn Scene.glimpse(s: Scene, mut cmd: [u32], mut at: Cursor) {
-    op(mut cmd, mut at, [7])
-    s.echo_keep(mut cmd, mut at)
-    op(mut cmd, mut at, [20])
-}
 /// The lighting of a material with it.
 pub fn Echo.heard(e: Echo, lit: str) -> str {
     let o = std.text.replace(lit, "open_shine(back, r) * k.open_ * round_tint(about, back)", "echoed(i.p, s.n, back, r, i.clip.xy, open_shine(back, r) * k.open_ * round_tint(about, back))")
@@ -93,7 +87,12 @@ pub fn bent(lit: str) -> str {
 }
 priv const BEHIND: str = r#"
 fn bent_to(p: vec3f, n: vec3f, e: vec3f, bend: f32, long: f32) -> vec2f { let q = F.view * vec4f(p + refract(-e, n, 1.0 / bend) * long, 1.0); return q.xy / max(q.w, 0.01) * vec2f(0.5, -0.5) + 0.5; }
+// past the rim of the picture nothing was drawn: there the open sky and ground stand in
 fn behind_one(p: vec3f, n: vec3f, e: vec3f, bend: f32, long: f32, r: f32, own: vec4f, least: f32) -> vec3f {
+    let uv = abs(bent_to(p, n, e, bend, long) - 0.5); let past = smoothstep(0.485, 0.515, max(uv.x, uv.y)); let there = seen_past(p, n, e, bend, long, r, own, least); if (past <= 0.0) { return there; }
+    return mix(there, open_shine(refract(-e, n, 1.0 / bend), r) * F.light.w, past);
+}
+fn seen_past(p: vec3f, n: vec3f, e: vec3f, bend: f32, long: f32, r: f32, own: vec4f, least: f32) -> vec3f {
     let size = vec2f(textureDimensions(before_)); let w = own.w; let uv = bent_to(p, n, e, bend, long);
     // what stands before the glass is not seen through it
     let at = clamp(uv, vec2f(0.0), vec2f(1.0)) * size; let last = vec2i(size) - 1; if (textureLoad(before_, min(vec2i(at), last), 0).a < w - 0.02) { return textureLoad(before_, min(vec2i(own.xy), last), 0).rgb; }

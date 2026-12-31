@@ -217,6 +217,25 @@ priv fn effect_shaders(open: str, soft: bool, close: bool, bubbles: bool) -> Vec
     out
 }
 
+/// Bolts, flashes, bubbles and smoke for behind.blood, and the picture with the smoke in it.
+pub fn effects_behind(open: str, bubbles: bool) -> Vec<str> {
+    let flat = std.text.replace(std.text.replace(FILM_ONE, "@binding(0)", "@binding(2)"), "fn picture(", "fn clean(")
+    let o = [laid("$COMMON$EFFECTS$open$STREAKS", "o"), laid("$COMMON$EFFECTS$open$FLARES", "o")]
+    if bubbles { o.push(laid("$COMMON$EFFECTS$open$BUBBLES", "o")) }
+    o.push(std.text.replace("$COMMON$EFFECTS$open$DEEP$LAMPS_AT\n@group(0) @binding(41) var<uniform> nearest_: vec4f;$PUFFS", "@fragment fn fs(o: Out) -> Three {", "@fragment fn fs(o: Out) -> Three {\n    if (o.far < nearest_.x) { discard; }"))
+    o.push("$COMMON$DEEP$flat$SMOKED$FULL@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(picture(p.xy), ahead_at(vec2i(p.xy))); }\n")
+    o
+}
+/// What those read. All but the smoke and the last look at the depth for themselves.
+pub fn effect_lists(a: Start, open: str, bubbles: bool) -> Vec<str> {
+    let (b, s) = (a.buffer, a.screen)
+    let o = ["[\"buffer\",0],[\"buffer\",$b,20],[\"buffer\",${b + 3},2],[\"screen\",2,40]", "[\"buffer\",0],[\"buffer\",${b + 4},2],[\"screen\",2,40]"]
+    if bubbles { o.push("[\"buffer\",0],[\"buffer\",${b + 7},2],[\"screen\",2,40]") }
+    o.push("[\"buffer\",0],[\"screen\",2],[\"buffer\",${b + 5},2],[\"volume\",${a.volume},3],[\"tile\",0,4],[\"buffer\",$b,20],[\"shadow\",$s,21],[\"shadow\",${s + 1},22],[\"mips\",0,23]$open")
+    o.push("[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",${s + 2},7],[\"screen\",${s + 3},8],[\"screen\",${s + 4},9]")
+    o
+}
+
 /// o: where the lists begin. open: what a program that knows the open air is given. air: the first picture of the air.
 priv fn effect_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, close: bool, air: u64, bubbles: bool) {
     let p = a.pipe
