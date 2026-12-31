@@ -16,12 +16,22 @@ priv const SPRINGS: u32 = 24
 /// volatile: 0 keeps `mood` as set, everywhere; 1 lets the weather change about every minute, faster above 1. Each region is then at its own point
 /// of the round calm, building, storm, clearing, calm, dust, storm, clearing, so fronts roll through. start: the point the sky begins at, 0 to 8.
 /// close: draws the air round the camera every frame, for dust storms and rain on the ground and for flying; false saves its memory. flying: set it while the
-/// camera is up among the clouds. The rest is where the simulation stands.
-pub struct Weather { pub on: bool, pub mood: Mood, pub haze: f32, pub dust: V3, pub wind: V3, pub speed: f32, pub strange: f32, pub volatile: f32, pub start: f32, pub pale: V3, pub frame: u32, priv cur: u32, pub next: u32, pub at: f32, priv dt: f32, pub began: f32, pub warm: u32, priv turns: u32, pub strike: u32, pub struck: f32, priv bolt: V3, priv bolt_to: V3, pub kind: u32, pub seed: f32, pub close: bool, pub flying: bool, priv spouts: [Spout; 3], pub still: [[f32; 12]; 3], pub clock: f32, priv tries: u32, pub dusty: f32, pub was: [V3; 4], pub seen: [V3; 4], priv had: bool }
+/// camera is up among the clouds. lamp: the scene's sun stands for a light under the clouds: they throw no shadow into it, and the sky goes on being lit from
+/// day_from in day_colour. gap: an opening in the clouds, see Gap. dry: no drops fall past
+/// nearer to the camera than this many metres, for a camera in a room; 0 everywhere.
+/// pearl: how much of the mother-of-pearl strange brings, 0 for none. The rest is where the simulation stands.
+pub struct Weather { pub on: bool, pub mood: Mood, pub haze: f32, pub dust: V3, pub wind: V3, pub speed: f32, pub strange: f32, pub volatile: f32, pub start: f32, pub pale: V3, pub frame: u32, priv cur: u32, pub next: u32, pub at: f32, priv dt: f32, pub began: f32, pub warm: u32, priv turns: u32, pub strike: u32, pub struck: f32, priv bolt: V3, priv bolt_to: V3, pub kind: u32, pub seed: f32, pub close: bool, pub flying: bool, pub lamp: bool, pub day_from: V3, pub day_colour: V3, pub gap: Gap, priv gap_still: Gap, pub dry: f32, pub pearl: f32, priv spouts: [Spout; 3], pub still: [[f32; 12]; 3], pub clock: f32, priv tries: u32, pub dusty: f32, pub was: [V3; 4], pub seen: [V3; 4], priv had: bool }
 
 pub fn Weather.new() -> Weather {
-    Weather { on: false, mood: mood_of([0.4, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.5], [0.0, 0.2, 0.0, 0.0]), haze: 1.5, dust: v3(1.0, 1.0, 1.0), wind: v3(9.0, 0.0, 4.0), speed: 3.0, strange: 0.0, volatile: 0.0, start: 0.0, pale: v3(0.0058, 0.0135, 0.0331), frame: 0, cur: 0, next: 2, at: 0.0, dt: 1.6, began: 0.0, warm: 0, turns: 0, strike: 0, struck: 0.0, bolt: v3(0.0, 4.0, 10.0), bolt_to: v3(0.0, 0.0, 10.0), kind: 0, seed: 0.0, close: true, flying: false, spouts: [Spout.none(); 3], still: [[0.0; 12]; 3], clock: 0.0, tries: 0, dusty: -100.0, was: [v3(0.0, 0.0, 0.0); 4], seen: [v3(0.0, 0.0, 0.0); 4], had: false }
+    Weather { on: false, mood: mood_of([0.4, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.5], [0.0, 0.2, 0.0, 0.0]), haze: 1.5, dust: v3(1.0, 1.0, 1.0), wind: v3(9.0, 0.0, 4.0), speed: 3.0, strange: 0.0, volatile: 0.0, start: 0.0, pale: v3(0.0058, 0.0135, 0.0331), frame: 0, cur: 0, next: 2, at: 0.0, dt: 1.6, began: 0.0, warm: 0, turns: 0, strike: 0, struck: 0.0, bolt: v3(0.0, 4.0, 10.0), bolt_to: v3(0.0, 0.0, 10.0), kind: 0, seed: 0.0, close: true, flying: false, lamp: false, day_from: v3(0.0, 1.0, 0.0), day_colour: v3(0.0, 0.0, 0.0), gap: Gap.none(), gap_still: Gap.none(), dry: 0.0, pearl: 1.0, spouts: [Spout.none(); 3], still: [[0.0; 12]; 3], clock: 0.0, tries: 0, dusty: -100.0, was: [v3(0.0, 0.0, 0.0); 4], seen: [v3(0.0, 0.0, 0.0); 4], had: false }
 }
+
+/// An opening in the clouds, all the way up: they are pushed aside, not dried up, so they stand piled round it. at: its middle, in metres. wide: its radius
+/// in metres, 0 for none. twist: how far the clouds at its edge are wound round it, in radians. light: a glow that comes from a line through its middle, as of
+/// a beam. bank: 0 to 1, how much cloud gathers round it where the weather has none, and reach: how far out, in metres. The picture of the sky is some 30 frames behind, so ask for what it should be half a second from now.
+@derive(Copy)
+pub struct Gap { pub at: V3, pub wide: f32, pub twist: f32, pub light: V3, pub bank: f32, pub reach: f32 }
+pub fn Gap.none() -> Gap { Gap { at: v3(0.0, 0.0, 0.0), wide: 0.0, twist: 0.0, light: v3(0.0, 0.0, 0.0), bank: 0.0, reach: 3000.0 } }
 
 /// The weather in one place, every part 0 to 1. cover: heaped cloud (cumulus). storm: towers with anvils (cumulonimbus) and lightning. dust: lifted by the
 /// wind. rain: out of thick cloud. Low sheets: stratus, flat; lumpy, in rolls and cells (stratocumulus); nimbo, thick and dark (nimbostratus). In the middle:
@@ -76,7 +86,7 @@ pub fn Weather.over(w: Weather, x: f32, z: f32, at: f32) -> Mood {
 priv const WARM: u32 = 16
 
 priv const AIR: str = r#"
-struct Air { step: vec4f, more: vec4f, sun: vec4f, light: vec4f, shape: vec4f, flow: vec4f, wind: vec4f, eye: vec4f, dust: vec4f, pale: vec4f, now: vec4f, clock: vec4f, still: array<vec4f, 9>, live: array<vec4f, 9>, bolt: vec4f, bolt_to: vec4f, front: vec4f, mood: array<vec4f, 24>, great: array<vec4f, 2>, river: array<vec4f, 6>, spring: array<vec4f, 24> }
+struct Air { step: vec4f, more: vec4f, sun: vec4f, light: vec4f, shape: vec4f, flow: vec4f, wind: vec4f, eye: vec4f, dust: vec4f, pale: vec4f, now: vec4f, clock: vec4f, still: array<vec4f, 9>, live: array<vec4f, 9>, bolt: vec4f, bolt_to: vec4f, front: vec4f, mood: array<vec4f, 24>, great: array<vec4f, 2>, river: array<vec4f, 6>, spring: array<vec4f, 24>, gap: vec4f, beam: vec4f, bank: vec4f }
 @group(0) @binding(0) var<uniform> u: Air;
 const BOX = vec3f(24.0, 12.0, 24.0);
 fn uvw(p: vec3f) -> vec3f { return vec3f(p.x / BOX.x + 0.5, p.y / BOX.y, p.z / BOX.z + 0.5); }
@@ -125,11 +135,27 @@ priv const CLOUD: str = r#"
 var<private> bent: u32 = 0u;
 fn bent_by(p: vec3f, d: vec2f, long_: f32, wide: f32) { bent = 0u; for (var i = 0u; i < 3u; i++) { let v = VORT[i * 3u]; if (v.w <= 0.0) { continue; } let r = near2(v.xy - p.xz); let t = clamp(dot(r, d) / max(dot(d, d), 1e-6), 0.0, long_); let e = r - d * t; if (dot(e, e) < wide * wide) { bent |= 1u << i; } } }
 fn wound(p: vec3f) -> vec3f { if (bent == 0u) { return p; } var o = p; for (var i = 0; i < 9; i += 3) { let v = VORT[i]; if ((bent & (1u << u32(i / 3))) == 0u) { continue; } let d = near2(p.xz - v.xy); let r2 = dot(d, d); if (r2 > 6.7) { continue; } let r = sqrt(r2); let k = v.w * (1.0 - smoothstep(2.6, 5.0, p.y)); o.y += k * (0.24 * exp(-r2 / 0.20) + 0.14 * exp(-r2 / 1.6)); let e = rot(d, 1.6 * k * exp(-r / 0.8) * (1.0 - smoothstep(2.0, 2.58, r))) - d; o.x += e.x; o.z += e.y; } return o; }
+// where the air that is now at p was before the opening pushed it aside; y below -50 inside the opening. Its edge is ragged
+fn parted(p: vec3f) -> vec3f {
+    if (u.gap.z <= 0.0) { return p; } let d = p.xz - u.gap.xy; let r = length(d); if (r > u.gap.z * 6.0) { return p; }
+    let n = textureSampleLevel(noise, tile, vec3f(d.x, p.y * 0.5, d.y) / 5.0, 0.0).r * 0.7 + textureSampleLevel(noise, tile, vec3f(d.y, p.y, d.x) / 1.7, 0.0).g * 0.3;
+    let edge = u.gap.z * (0.62 + 0.62 * n) * (1.0 - 0.10 * saturate(p.y / 6.0)); if (r <= edge) { return vec3f(p.x, -99.0, p.z); }
+    let far = 1.0 - smoothstep(u.gap.z * 2.5, u.gap.z * 6.0, r); let k = sqrt(max(1.0 - edge * edge / (r * r) * far, 0.0)); let e = rot(d * k, u.gap.w * exp(1.0 - r / edge) * far); return vec3f(u.gap.x + e.x, p.y, u.gap.y + e.y);
+}
+// the bank of cloud that gathers round the opening: a deck with arms wound round the middle. o: where parted() says the air came from
+fn banked(p: vec3f, o: vec3f) -> f32 {
+    if (u.bank.x <= 0.0 || p.y < 1.1 || p.y > 3.0) { return 0.0; } let d = p.xz - u.gap.xy; let r = length(d); if (r > u.bank.y * 1.5) { return 0.0; }
+    let n = textureSampleLevel(noise, tile, vec3f(o.x, p.y * 1.4, o.z) / 5.0, 0.0); let e = o.xz - u.gap.xy; let arms = 0.5 + 0.5 * sin(2.0 * atan2(e.y, e.x) + 4.6 * log(r + 0.2));
+    let out = 1.0 - smoothstep(0.62, 1.0, r / u.bank.y + (0.5 - n.b) * 0.9); let up = smoothstep(1.30, 1.55, p.y + (n.r - 0.5) * 0.4) * (1.0 - smoothstep(1.75, 2.35, p.y - 0.7 * (n.r - 0.5) - 0.25 * arms)); let rim = smoothstep(0.0, 0.5, length(e) / u.gap.z);
+    return u.bank.x * out * up * rim * (0.50 + 0.34 * n.r + 0.16 * arms);
+}
+// the light of the beam on what stands round it: it goes some way into the cloud
+fn beam_on(p: vec3f, hollow: f32) -> vec3f { if (u.gap.z <= 0.0) { return vec3f(0.0); } let r = length(p.xz - u.gap.xy); let edge = u.gap.z; return u.beam.rgb * (0.35 + 0.95 * hollow) * (exp(-max(r - edge, 0.0) * 2.4) + 0.07 * exp(-max(r - edge, 0.0) * 0.5)) / (0.5 + r); }
 WATER4
 fn water_at(p: vec3f) -> f32 { return water4(p).r; }
 var<private> seen_q: vec3f;
 fn body(p: vec3f, e: f32, fine: f32) -> f32 {
-    let drift = vec3f(u.wind.x, u.wind.w, u.wind.z) * u.step.y; var q = p - drift; var q2 = q; var k = 0.0; var arms = 0.0;
+    let drift = vec3f(u.wind.x, u.wind.w, u.wind.z) * u.step.y; var q = p - drift; if (u.gap.z > 0.0) { let o = parted(p); if (o.y > -50.0) { q = o - drift; } } var q2 = q; var k = 0.0; var arms = 0.0;
     // the lobes turn with the vortex, faster near its middle. Two copies take turns, so none is ever wound up too far
     if (bent != 0u && p.y < 5.0) { for (var i = 0; i < 9; i += 3) { let v = VORT[i]; if ((bent & (1u << u32(i / 3))) == 0u) { continue; } let d = near2(p.xz - v.xy); let r2 = dot(d, d); if (r2 > 6.2) { continue; } let r = sqrt(r2); let w = v.w * exp(-r2 / 1.7) * (1.0 - smoothstep(3.0, 5.0, p.y)); let fast = 0.55 * exp(-r / 0.55) + 0.10 * w; let time = VORT[i + 2].w / 9.0;
         let one = rot(d, -fast * (fract(time) - 0.5) * 9.0) - d; let two = rot(d, -fast * (fract(time + 0.5) - 0.5) * 9.0) - d; q += vec3f(one.x, 0.0, one.y); q2 += vec3f(two.x, 0.0, two.y); k = abs(fract(time) * 2.0 - 1.0); arms += w * sin(2.0 * atan2(d.y, d.x) + 4.2 * log(r + 0.10) - VORT[i + 2].w * 0.42); } }
@@ -142,10 +168,10 @@ fn body(p: vec3f, e: f32, fine: f32) -> f32 {
 priv const CLOUD_IN: str = r#"
 @group(0) @binding(1) var wrap: sampler; @group(0) @binding(2) var water: texture_3d<f32>; @group(0) @binding(3) var noise: texture_3d<f32>; @group(0) @binding(4) var tile: sampler;
 "#
-priv const WATER_ONE: str = "fn water4(p: vec3f) -> vec4f { return textureSampleLevel(water, wrap, uvw(wound(p)), 0.0); }"
+priv const WATER_ONE: str = "fn water4(p: vec3f) -> vec4f { let o = parted(wound(p)); if (o.y < -50.0) { return vec4f(0.0); } var w = textureSampleLevel(water, wrap, uvw(o), 0.0); if (u.bank.x > 0.0) { w.r = max(w.r, banked(p, o)); } return w; }"
 priv const DEEP_ONE: str = "fn deep_at(p: vec3f) -> vec2f { return textureSampleLevel(depth_, wrap, uvw(p), 0.0).xy; }\n"
 /// Between one turn and the next, so that a camera inside a cloud sees it flow and not jump.
-priv const WATER_TWO: str = "fn water4(p: vec3f) -> vec4f { let q = uvw(wound(p)); return mix(textureSampleLevel(water, wrap, q, 0.0), textureSampleLevel(water2, wrap, q, 0.0), u.now.z); }"
+priv const WATER_TWO: str = "fn water4(p: vec3f) -> vec4f { let o = parted(wound(p)); if (o.y < -50.0) { return vec4f(0.0); } let q = uvw(o); var w = mix(textureSampleLevel(water, wrap, q, 0.0), textureSampleLevel(water2, wrap, q, 0.0), u.now.z); if (u.bank.x > 0.0) { w.r = max(w.r, banked(p, o)); } return w; }"
 priv const DEEP_TWO: str = "fn deep_at(p: vec3f) -> vec2f { let q = uvw(p); return mix(textureSampleLevel(depth_, wrap, q, 0.0).xy, textureSampleLevel(depth2, wrap, q, 0.0).xy, u.clock.z); }\n"
 
 priv const NOISE_PARTS: str = r#"
@@ -345,7 +371,7 @@ fn behind(i: Out) -> vec4f {
     }
     let off = acos(min(dot(d, F.sun.xyz), 1.0));
     let lamps = (1.0 - step(0.5, F.low.w)) * select(vec4f(0.4, 0.3, 0.2, 0.1), smoothstep(vec4f(0.0), vec4f(0.08), vec4f(F.clouds.y) - vec4f(0.0, 0.13, 0.27, 0.40)) * 0.45, F.clouds.w > 1.5); let flash = (dot(textureSampleLevel(flash_, edge_, uv, 0.0), lamps) * 9.0 + bolt(d) * mix(0.25, 1.0, c.a) * 14.0) * F.flash.w * vec3f(0.72, 0.80, 1.0);
-    return vec4f((c.rgb + flash + F.light.rgb * c.a * 30.0 * (1.0 - smoothstep(0.0042, 0.0056, off)) * step(0.0, d.y)) * F.light.w, 1.0);
+    return vec4f((c.rgb + flash + F.light.rgb * (1.0 - F.high.w) * c.a * 30.0 * (1.0 - smoothstep(0.0042, 0.0056, off)) * step(0.0, d.y)) * F.light.w, 1.0);
 }
 "#
 
@@ -372,7 +398,7 @@ fn air(d: vec3f) -> vec3f { return open_seen(d) * F.light.w; }
 fn open_from(n: vec3f) -> vec3f { let d = vec4f(n * 0.6667, 1.0); return max(vec3f(dot(open_sum[0], d), dot(open_sum[1], d), dot(open_sum[2], d)), vec3f(0.0)); }
 fn open_shine(d: vec3f, r: f32) -> vec3f { return mix(mix(open_from(vec3f(0.0, -1.0, 0.0)), open_seen(d), smoothstep(-0.03 - 0.3 * r, 0.03 + 0.3 * r, d.y)), open_from(d), smoothstep(0.1, 0.8, r)); }
 fn open_round() -> mat3x4f { return mat3x4f(open_sum[0], open_sum[1], open_sum[2]); }
-fn cloud_shade(p: vec3f) -> f32 { let q = p * 0.001; let at = q.xz + F.sun.xz / max(F.sun.y, 0.1) * (0.72 - q.y); return textureSampleLevel(cloud_map, cloud_tile, at / 24.0 + 0.5, 0.0).x; }
+fn cloud_shade(p: vec3f) -> f32 { let q = p * 0.001; let at = q.xz + F.sun.xz / max(F.sun.y, 0.1) * (0.72 - q.y); return max(textureSampleLevel(cloud_map, cloud_tile, at / 24.0 + 0.5, 0.0).x, F.high.w); }
 // haze thins out with height
 fn open_air(far: f32, p: vec3f) -> f32 { let y0 = F.eye.y / 900.0; let y1 = p.y / 900.0; let k = select((exp(-y0) - exp(-y1)) / (y1 - y0), exp(-y0), abs(y1 - y0) < 0.001); return exp(-far * F.sky.w * k); }
 // a flash lights everything that faces it
@@ -459,22 +485,25 @@ pub fn Scene.weather_step(mut s: Scene, pipe: u32, group: u32, buffer: u32, volu
     let live = [[0.0f32; 12]; 3]
     for i in 0u64..3 { live[i] = w.spouts[i].numbers(s.time) }
     // a picture of the sky takes a whole turn, so it is made from one instant
-    if w.frame == 0 || warming { w.still = live }
+    if w.frame == 0 || warming {
+        w.still = live
+        w.gap_still = w.gap
+    }
     // dust or rain near enough to be drawn close by
     if w.near_weather(eye) { w.dusty = s.time }
     let first = w.warm == 0
     let from = at.d
     put4(mut data, mut at, v3(w.dt, w.at, if w.frame >= 2 { (w.frame - 2).to_f32() * 16.0 } else { 0.0 }), (w.frame * (DOME / TURN)).to_f32())
     put4(mut data, mut at, v3(w.strange, w.mood.cover, if w.warm <= WARM { 1.0 } else { 0.06 }), w.frame.to_f32() / TURN.to_f32())
-    put4(mut data, mut at, s.sun.from, 0.0)
+    put4(mut data, mut at, if w.lamp { w.day_from } else { s.sun.from }, 0.0)
     let here = w.over(s.camera.eye.x * 0.001, s.camera.eye.z * 0.001, w.at)
-    put4(mut data, mut at, s.sun.colour, w.haze * (1.0 + 1.0 * here.dust + 0.5 * here.rain))
+    put4(mut data, mut at, if w.lamp { w.day_colour } else { s.sun.colour }, w.haze * (1.0 + 1.0 * here.dust + 0.5 * here.rain))
     put4(mut data, mut at, v3(0.60, 0.20, 16.0), 0.0)
     put4(mut data, mut at, v3(0.0052, 0.00045, 0.035), 0.0050)
     put4(mut data, mut at, w.wind.mul(0.001), 0.006)
     put4(mut data, mut at, s.camera.eye.mul(0.001), 0.0)
     put4(mut data, mut at, w.dust, 0.0)
-    put4(mut data, mut at, w.pale, 0.0)
+    put4(mut data, mut at, w.pale, w.pearl)
     let part = w.frame.to_f32() / TURN.to_f32()
     put4(mut data, mut at, v3(if w.flying { 1.0 } else { 0.0 }, if w.close { 1.0 } else { 0.0 }, if warming { 0.0 } else { part }), w.at + (if warming { 0.0 } else { w.dt * part }))
     put4(mut data, mut at, v3(s.time, (s.shots % 64).to_f32(), if warming { 0.0 } else { std.f32.clamp((w.frame.to_f32() - 9.0) / 7.0, 0.0, 1.0) }), 0.0)
@@ -504,6 +533,10 @@ pub fn Scene.weather_step(mut s: Scene, pipe: u32, group: u32, buffer: u32, volu
         let on = std.f32.clamp(w.over(c.x, c.z, w.at).cover * 30.0 + 5.0 - ((i * 7) % SPRINGS).to_f32(), 0.0, 1.0)
         put4(mut data, mut at, v3(c.x, c.z, c.y), on * pulse)
     }
+    let g = w.gap_still
+    put4(mut data, mut at, v3(g.at.x * 0.001, g.at.z * 0.001, g.wide * 0.001), g.twist)
+    put4(mut data, mut at, g.light, 0.0)
+    put4(mut data, mut at, v3(g.bank, g.reach * 0.001, 0.0), 0.0)
     op(mut cmd, mut at, [1, buffer, 0, from.to_u32(), (at.d - from).to_u32()])
     if w.close {
         // where the camera was a frame ago
