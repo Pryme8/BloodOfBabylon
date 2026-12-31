@@ -7,8 +7,9 @@ namespace bob
 @derive(Copy)
 priv struct DarkSide { light: u32, drawn: u64 }
 /// What of the shadows stays from frame to frame. epoch: grows when a crowd at rest changes. next: which light comes first when not all could be drawn.
-priv struct Dark { sides: Vec<DarkSide>, epoch: u64, next: u64, picks: Vec<Vec<u64>> }
-pub fn Dark.new() -> Dark { Dark { sides: [], epoch: 1, next: 0, picks: [] } }
+/// The rest is room to work in, kept so that a frame allocates none of it.
+priv struct Dark { sides: Vec<DarkSide>, epoch: u64, next: u64, picks: Vec<Vec<u64>>, views: Vec<DarkView>, now: Vec<u64>, fours: Vec<[simd<f32, 4>; 4]>, chosen: Vec<[u64; 3]> }
+pub fn Dark.new() -> Dark { Dark { sides: [], epoch: 1, next: 0, picks: [], views: [], now: [], fours: [], chosen: [] } }
 
 /// Pixels across a layer, and copies that all layers drawn in one frame may hold together.
 priv const DARK_WIDE: u32 = 512
@@ -140,8 +141,14 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
     if lights.len() == 0 { return }
     let sides: Vec<DarkSide> = std.mem.take(mut s.lights.dark.sides)
     let picks = std.mem.take(mut s.lights.dark.picks)
-    let views: Vec<DarkView> = []
-    let now: Vec<u64> = []
+    let views = std.mem.take(mut s.lights.dark.views)
+    let now = std.mem.take(mut s.lights.dark.now)
+    let fours = std.mem.take(mut s.lights.dark.fours)
+    let chosen = std.mem.take(mut s.lights.dark.chosen)
+    views.clear()
+    now.clear()
+    fours.clear()
+    chosen.clear()
     for i in 0..sides.len() {
         picks[i].clear()
         views.push(DarkView { ahead: v3(0.0, 0.0, 1.0), right: v3(1.0, 0.0, 0.0), up: v3(0.0, 1.0, 0.0), half: 1.0 })
@@ -158,7 +165,6 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
         }
     }
     // the balls the lights fill, four side by side; what is left over lies where nothing is
-    let fours: Vec<[simd<f32, 4>; 4]> = []
     for g in 0..(lights.len() + 3) / 4 {
         let x: [f32; 4] = [1.0e15; 4]
         let y: [f32; 4] = [0.0; 4]
@@ -235,7 +241,6 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
     // things at rest are looked through only for lights that have a layer to draw
     let start = s.lights.dark.next % lights.len()
     s.lights.dark.next = 0
-    let chosen: Vec<[u64; 3]> = []
     let total: u64 = 0
     let words = at.c
     for n in 0..lights.len() {
@@ -326,6 +331,10 @@ pub fn Scene.dark_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cu
     }
     s.lights.dark.sides = move sides
     s.lights.dark.picks = move picks
+    s.lights.dark.views = move views
+    s.lights.dark.now = move now
+    s.lights.dark.fours = move fours
+    s.lights.dark.chosen = move chosen
 }
 @inline
 priv fn reaches(f: [simd<f32, 4>; 4], q: Inst, r: f32) -> bool {
