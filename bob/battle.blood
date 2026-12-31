@@ -8,11 +8,11 @@ namespace bob
 /// colour, strength: of the bolt. long, thick: the bolt. flash: size at the muzzle. flash_reach: how far that light goes. blast: size where it lands.
 /// sparks: how many there at most. smoke: how long it hangs, or 0. light_reach: how far the blast's light goes. wobble: how unsteadily it flies.
 /// trail: how long what it leaves in the air hangs, or 0. beam: above 0, a line that is there at once, for so long. heat: 0 the fire keeps the bolt's
-/// colour, 1 it burns orange, below 0 nothing burns and what hangs in the air has the colour of the bolt: dust, spray (give those strength 0). speed: metres a second. arc: how high the middle of the path rises, as a share of its length.
+/// colour, 1 it burns orange, below 0 nothing burns and what hangs in the air has the colour of the bolt: dust, spray (strength 0 leaves out the flash as well). speed: metres a second. arc: how high the middle of the path rises, as a share of its length.
 @derive(Copy)
 pub struct Weapon { colour: V3, strength: f32, long: f32, thick: f32, flash: f32, flash_reach: f32, blast: f32, sparks: f32, smoke: f32, light_reach: f32, wobble: f32, trail: f32, beam: f32, heat: f32, speed: f32, arc: f32 }
 
-/// on: choose before start(); it also turns on glare round everything bright. weapons: up to 16, see Scene.weapon. reach: half the width of the fine
+/// on: choose before start(); it also turns on glare round everything bright. weapons: up to 32, see Scene.weapon. reach: half the width of the fine
 /// light map; the wide one is eight times that. room: how many small shots are remembered, a multiple of 64; big ones have a sixteenth of that for
 /// themselves, so a burst of rifles never pushes out a shell. glare: how strongly bright things bleed. wind: metres a second, used when there is no weather.
 /// fired: shots so far.
@@ -55,7 +55,7 @@ pub fn Weapon.plasma() -> Weapon { Weapon { colour: v3(0.10, 0.42, 1.0), strengt
 pub fn Weapon.lance() -> Weapon { Weapon { colour: v3(1.0, 0.12, 0.03), strength: 20.0, long: 0.0, thick: 0.34, flash: 4.5, flash_reach: 42.0, blast: 6.0, sparks: 40.0, smoke: 6.0, light_reach: 46.0, wobble: 0.0, trail: 0.0, beam: 0.55, heat: 0.8, speed: 0.0, arc: 0.0 } }
 pub fn Weapon.rocket() -> Weapon { Weapon { colour: v3(1.0, 0.40, 0.09), strength: 11.0, long: 2.2, thick: 0.13, flash: 1.0, flash_reach: 6.5, blast: 2.7, sparks: 22.0, smoke: 4.0, light_reach: 20.0, wobble: 1.5, trail: 2.4, beam: 0.0, heat: 1.0, speed: 95.0, arc: 0.05 } }
 
-const WEAPONS: u64 = 16
+const WEAPONS: u64 = 32
 /// Bytes of the numbers every program of this file reads: wind, size, two maps, then the weapons.
 const WAR_BYTES: u64 = 64 + 64 * WEAPONS
 const LAMP_MAP: u32 = 1024
@@ -64,7 +64,7 @@ const GLARE_LEVELS: u64 = 6
 
 priv fn Battle.big_room(b: Battle) -> u64 { (b.room / 16).to_u64() }
 
-/// Adds a weapon and returns its number for shoot(). At most 16.
+/// Adds a weapon and returns its number for shoot(). At most 32.
 pub fn Scene.weapon(mut s: Scene, w: Weapon) -> u64 requires s.battle.weapons.len() < WEAPONS {
     s.battle.weapons.push(w)
     s.battle.weapons.len() - 1
@@ -265,7 +265,7 @@ priv fn battle_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, c
 const WAR: str = r#"
 struct Kind { colour: vec4f, bolt: vec4f, hit: vec4f, more: vec4f }
 // wind and glare. size.x: pixels for one metre at one metre. map: corner, width, one over width, for the fine and the wide square
-struct War { wind: vec4f, size: vec4f, map: array<vec4f, 2>, kinds: array<Kind, 16> }
+struct War { wind: vec4f, size: vec4f, map: array<vec4f, 2>, kinds: array<Kind, 32> }
 @group(0) @binding(20) var<uniform> U: War;
 struct Streak { a: vec4f, b: vec4f, c: vec4f }
 struct Puff { a: vec4f, b: vec4f, c: vec4f }
@@ -339,8 +339,8 @@ fn way(s: Shot, k: Kind, t: f32) -> vec3f {
     // where it lands
     let hit = age - select(fly, 0.05, beam > 0.0); if (hit < 0.0) { return; }
     let at = s.b.xyz; let size = k.hit.x * big; let heat = k.more.w;
-    if (hit < 0.10 + 0.05 * size) { let f = 1.0 - hit / (0.10 + 0.05 * size); let px = pixels(at, size); flare(at, max(size * 0.75, 1.1 * size * 0.75 / max(px, 0.05)), 0.0, seed + 0.5, mix(col, vec3f(1.0, 0.7, 0.35), heat), f * f * min(k.colour.w, 9.0) * 0.30 * min(1.0, px * px + 0.1)); }
-    let lt = 0.12 + 0.22 * size; if (hit < lt) { let f = 1.0 - hit / lt; lamp(at + vec3f(0.0, size * 0.3, 0.0), at, k.hit.w * big, mix(col, vec3f(1.0, 0.45, 0.14), heat) * f * f * k.colour.w * (0.05 + 0.024 * size)); }
+    if (hit < 0.10 + 0.05 * size) { let f = 1.0 - hit / (0.10 + 0.05 * size); let px = pixels(at, size); flare(at, max(size * 0.75, 1.1 * size * 0.75 / max(px, 0.05)), 0.0, seed + 0.5, mix(col, vec3f(1.0, 0.7, 0.35), max(heat, 0.0)), f * f * min(k.colour.w, 9.0) * 0.30 * min(1.0, px * px + 0.1)); }
+    let lt = 0.12 + 0.22 * size; if (hit < lt) { let f = 1.0 - hit / lt; lamp(at + vec3f(0.0, size * 0.3, 0.0), at, k.hit.w * big, mix(col, vec3f(1.0, 0.45, 0.14), max(heat, 0.0)) * f * f * k.colour.w * (0.05 + 0.024 * size)); }
     let near = pixels(at, 1.0); let ns = u32(k.hit.y * clamp(near * 0.35 * sqrt(size), 0.0, 1.0)); let st = 0.35 + 0.30 * sqrt(size);
     if (hit < st) { for (var i = 0u; i < ns; i++) { let q = seed * 91.0 + f32(i); var v = hash3(q); v.y = abs(v.y) * 1.3 + 0.2; v = (v - dir * 0.35) * (3.0 + 4.5 * sqrt(size)) * (0.4 + hash1(q + 5.0)); let g = vec3f(0.0, -9.8, 0.0); let p = at + v * hit + g * hit * hit * 0.5; let u = v + g * hit; streak(p - u * 0.034, p, 0.010 + 0.0035 * size, 0.0, mix(col, vec3f(1.0, 0.55, 0.18), max(heat, 0.5)), (1.0 - hit / st) * 14.0); } }
     if (size > 0.5 && heat >= 0.0) {
