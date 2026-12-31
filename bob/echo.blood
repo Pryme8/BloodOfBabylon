@@ -6,6 +6,10 @@ namespace bob
 pub struct Echo { pub smooth: f32, pub reach: f32, priv view: Mat4, priv seen: bool }
 pub fn Echo.new() -> Echo { Echo { smooth: 0.0, reach: 40.0, view: perspective(1.0, 1.0, 1.0, 2.0), seen: false } }
 
+/// Is the picture kept, for floors that mirror or for glass that bends what is behind it?
+pub fn Scene.keeps(s: Scene) -> bool { s.echo.smooth > 0.0 || s.bends }
+/// Does this material show what is behind it bent?
+pub fn Scene.shows(s: Scene, material: u64) -> bool { s.bends && s.sheer[material].how == .Glass && s.materials[material].wgsl.contains("var<private> through:") }
 /// Its picture, buffer, program and group come after all others.
 pub fn Scene.echo_base(s: Scene) -> Start {
     let b = s.word_base()
@@ -20,7 +24,12 @@ pub fn Scene.echo_step(mut s: Scene, view: Mat4, mut cmd: [u32], mut data: [f32]
     s.echo.view = view
     s.echo.seen = true
 }
-/// Keeps this frame's picture for the next one, with how far off everything is, half as wide and tall.
+/// A view that keeps a picture of its own has none from before.
+pub fn Scene.echo_none(s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    op(mut cmd, mut at, [1, s.echo_base().buffer, 64, at.d.to_u32(), 4])
+    for _ in 0u64..4 { put(mut data, mut at, 0.0) }
+}
+/// Keeps this frame's picture, with how far off everything is: half as wide and tall, or whole where glass is to show it.
 pub fn Scene.echo_keep(s: Scene, mut cmd: [u32], mut at: Cursor) {
     let b = s.echo_base()
     op(mut cmd, mut at, [16, 0, 0, 1, b.screen, 0, 0, 0, 3, b.pipe, 4, 0, b.group, 9, 3, 7])
@@ -31,9 +40,9 @@ pub fn Echo.heard(e: Echo, lit: str) -> str {
     o = std.text.replace(o, "cf * open_shine(cb, cr) * k.open_ * round_tint(about, cb)", "cf * echoed(i.p, s.n, cb, cr, i.clip.xy, open_shine(cb, cr) * k.open_ * round_tint(about, cb))")
     "const SMOOTH = ${e.smooth}; const REACH = ${e.reach};\n$ECHOED$o"
 }
+pub const BEHELD: str = "@group(0) @binding(30) var before_: texture_2d<f32>;\n"
 priv const ECHOED: str = r#"
 struct Before { view: mat4x4f, seen: vec4f }
-@group(0) @binding(30) var before_: texture_2d<f32>;
 @group(0) @binding(31) var<uniform> B: Before;
 fn echoed(p: vec3f, n: vec3f, d: vec3f, r: f32, at: vec2f, sky: vec3f) -> vec3f {
     if (r >= SMOOTH || B.seen.x == 0.0) { return sky; }
@@ -62,5 +71,34 @@ fn echoed(p: vec3f, n: vec3f, d: vec3f, r: f32, at: vec2f, sky: vec3f) -> vec3f 
 priv const KEEP: str = r#"
 @group(0) @binding(2) var seen: texture_2d<f32>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
-@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f { let p = vec2i(at.xy) * 2; return vec4f(textureLoad(seen, clamp(p, vec2i(0), vec2i(textureDimensions(seen)) - 1), 0).rgb, ahead_at(p)); }
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f { let p = vec2i(at.xy) * SHARE; return vec4f(textureLoad(seen, clamp(p, vec2i(0), vec2i(textureDimensions(seen)) - 1), 0).rgb, ahead_at(p)); }
+"#
+
+/// Glass that shows what is behind it bent, smeared and coloured by how thick it is, for materials that say so in `through` and `murk`.
+pub fn bent(lit: str) -> str {
+    let a = lit.find("hides = 1.0 - (1.0 - some)") ?? 0
+    if a == 0 { return lit.clone() }
+    let b = a + (lit[a..lit.len()].find("vec3f(0.0));") ?? 0)
+    if b == a { return lit.clone() }
+    let o = "$BEHIND${lit[0..a]}hides = 1.0; let clear_ = through.x; let past = behind_(i.p, n, e, r, length(dpdx(i.p)) / max(length(dpdx(i.lp)), 1e-9), i.clip); return Lit((air(-e) + lamps_haze(i.p)) * (1.0 - clear) * (1.0 - clear_) + c * F.light.w * clear + past * k.colour * (1.0 - k.metal) * (1.0 - fr) * clear_, ${lit[b..lit.len()]}"
+    // where light does not go through it is a solid thing
+    o = std.text.replace(o, "(1.0 - k.metal) * some;", "(1.0 - k.metal) * (1.0 - through.x);")
+    std.text.replace(o, "+ k.glow * some +", "+ k.glow +")
+}
+priv const BEHIND: str = r#"
+fn behind_one(p: vec3f, n: vec3f, e: vec3f, bend: f32, long: f32, r: f32, own: vec4f) -> vec3f {
+    let size = vec2f(textureDimensions(before_)); var uv = own.xy / size; let w = own.w; let d = refract(-e, n, 1.0 / bend);
+    if (long > 0.0) { let q = F.view * vec4f(p + d * long, 1.0); if (q.w > 0.01) { uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5; } }
+    // what stands before the glass is not seen through it
+    let at = clamp(uv, vec2f(0.0), vec2f(1.0)) * size; let last = vec2i(size) - 1; if (textureLoad(before_, min(vec2i(at), last), 0).a < w - 0.02) { return textureLoad(before_, min(vec2i(own.xy), last), 0).rgb; }
+    let f = fract(at - 0.5); let o = vec2i(floor(at - 0.5)); let wide = r * r * size.y * 0.09 * min(1.0, 2.0 / w + long); if (wide < 0.7) {
+        let a = mix(textureLoad(before_, clamp(o, vec2i(0), last), 0).rgb, textureLoad(before_, clamp(o + vec2i(1, 0), vec2i(0), last), 0).rgb, f.x); let b = mix(textureLoad(before_, clamp(o + vec2i(0, 1), vec2i(0), last), 0).rgb, textureLoad(before_, clamp(o + vec2i(1, 1), vec2i(0), last), 0).rgb, f.x); return mix(a, b, f.y); }
+    var sum = vec3f(0.0); let turn = fract(52.9829189 * fract(dot(floor(own.xy), vec2f(0.06711056, 0.00583715)))) * 6.2831853;
+    for (var k = 0; k < 12; k++) { let g = turn + f32(k) * 2.39996; let q = at + vec2f(cos(g), sin(g)) * wide * sqrt((f32(k) + 0.5) / 12.0); sum += min(textureLoad(before_, clamp(vec2i(q), vec2i(0), last), 0).rgb, vec3f(12.0)); } return sum / 12.0;
+}
+fn behind_(p: vec3f, n: vec3f, e: vec3f, r: f32, size: f32, clip: vec4f) -> vec3f {
+    let own = vec4f(clip.xyz, 1.0 / clip.w); let long = through.z * size; var c: vec3f;
+    if (through.w > 0.0) { let g = (through.y - 1.0) * 0.025 * through.w; c = vec3f(behind_one(p, n, e, through.y - g, long, r, own).r, behind_one(p, n, e, through.y, long, r, own).g, behind_one(p, n, e, through.y + g, long, r, own).b); } else { c = behind_one(p, n, e, through.y, long, r, own); }
+    if (murk.w > 0.0) { c *= pow(max(murk.rgb, vec3f(1e-3)), vec3f(through.z / murk.w)); } return c;
+}
 "#

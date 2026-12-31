@@ -6,6 +6,18 @@ test "what does not ask for reflections of the picture has none of it in its sha
         s.echo.smooth = smooth
         let k = s.thing_of_test()
         let text = s.start().to_str() ?? ""
-        assert text.contains("fn echoed(") == (smooth > 0.0) && text.contains("\"echo\":true") == (smooth > 0.0) && k == 0
+        assert text.contains("fn echoed(") == (smooth > 0.0) && text.contains("\"echo\":4") == (smooth > 0.0) && k == 0
     }
+}
+
+test "glass is given what is behind it only where the scene asks for that" {
+    let lit = "fn a() -> vec3f { return min(vec3f(1.0), vec3f(0.0));\n}\nlet body = k.colour * (1.0 - k.metal) * some; hides = 1.0 - (1.0 - some) * 0.5; return Lit(c, vec3f(0.0));\n}"
+    let o = bent(lit)
+    assert o.contains("past * k.colour") && o.contains("* (1.0 - through.x);") && !o.contains("(1.0 - some) * 0.5")
+    assert o.ends_with("clear_, vec3f(0.0));\n}")
+    let s = Scene.new()
+    let _ = s.thing_of_test()
+    assert !(s.start().to_str() ?? "").contains("\"bends\":true")
+    s.bends = true
+    assert !s.shows(0) && (s.start().to_str() ?? "").contains("\"bends\":true")
 }

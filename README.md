@@ -200,7 +200,7 @@ let (monitor, picture) = scene.view("cellar", 512, 512, camera, 2)       // befo
 m.screen(0, picture, 1.0)
 scene.views[monitor].camera = other
 ```
-A view is a whole frame of its own, so it costs one: leave `on` false while nobody sees it. It has no weather in the air, no fire and no text on the glass.
+A view is drawn at the size of its own picture, so a small one costs little, and one that looks at the ground near the main camera takes the sun's shadows over from there; leave `on` false while nobody sees it. It has no weather in the air, no fire and no text on the glass.
 
 ## Characters
 
@@ -275,7 +275,11 @@ scene.words.set_fill(bar, health)
 
 **Cost:** panels, icons and letters are one draw together. 100 figures that move, each with a backing, a skull, a name and a bar: 0.1 ms in Blood, 0.1 to send; 1,000: 1.5 and 0.4; 0.07 on the graphics card. See `?lights=gui&n=100`.
 
-**Limits:** nothing is clipped, so no lists that scroll; the pointer finds labels in the world even behind things; what is typed has a caret only if you write one.
+**Lists that scroll:** a panel with `clip: true` shows what has joined it only inside of itself, and with `long` higher than the panel the wheel or a drag moves that. `words.set_scroll` does it from code. A row that was dragged along is not clicked.
+
+**On top:** what is on the screen lies over labels of the world, and the pointer finds no label that stands behind a thing, unless it is drawn `through`. On a picture taller than wide, points are counted along its width, so text fits a phone held upright.
+
+**Limits:** a clip is a rectangle, and a list within a list is cut by the inner one only; what is typed has a caret only if you write one.
 
 ## The finished picture, and cameras
 
@@ -308,6 +312,12 @@ graphics card, 0.8 ms in Blood (`demo/index.html?glass=yard&n=10000`).
 
 **Limits:** glass throws no shadow, gives no bounced light and does not bend what is behind it. Copies are sorted by their middles, not triangle by triangle. When crowds lie so mixed that they
 would take more than 600 draws, the nearest keep their exact order and the rest are sorted in slices. Under a sky one flies in, glass takes the haze of what is behind it.
+
+### Glass that bends
+
+`scene.bends = true` before start() lets glass from a model show what is behind it as that glass would: bent by how thick it is and by its kind, smeared where it is rough, coloured by how far light goes in it, and split into colours if the file asks for that (transmission, volume, ior and dispersion in glTF). Left off, such glass is plainly see-through and costs no more than any other. See `?model=...&more=4096`.
+
+**Limits:** it shows what is on the picture, so nothing from beyond its rim, and no other glass; and glass is not seen in polished floors while this is on.
 
 ## Wet streets and polished floors
 `scene.echo.smooth = 0.35` before `start()`: surfaces smoother than that mirror what stands on them, as the picture of the frame before showed it. About 0.1 ms on the graphics card at 1280×720 with a floor that fills half the picture; nothing when it is off. See `?model=your.glb&more=2048`.
@@ -395,6 +405,22 @@ let hit = land.meets(from, way, 500.0)                          // how far a lin
 - **What you stand on is what you see.** `at` gives the height of the very triangles the finest tiles draw.
 - **Each tile knows how wrong its coarse version is** and swaps when that would show, like everything else with levels. Its edges hang down a little, so no gap opens between neighbours.
 - A `Block` still lands on height 0: take the ground's height off before `step` and put it back after.
+
+## Finding the way
+
+```blood
+let ways = bob.Paths.from_land(land, 0.0, 0.0, 100.0, 100.0, walls, bob.Stride.new())     // or Paths.new(points, order, stride) from any triangles
+let found = ways.path(from, to, mut corners)                    // one walker: the corners it goes by
+ways.flow(goal, mut flow)                                       // many with one goal: every place knows the way there
+let i = herd.add(ways, at, 0.28, 3.0)
+herd.follow(i, 0)                                               // or herd.go(mut ways, i, to) for a goal of its own
+herd.step(mut ways, flows, dt)                                  // read herd.at, herd.speed, herd.arrived
+ways.block(bob.Area.rect(29.0, 12.0, 31.0, 18.0))               // a gate shuts; ways.free opens it. Then flow again
+```
+
+It finds the ground a walker can stand on by height, step and slope, floors above each other included, and searches its cells in clusters first. Walkers keep out of each other's way and out of walls. See `?lights=walk&n=1000`; a click sends all of them.
+
+**Limits:** paths are short but not always the shortest; no walker wider than the `Stride` it was built with; a walker shut in by a block goes to the nearest open place, which may be on the other side; no jumps or ladders.
 
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the

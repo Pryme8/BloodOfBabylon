@@ -94,9 +94,10 @@ pub enum Way { Right, Up, Round }
 /// A panel: a backing, a button, an icon, a bar of health, all in one. wide, tall, round: how large, and how round its corners are, in points or metres. The label's
 /// colour and cover are its own; with an icon they tint that: white leaves it as it is.
 /// icon: which picture, from Words.icon. slice: so many dots of the picture's rim keep their size while the rest stretches, for frames; thick: how wide the rim
-/// then is, 0 for a point a dot. fill: how much of it is there, 0 to 1; the rest is `empty`, times the icon if there is one.
+/// then is, 0 for a point a dot. clip: what belongs to it, see join, is seen only inside of it. long: how tall all of that is; if taller than the panel, the wheel and
+/// a drag move it, `scroll` says how far. fill: how much of it is there, 0 to 1; the rest is `empty`, times the icon if there is one.
 @derive(Copy)
-pub struct Panel { pub wide: f32, pub tall: f32, pub round: f32 = 0.0, pub icon: Option<u32> = Option<u32>.None, pub slice: f32 = 0.0, pub thick: f32 = 0.0, pub fill: f32 = 1.0, pub way: Way = Way.Right, pub empty: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub empty_cover: f32 = 0.6 }
+pub struct Panel { pub wide: f32, pub tall: f32, pub round: f32 = 0.0, pub icon: Option<u32> = Option<u32>.None, pub slice: f32 = 0.0, pub thick: f32 = 0.0, pub fill: f32 = 1.0, pub way: Way = Way.Right, pub empty: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub empty_cover: f32 = 0.6, pub clip: bool = false, pub long: f32 = 0.0, pub scroll: f32 = 0.0 }
 
 /// How a label stands. Screen: at a place of the picture. Over: at a place in the world, always as large on the screen. Facing: in the world, turned to the camera.
 /// Upright: the same, but it only turns round and never leans. Sign: in the world, turned as `turn` says.
@@ -111,8 +112,8 @@ pub enum Stance { Screen, Over, Facing, Upright, Sign }
 /// side too. drop: 0 its top, 1 its bottom. wide: lines break so as to be no longer; 0 for never. line: from line to line, in heights of the font.
 /// colour: 0 to 1 as the screen shows it for what is drawn `through`; else as light, like everything in the world. cover: 0 not there, 1 solid.
 /// edge: an outline that wide, in heights of the font, up to a seventh. soft: how much of it fades, 0 to 1: a glow, or a shadow. font: which of those asked for.
-/// layer: higher ones lie over lower ones, -2000 to 2000; within a group, see join, it counts from the one that leads. Else nearer ones lie over farther ones, and
-/// later ones over earlier ones. shown: false for not now. live: the pointer finds it, see Scene.point.
+/// layer: higher ones lie over lower ones, -2000 to 2000; within a group, see join, it counts from the one that leads. Else those on the screen lie over those in the
+/// world, nearer ones over farther ones, and later ones over earlier ones. shown: false for not now. live: the pointer finds it, see Scene.point.
 pub struct Text {
     pub stance: Stance, pub at: V3, pub size: f32, pub turn: Turn = Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, pub off: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub through: bool = false, pub reach: f32 = 0.0, pub font: u32 = 0, pub bold: bool = false, pub slant: bool = false
     pub dx: f32 = 0.0, pub dy: f32 = 0.0, pub side: f32 = 0.5, pub drop: f32 = 0.5, pub wide: f32 = 0.0, pub line: f32 = 1.2, pub colour: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, pub cover: f32 = 1.0
@@ -142,13 +143,13 @@ priv struct Row { to: u64, wide: f32 }
 priv struct Tone { style: Style, edge: f32, size: f32, more: V3 }
 /// Where a label stands once those it belongs to are asked.
 @derive(Copy)
-priv struct Footing { place: V3, turn: Turn, stance: Stance, through: bool, shown: bool, reach: f32, cover: f32, dx: f32, dy: f32 }
+priv struct Footing { place: V3, turn: Turn, stance: Stance, through: bool, shown: bool, reach: f32, cover: f32, dx: f32, dy: f32, clipped: bool, clip: [f32; 4] }
 /// What a label goes along with: a copy of a kind and maybe one of its bones, or a copy in a crowd.
 @derive(Copy, Eq)
 priv enum Leash { None, Copy, Bone, Crowd }
 /// text: what it says. pane: how wide, tall and round, if it is one. marks: its letters laid out, x, y, which, and which of `tones`. first: where its tones begin in
 /// `blocks`, or NONE. lead: which label it belongs to, or NONE; crew: which belong to it. place: where it is this frame, if it follows something. stale: 1 its numbers changed, 2 how it is laid out.
-priv struct Label { like: Text, text: str, pane: Panel, marks: Vec<[f32; 4]>, tones: Vec<Tone>, first: u32, place: V3, stale: u32, on: bool, turn: u32, leash: Leash, kind: u64, copy: u64, bone: u64, there: bool, long: f32, tall: f32, lead: u32, crew: Vec<u32> }
+priv struct Label { like: Text, text: str, pane: Panel, marks: Vec<[f32; 4]>, tones: Vec<Tone>, first: u32, place: V3, stale: u32, on: bool, turn: u32, leash: Leash, kind: u64, copy: u64, bone: u64, there: bool, long: f32, tall: f32, lead: u32, crew: Vec<u32>, clipped: bool }
 
 /// letters, tones: how much there is room for, choose before start(). An outlined letter counts twice; a label takes one tone, and one more for every change of
 /// style in it, a panel two. lost: letters there is no room for. sorted: nearer labels in the world lie over farther ones, which is looked at when the camera moves.
@@ -180,7 +181,7 @@ pub fn Words.add_panel(mut w: Words, move like: Text, pane: Panel) -> u64 { w.pu
 priv const NO_PANEL: Panel = Panel { wide: 0.0, tall: 0.0 }
 priv fn Words.put_label(mut w: Words, move like: Text, text: str, pane: Panel) -> u64 {
     let place = like.at
-    let q = Label { like, text: text.clone(), pane, marks: [], tones: [], first: NONE, place, stale: 2, on: true, turn: 0, leash: .None, kind: 0, copy: 0, bone: 0, there: true, long: 0.0, tall: 0.0, lead: NONE, crew: [] }
+    let q = Label { like, text: text.clone(), pane, marks: [], tones: [], first: NONE, place, stale: 2, on: true, turn: 0, leash: .None, kind: 0, copy: 0, bone: 0, there: true, long: 0.0, tall: 0.0, lead: NONE, crew: [], clipped: false }
     w.changed = 2
     if w.free.len() > 0 {
         let i = (w.free.pop() ?? 0).to_u64()
@@ -256,6 +257,26 @@ pub fn Words.set_fill(mut w: Words, id: u64, v: f32) {
         w.touch(i, 1)
     }
 }
+/// How far what belongs to a panel that clips is moved up, from 0 to what does not fit.
+pub fn Words.scroll(w: Words, id: u64) -> f32 { w.panel(id).scroll }
+pub fn Words.set_scroll(mut w: Words, id: u64, v: f32) {
+    if w.find(id) is .Some(i) {
+        let to = std.f32.clamp(v, 0.0, std.f32.max(0.0, w.list[i].pane.long - w.list[i].pane.tall))
+        if w.list[i].pane.scroll == to { return }
+        w.list[i].pane.scroll = to
+        w.touch(i, 1)
+    }
+}
+/// The nearest panel round a label, itself included, whose inside can be moved.
+priv fn Words.list_round(w: Words, i: u64) -> Option<u64> {
+    let k = i
+    while true {
+        if w.list[k].pane.clip && w.list[k].pane.long > w.list[k].pane.tall { return .Some(k) }
+        if w.list[k].lead == NONE { break }
+        k = w.list[k].lead.to_u64()
+    }
+    .None
+}
 pub fn Words.set_icon(mut w: Words, id: u64, v: Option<u32>) {
     if w.find(id) is .Some(i) {
         w.list[i].pane.icon = v
@@ -301,9 +322,15 @@ priv fn Words.stand(w: Words, i: u64) -> Footing {
     let (cover, dx, dy, shown) = (w.list[i].like.cover, w.list[i].like.dx, w.list[i].like.dy, w.list[i].like.shown)
     if k != NONE {
         let a = w.stand(k.to_u64())
-        return Footing { cover: cover * a.cover, dx: dx + a.dx, dy: dy + a.dy, shown: shown && a.shown, ..a }
+        let q = w.list[k.to_u64()].pane
+        if !q.clip { return Footing { cover: cover * a.cover, dx: dx + a.dx, dy: dy + a.dy, shown: shown && a.shown, ..a } }
+        let left = a.dx - q.wide * w.list[k.to_u64()].like.side
+        let top = a.dy - q.tall * w.list[k.to_u64()].like.drop
+        let c = if a.clipped { a.clip } else { [-1.0e9f32, -1.0e9, 1.0e9, 1.0e9] }
+        let clip = [std.f32.max(c[0], left), std.f32.max(c[1], top), std.f32.min(c[2], left + q.wide), std.f32.min(c[3], top + q.tall)]
+        return Footing { cover: cover * a.cover, dx: dx + a.dx, dy: dy + a.dy - q.scroll, shown: shown && a.shown, clipped: true, clip, ..a }
     }
-    Footing { place: if w.list[i].leash == .None { w.list[i].like.at.add(w.list[i].like.off) } else { w.list[i].place }, turn: w.list[i].like.turn, stance: w.list[i].like.stance, through: w.list[i].like.through, shown: shown && w.list[i].there, reach: w.list[i].like.reach, cover, dx, dy }
+    Footing { place: if w.list[i].leash == .None { w.list[i].like.at.add(w.list[i].like.off) } else { w.list[i].place }, turn: w.list[i].like.turn, stance: w.list[i].like.stance, through: w.list[i].like.through, shown: shown && w.list[i].there, reach: w.list[i].like.reach, cover, dx, dy, clipped: false, clip: [0.0; 4] }
 }
 
 // Every property of a label, to read and to set; what they mean is said at Text. One that is gone has none and takes none.
@@ -767,7 +794,7 @@ pub fn Words.extent(mut w: Words, id: u64) -> (f32, f32) {
     (0.0, 0.0)
 }
 
-priv fn no_label() -> Label { Label { like: on_screen(0.0, 0.0, 1.0), text: "", pane: NO_PANEL, marks: [], tones: [], first: NONE, place: v3(0.0, 0.0, 0.0), stale: 0, on: false, turn: 0, leash: .None, kind: 0, copy: 0, bone: 0, there: true, long: 0.0, tall: 0.0, lead: NONE, crew: [] } }
+priv fn no_label() -> Label { Label { like: on_screen(0.0, 0.0, 1.0), text: "", pane: NO_PANEL, marks: [], tones: [], first: NONE, place: v3(0.0, 0.0, 0.0), stale: 0, on: false, turn: 0, leash: .None, kind: 0, copy: 0, bone: 0, there: true, long: 0.0, tall: 0.0, lead: NONE, crew: [], clipped: false } }
 /// Lays one label out anew.
 priv fn Words.shape(mut w: Words, i: u64) {
     w.list[i].stale = 1
@@ -837,18 +864,20 @@ priv fn Words.put_tones(mut w: Words, i: u64) {
     let rim = w.list[i].like.edge_colour
     let (cover, edge, soft, reach) = (a.cover, w.list[i].like.edge, w.list[i].like.soft, a.reach)
     let (dx, dy) = (a.dx, a.dy)
+    let own = w.list[i].tones.len() + (if w.list[i].pane.wide > 0.0 { 1 } else { 0 })
     for j in 0..w.list[i].tones.len() {
-        let own = w.list[i].tones[j].style.own
-        let c = if own & 1 != 0 { w.list[i].tones[j].style.colour } else { colour }
-        let e = if own & 4 != 0 { w.list[i].tones[j].style.edge_colour } else { rim }
-        let wide = (if own & 4 != 0 { w.list[i].tones[j].style.edge } else { edge }) * w.list[i].tones[j].edge
+        let said = w.list[i].tones[j].style.own
+        let c = if said & 1 != 0 { w.list[i].tones[j].style.colour } else { colour }
+        let e = if said & 4 != 0 { w.list[i].tones[j].style.edge_colour } else { rim }
+        let wide = (if said & 4 != 0 { w.list[i].tones[j].style.edge } else { edge }) * w.list[i].tones[j].edge
         let more = w.list[i].tones[j].more
-        w.row(k, p, how)
+        // where the four sides lie that hold it in, counted in blocks from here
+        w.row(k, p, if a.clipped { how + ((own - j) * 8).to_f32() } else { how })
         w.blocks[k + 4] = turn.x
         w.blocks[k + 5] = turn.y
         w.blocks[k + 6] = turn.z
         w.blocks[k + 7] = turn.w
-        w.row(k + 8, c, if own & 2 != 0 { w.list[i].tones[j].style.cover * cover } else { cover })
+        w.row(k + 8, c, if said & 2 != 0 { w.list[i].tones[j].style.cover * cover } else { cover })
         w.row(k + 12, e, wide)
         w.row(k + 16, v3(w.list[i].tones[j].size, dx, dy), soft)
         w.row(k + 20, more, reach)
@@ -861,7 +890,9 @@ priv fn Words.put_tones(mut w: Words, i: u64) {
         w.row(k, v3(if there { sign.to_f32() + 1.0 } else { 0.0 }, match q.way { .Right => 0.0, .Up => 1.0, .Round => 2.0 }, q.fill), if q.thick > 0.0 { q.thick } else { q.slice })
         w.row(k + 4, q.empty, q.empty_cover * a.cover)
         w.row(k + 8, if there { v3(q.slice / w.fonts.dots[sign.to_u64()][0], q.slice / w.fonts.dots[sign.to_u64()][1], 0.0) } else { v3(0.0, 0.0, 0.0) }, 0.0)
+        k += BLOCK
     }
+    if a.clipped { w.row(k, v3(a.clip[0], a.clip[1], a.clip[2]), a.clip[3]) }
     w.list[i].stale = 0
 }
 @inline
@@ -900,52 +931,76 @@ pub fn Event.letter(e: Event) -> str {
     std.text.from_utf8(b) ?? ""
 }
 @derive(Copy)
-priv struct Hand { over: u64, down: u64, button: u32, focus: u64, x: f32, y: f32, held: u32, here: bool }
+priv struct Hand { over: u64, down: u64, button: u32, focus: u64, x: f32, y: f32, held: u32, here: bool, list: u64, from: (f32, f32), base: f32, pulls: bool }
 priv const NOBODY: u64 = 0xffff_ffff_ffff
-priv fn Hand.new() -> Hand { Hand { over: NOBODY, down: NOBODY, button: 0, focus: NOBODY, x: 9.0, y: 9.0, held: 0, here: false } }
+priv fn Hand.new() -> Hand { Hand { over: NOBODY, down: NOBODY, button: 0, focus: NOBODY, x: 9.0, y: 9.0, held: 0, here: false, list: NOBODY, from: (0.0, 0.0), base: 0.0, pulls: false } }
 
-/// Which live label lies uppermost under a place of the picture, x and y -1 to 1, right and up; and where on it. Labels in the world are not hidden from it by things.
+/// Which live label lies uppermost under a place of the picture, x and y -1 to 1, right and up; and where on it. A label in the world that something stands in
+/// front of is not found there, unless it shows through things.
 pub fn Scene.label_at(s: Scene, x: f32, y: f32) -> Option<(u64, f32, f32)> {
     for through in [true, false] {
         for o in 0..s.words.order.len() {
             let i = s.words.order[s.words.order.len() - 1 - o]
             if !s.words.list[i].on || !s.words.list[i].like.live { continue }
-            if s.words.stand(i).through != through { continue }
-            if s.on_label(i, x, y) is .Some(q) { if q.0 >= 0.0 && q.0 <= 1.0 && q.1 >= 0.0 && q.1 <= 1.0 { return .Some((i + s.words.list[i].turn.to_u64() * LIVES, q.0, q.1)) } }
+            let a = s.words.stand(i)
+            if a.through != through { continue }
+            let (p, far) = if s.spot_on(a, x, y) is .Some(v) { v } else { continue }
+            if a.clipped && (p.0 < a.clip[0] || p.1 < a.clip[1] || p.0 > a.clip[2] || p.1 > a.clip[3]) { continue }
+            let q = s.words.share_of(i, a, p)
+            if q.0 < 0.0 || q.0 > 1.0 || q.1 < 0.0 || q.1 > 1.0 { continue }
+            if !through && s.covered(x, y, far) { continue }
+            return .Some((i + s.words.list[i].turn.to_u64() * LIVES, q.0, q.1))
         }
     }
     .None
 }
+/// Does anything stand in front of a place `far` metres off?
+priv fn Scene.covered(s: Scene, x: f32, y: f32, far: f32) -> bool {
+    let way = s.camera.through(x, y, s.words.seen[0]).unit()
+    let near = far * 0.995 - 0.01
+    if near <= 0.0 { return false }
+    if s.first(s.camera.eye, way, near) is .Some(_) { return true }
+    let moving: Vec<u64> = []
+    for k in 0..s.kinds.len() { if s.crowds[s.kinds[k].crowds[0]].body != NONE { moving.push(k) } }
+    if s.first_body(moving, s.camera.eye, way, near) is .Some(_) { true } else { false }
+}
 /// Where on a label the pointer is, 0 to 1 from its left and top, if it can be said.
 priv fn Scene.on_label(s: Scene, i: u64, x: f32, y: f32) -> Option<(f32, f32)> {
     let a = s.words.stand(i)
+    if s.spot_on(a, x, y) is .Some(v) { Option<(f32, f32)>.Some(s.words.share_of(i, a, v.0)) } else { Option<(f32, f32)>.None }
+}
+priv fn Words.share_of(w: Words, i: u64, a: Footing, p: (f32, f32)) -> (f32, f32) {
+    let (long, tall) = (std.f32.max(w.list[i].long, 0.00001), std.f32.max(w.list[i].tall, 0.00001))
+    ((p.0 - a.dx) / long + w.list[i].like.side, (p.1 - a.dy) / tall + w.list[i].like.drop)
+}
+/// The pointer in a label's own points or metres, right and down from its place; and how many metres off that is.
+priv fn Scene.spot_on(s: Scene, a: Footing, x: f32, y: f32) -> Option<((f32, f32), f32)> {
     let wide = s.words.seen[0]
-    let q = v3(0.0, 0.0, 0.0)
-    if a.stance == .Screen { q = v3((x * 0.5 + 0.5 - a.place.x) * 1080.0 * wide, (0.5 - y * 0.5 - a.place.y) * 1080.0, 0.0) } else {
-        if a.reach > 0.0 && a.place.sub(s.camera.eye).size() > a.reach { return .None }
-        if a.stance == .Over {
-            if s.camera.shown(a.place, wide) is .Some(c) { q = v3((x - c.x) * 540.0 * wide, (c.y - y) * 540.0, 0.0) } else { return .None }
-        } else {
-            let f = s.camera.ahead.unit()
-            let right = v3(0.0, 1.0, 0.0).cross(f).unit()
-            let up = f.cross(right)
-            if a.stance == .Upright { up = v3(0.0, 1.0, 0.0) }
-            if a.stance == .Sign {
-                right = a.turn.rot(v3(1.0, 0.0, 0.0))
-                up = a.turn.rot(v3(0.0, 1.0, 0.0))
-            }
-            let n = right.cross(up)
-            let w = s.camera.through(x, y, wide)
-            let face = n.dot(w)
-            if std.f32.abs(face) < 1.0e-5 { return .None }
-            let t = n.dot(a.place.sub(s.camera.eye)) / face
-            if t <= 0.0 { return .None }
-            let p = s.camera.eye.add(w.mul(t)).sub(a.place)
-            q = v3(p.dot(right), 0.0 - p.dot(up), 0.0)
-        }
+    // points across half the shorter side are always the same
+    let half = 540.0 / std.f32.min(wide, 1.0)
+    if a.stance == .Screen { return .Some((((x + 1.0 - a.place.x * 2.0) * half * wide, (1.0 - y - a.place.y * 2.0) * half), 0.0f32)) }
+    let far = a.place.sub(s.camera.eye).size()
+    if a.reach > 0.0 && far > a.reach { return .None }
+    if a.stance == .Over {
+        if s.camera.shown(a.place, wide) is .Some(c) { return .Some((((x - c.x) * half * wide, (c.y - y) * half), far)) }
+        return .None
     }
-    let (long, tall) = (std.f32.max(s.words.list[i].long, 0.00001), std.f32.max(s.words.list[i].tall, 0.00001))
-    .Some(((q.x - a.dx) / long + s.words.list[i].like.side, (q.y - a.dy) / tall + s.words.list[i].like.drop))
+    let f = s.camera.ahead.unit()
+    let right = v3(0.0, 1.0, 0.0).cross(f).unit()
+    let up = f.cross(right)
+    if a.stance == .Upright { up = v3(0.0, 1.0, 0.0) }
+    if a.stance == .Sign {
+        right = a.turn.rot(v3(1.0, 0.0, 0.0))
+        up = a.turn.rot(v3(0.0, 1.0, 0.0))
+    }
+    let n = right.cross(up)
+    let w = s.camera.through(x, y, wide).unit()
+    let face = n.dot(w)
+    if std.f32.abs(face) < 1.0e-5 { return .None }
+    let t = n.dot(a.place.sub(s.camera.eye)) / face
+    if t <= 0.0 { return .None }
+    let p = s.camera.eye.add(w.mul(t)).sub(a.place)
+    .Some(((p.dot(right), 0.0 - p.dot(up)), t))
 }
 /// Tells the labels where the pointer is and which buttons are held: whenever either changes, as often as that is, so that nothing between two frames is lost.
 /// What comes of it is in `words.events`, oldest first, until the next frame has been made: read it in the game's step. x, y: -1 to 1, right and up; beyond that the
@@ -958,7 +1013,8 @@ pub fn Scene.point(mut s: Scene, x: f32, y: f32, held: u32, wheel: f32) -> bool 
     s.words.hand.here = std.f32.abs(x) <= 1.0 && std.f32.abs(y) <= 1.0
     let (u, v) = s.hover()
     let h = s.words.hand
-    if moved {
+    if moved && h.down != NOBODY { h = s.pull_list(h) }
+    if moved && !h.pulls {
         if h.down != NOBODY {
             if s.words.find(h.down) is .Some(i) { if s.on_label(i, x, y) is .Some(q) { s.words.move_to(Event { what: .Move, label: h.down, x: q.0, y: q.1, button: h.button }) } }
         } else if h.over != NOBODY { s.words.move_to(Event { what: .Move, label: h.over, x: u, y: v }) }
@@ -968,6 +1024,7 @@ pub fn Scene.point(mut s: Scene, x: f32, y: f32, held: u32, wheel: f32) -> bool 
             if h.down == NOBODY && h.over != NOBODY {
                 h.down = h.over
                 h.button = b
+                h = s.take_list(h, b)
                 s.words.events.push(Event { what: .Down, label: h.over, x: u, y: v, button: b })
             }
             if b == 1 {
@@ -977,14 +1034,41 @@ pub fn Scene.point(mut s: Scene, x: f32, y: f32, held: u32, wheel: f32) -> bool 
         }
         if held & b == 0 && h.held & b != 0 && h.down != NOBODY && h.button == b {
             s.words.events.push(Event { what: .Up, label: h.down, x: u, y: v, button: b })
-            if h.over == h.down { s.words.events.push(Event { what: .Click, label: h.over, x: u, y: v, button: b }) }
+            // a list that was pulled along was not clicked
+            if h.over == h.down && !h.pulls { s.words.events.push(Event { what: .Click, label: h.over, x: u, y: v, button: b }) }
             h.down = NOBODY
+            h.pulls = false
         }
     }
+    if wheel != 0.0 { if s.words.find(h.over) is .Some(i) { if s.words.list_round(i) is .Some(k) {
+        let q = s.words.list[k].pane
+        s.words.set_scroll(k + s.words.list[k].turn.to_u64() * LIVES, q.scroll - wheel * q.tall * 0.2)
+    } } }
     if wheel != 0.0 && h.over != NOBODY { s.words.events.push(Event { what: .Wheel, label: h.over, x: u, y: v, much: wheel }) }
     h.held = held
     s.words.hand = h
     h.over != NOBODY || h.down != NOBODY
+}
+/// The button went down on something in a list: from here on it may be pulled.
+priv fn Scene.take_list(s: Scene, h: Hand, button: u32) -> Hand {
+    let o = Hand { list: NOBODY, pulls: false, ..h }
+    if button != 1 { return o }
+    if s.words.find(h.down) is .Some(i) { if s.words.list_round(i) is .Some(k) { if s.spot_on(s.words.stand(k), h.x, h.y) is .Some(p) {
+        o.list = k + s.words.list[k].turn.to_u64() * LIVES
+        o.from = p.0
+        o.base = s.words.list[k].pane.scroll
+    } } }
+    o
+}
+/// Up or down by more than a little pulls the list; to the side it is for what is in it.
+priv fn Scene.pull_list(mut s: Scene, h: Hand) -> Hand {
+    let o = h
+    if s.words.find(h.list) is .Some(k) { if s.spot_on(s.words.stand(k), h.x, h.y) is .Some(p) {
+        let (x, y) = (p.0.0 - h.from.0, p.0.1 - h.from.1)
+        if !o.pulls && std.f32.abs(y) > s.words.list[k].pane.tall * 0.03 && std.f32.abs(y) > std.f32.abs(x) { o.pulls = true }
+        if o.pulls { s.words.set_scroll(h.list, h.base - y) }
+    } }
+    o
 }
 /// One move after another on the same label is one move.
 priv fn Words.move_to(mut w: Words, e: Event) {
@@ -1046,7 +1130,7 @@ pub fn Scene.word_step(mut s: Scene, wide: f32, mut cmd: [u32], mut data: [f32],
     if s.words.seen[0] != wide || s.words.seen[1] != s.tall {
         s.words.seen = [wide, s.tall]
         let from = at.d
-        put4(mut data, mut at, v3(wide, s.tall, 0.0), s.words.fonts.spread)
+        put4(mut data, mut at, v3(wide, s.tall, std.f32.min(wide, 1.0)), s.words.fonts.spread)
         op(mut cmd, mut at, [1, base.buffer, 0, from.to_u32(), 4])
     }
     s.words.events.clear()
@@ -1105,13 +1189,14 @@ priv fn Scene.lead(mut s: Scene) {
         }
     }
 }
-priv fn Label.room(q: Label) -> u64 { q.tones.len() + (if q.pane.wide > 0.0 { 1 } else { 0 }) }
+priv fn Label.room(q: Label) -> u64 { q.tones.len() + (if q.pane.wide > 0.0 { 1 } else { 0 }) + (if q.clipped { 1 } else { 0 }) }
 /// Puts the labels that lead, or stand alone, in order: by their layer, then the nearer over the farther, or the later over the earlier.
 priv fn Words.leads(w: Words, eye: V3, ahead: V3, mut out: Vec<u64>) {
     out.clear()
     for i in 0..w.list.len() {
         if !w.list[i].on || w.list[i].lead != NONE || !w.list[i].like.shown || !w.list[i].there { continue }
-        let near = if w.sorted && w.list[i].like.stance != .Screen { 0xffff_ffff - std.f32.clamp(w.stand(i).place.sub(eye).dot(ahead) * 1000.0, 0.0, 1.0e9).to_u64() } else { i }
+        // what is on the screen lies over all that is in the world
+        let near = if w.list[i].like.stance == .Screen { 0xf000_0001 + i } else if w.sorted { 0xf000_0000 - std.f32.clamp(w.stand(i).place.sub(eye).dot(ahead) * 1000.0, 0.0, 1.0e9).to_u64() } else { i }
         out.push((over_layer(w.list[i].like.layer) << 52) | (near << 20) | i)
     }
     out.sort_unstable()
@@ -1182,6 +1267,7 @@ priv fn Words.gather_all(mut w: Words, eye: V3, ahead: V3) {
     for o in 0..w.order.len() {
         let i = w.order[o]
         if w.list[i].stale > 1 { w.shape(i) }
+        w.list[i].clipped = w.stand(i).clipped
         let first = (w.blocks.len() / BLOCK).to_u32()
         if marks + w.list[i].marks.len() > w.letters || first.to_u64() + w.list[i].room() > w.tones {
             w.lost += w.list[i].marks.len()
@@ -1225,8 +1311,8 @@ priv const WRITTEN: str = r#"
 @group(0) @binding(3) var smooth_: sampler;
 @group(0) @binding(4) var letters: texture_2d_array<f32>;
 @group(0) @binding(5) var icons: texture_2d_array<f32>;
-struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) em: vec2f, @location(2) @interpolate(flat) own: vec3u, @location(3) @interpolate(flat) fade: f32 }
-const NOWHERE = Out(vec4f(0.0, 0.0, 2.0, 1.0), vec2f(0.0), vec2f(0.0), vec3u(0u), 0.0);
+struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) em: vec2f, @location(2) @interpolate(flat) own: vec3u, @location(3) @interpolate(flat) fade: f32, @location(4) inside: vec4f }
+const NOWHERE = Out(vec4f(0.0, 0.0, 2.0, 1.0), vec2f(0.0), vec2f(0.0), vec3u(0u), 0.0, vec4f(0.0));
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Out {
     let q = W[LETTERS + n]; var own = vec3u(bitcast<u32>(q.z), 1u + bitcast<u32>(q.w) * 6u, 0u); let b = own.y; let at = W[b]; let size = W[b + 4u]; let pane = W[b + 5u];
     let c = vec2f(f32((50u >> i) & 1u), f32((44u >> i) & 1u)); var p = q.xy + size.yz; var em = vec2f(0.0); var uv = vec2f(0.0); let which = own.x & 0x7fffffffu;
@@ -1235,20 +1321,21 @@ const NOWHERE = Out(vec4f(0.0, 0.0, 2.0, 1.0), vec2f(0.0), vec2f(0.0), vec3u(0u)
         let box = shapes[which * 2u]; let place = shapes[which * 2u + 1u]; em = box.xy + c * box.zw; p += em * size.x; own.z = u32(place.x); uv = vec2f(fract(place.x), place.y) + c * place.zw;
         let t = F.eye.w; let k = q.x / size.x; if (pane.x > 0.0) { p.y += sin(t * 6.0 - k * 1.6) * 0.09 * size.x; } if (pane.y > 0.0) { let j = floor(t * 24.0) + k * 7.3; p += (fract(sin(vec2f(j * 12.9898, j * 78.233)) * 43758.5453) - 0.5) * 0.09 * size.x; }
     }
-    var clip: vec4f; let off = vec2f(p.x / W[0].x, -p.y) / 540.0; if (at.w < 0.5) { clip = vec4f(at.x * 2.0 - 1.0 + off.x, 1.0 - at.y * 2.0 + off.y, 0.0, 1.0); return Out(clip, uv, em, own, 1.0); }
+    let hold = u32(at.w) / 8u; let how = at.w - f32(hold * 8u); var inside = vec4f(1.0); if (hold > 0u) { let c = W[b + hold * 6u]; inside = vec4f(p - c.xy, c.zw - p); }
+    var clip: vec4f; let off = vec2f(p.x / W[0].x, -p.y) * W[0].z / 540.0; if (how < 0.5) { clip = vec4f(at.x * 2.0 - 1.0 + off.x, 1.0 - at.y * 2.0 + off.y, 0.0, 1.0); return Out(clip, uv, em, own, 1.0, inside); }
     var fade = 1.0; if (pane.w > 0.0) { fade = saturate((pane.w - distance(at.xyz, F.eye.xyz)) / (pane.w * 0.2)); if (fade <= 0.0) { return NOWHERE; } }
-    if (at.w < 1.5) { clip = F.view * vec4f(at.xyz, 1.0); if (clip.w <= 0.0) { return NOWHERE; } clip = vec4f(clip.xy + off * clip.w, clip.zw); }
+    if (how < 1.5) { clip = F.view * vec4f(at.xyz, 1.0); if (clip.w <= 0.0) { return NOWHERE; } clip = vec4f(clip.xy + off * clip.w, clip.zw); }
     else {
-        var x = normalize(F.side.xyz); var y = normalize(F.up.xyz); if (at.w > 3.5) { x = spin(W[b + 1u], vec3f(1.0, 0.0, 0.0)); y = spin(W[b + 1u], vec3f(0.0, 1.0, 0.0)); } else if (at.w > 2.5) { x = normalize(vec3f(x.x, 0.0, x.z)); y = vec3f(0.0, 1.0, 0.0); }
+        var x = normalize(F.side.xyz); var y = normalize(F.up.xyz); if (how > 3.5) { x = spin(W[b + 1u], vec3f(1.0, 0.0, 0.0)); y = spin(W[b + 1u], vec3f(0.0, 1.0, 0.0)); } else if (how > 2.5) { x = normalize(vec3f(x.x, 0.0, x.z)); y = vec3f(0.0, 1.0, 0.0); }
         clip = F.view * vec4f(at.xyz + x * p.x - y * p.y, 1.0);
     }
-    return Out(clip, uv, em, own, fade);
+    return Out(clip, uv, em, own, fade, inside);
 }
 fn icon_at(uv: vec2f, sheet: u32, a: vec2f, b: vec2f) -> vec4f { let c = textureSampleGrad(icons, smooth_, uv, sheet, a, b); if (LIGHT) { return vec4f(pow(c.rgb / max(c.a, 0.001), vec3f(2.2)) * c.a, c.a); } return c; }
 // where along a side of a picture whose rim keeps its size: at: along the pane, long: the pane, s: share of the picture that is rim, thick: how long that is. And how fast it goes there
 fn sliced(at: f32, long: f32, s: f32, thick: f32) -> vec2f { let t = min(thick, long * 0.5); if (at < t) { return vec2f(at / t * s, s / t); } if (at > long - t) { return vec2f(1.0 - (long - at) / t * s, s / t); } let m = max(long - 2.0 * t, 0.0001); return vec2f(mix(s, 1.0 - s, (at - t) / m), (1.0 - 2.0 * s) / m); }
 // colour times cover, and cover
-fn seen(i: Out) -> vec4f { return written(i) * i.fade; }
+fn seen(i: Out) -> vec4f { return written(i) * i.fade * select(0.0, 1.0, min(min(i.inside.x, i.inside.y), min(i.inside.z, i.inside.w)) > 0.0); }
 fn written(i: Out) -> vec4f {
     let b = i.own.y; let which = i.own.x & 0x7fffffffu; let ax = dpdx(i.em); let ay = dpdy(i.em); let ux = dpdx(i.uv); let uy = dpdy(i.uv); let dot_ = max(length(abs(ax) + abs(ay)) * 0.7071, 1e-6); let fill = W[b + 2u]; let rim = W[b + 3u]; let soft = W[b + 4u].w; let pane = W[b + 5u];
     if (which >= 0x7ffffffeu) {

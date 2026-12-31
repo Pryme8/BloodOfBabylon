@@ -1,0 +1,266 @@
+namespace bob
+
+priv struct Soup { points: Vec<V3>, order: Vec<u32> }
+priv fn Soup.new() -> Soup { Soup { points: [], order: [] } }
+priv fn Soup.quad(mut s: Soup, a: V3, b: V3, c: V3, d: V3) {
+    let n = s.points.len().to_u32()
+    for p in [a, b, c, d] { s.points.push(p) }
+    for k in [0u32, 1, 2, 0, 2, 3] { s.order.push(n + k) }
+}
+priv fn Soup.floor(mut s: Soup, x0: f32, z0: f32, x1: f32, z1: f32, y: f32) { s.quad(v3(x0, y, z0), v3(x0, y, z1), v3(x1, y, z1), v3(x1, y, z0)) }
+/// All six sides of a box.
+priv fn Soup.block(mut s: Soup, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32) {
+    s.floor(x0, z0, x1, z1, y0)
+    s.floor(x0, z0, x1, z1, y1)
+    s.quad(v3(x0, y0, z0), v3(x1, y0, z0), v3(x1, y1, z0), v3(x0, y1, z0))
+    s.quad(v3(x0, y0, z1), v3(x1, y0, z1), v3(x1, y1, z1), v3(x0, y1, z1))
+    s.quad(v3(x0, y0, z0), v3(x0, y0, z1), v3(x0, y1, z1), v3(x0, y1, z0))
+    s.quad(v3(x1, y0, z0), v3(x1, y0, z1), v3(x1, y1, z1), v3(x1, y1, z0))
+}
+priv fn Soup.build(s: Soup) -> Paths { Paths.new(s.points, s.order, Stride.new()) }
+
+priv fn length(way: Vec<V3>) -> f32 {
+    let l: f32 = 0.0
+    for k in 1..way.len() { l += way[k].sub(way[k - 1]).size() }
+    l
+}
+/// Every stretch of a way can be walked in a straight line.
+priv fn holds(p: Paths, way: Vec<V3>) -> bool {
+    for k in 1..way.len() { if !p.clear_line(way[k - 1], way[k]) { return false } }
+    true
+}
+
+test "a path goes round a wall in a few straight stretches" {
+    let s = Soup.new()
+    s.floor(0.0, 0.0, 20.0, 20.0, 0.0)
+    s.block(9.0, 0.0, 0.0, 10.0, 3.0, 16.0)
+    let p = s.build()
+    let from = v3(4.0, 0.0, 4.0)
+    let to = v3(16.0, 0.0, 4.0)
+    let way: Vec<V3> = []
+    assert !p.clear_line(from, to)
+    assert p.path(from, to, mut way)
+    assert holds(p, way) && way.len() >= 3 && way.len() <= 6
+    let long = length(way)
+    assert long > 26.0 && long < 30.0
+    for q in way { assert q.x < 8.75 || q.x > 10.25 || q.z > 16.25 }
+    assert (way[way.len() - 1].sub(to)).size() < 0.01
+}
+
+test "a ramp is walked up and a cliff is not" {
+    let s = Soup.new()
+    s.floor(0.0, 0.0, 10.0, 10.0, 0.0)
+    s.quad(v3(10.0, 0.0, 0.0), v3(10.0, 0.0, 4.0), v3(16.0, 3.0, 4.0), v3(16.0, 3.0, 0.0))
+    s.floor(16.0, 0.0, 20.0, 4.0, 3.0)
+    // the same height over the ground with nothing leading up to it
+    s.block(16.0, 0.0, 6.0, 20.0, 3.0, 10.0)
+    let p = s.build()
+    let way: Vec<V3> = []
+    assert p.path(v3(2.0, 0.0, 2.0), v3(18.0, 3.0, 2.0), mut way)
+    assert (way[way.len() - 1].y - 3.0).abs() < 0.05
+    assert !p.path(v3(2.0, 0.0, 8.0), v3(18.0, 3.0, 8.0), mut way)
+    assert way[way.len() - 1].y < 0.5 || way[way.len() - 1].x < 16.0 || way[way.len() - 1].z < 5.0
+}
+
+test "one floor is walked under a bridge and another over it" {
+    let s = Soup.new()
+    s.floor(0.0, 0.0, 20.0, 20.0, 0.0)
+    s.block(8.0, 3.0, 4.0, 12.0, 3.2, 16.0)
+    s.quad(v3(8.0, 0.0, -3.0), v3(8.0, 3.2, 4.0), v3(12.0, 3.2, 4.0), v3(12.0, 0.0, -3.0))
+    let p = s.build()
+    let way: Vec<V3> = []
+    assert p.path(v3(2.0, 0.0, 10.0), v3(18.0, 0.0, 10.0), mut way)
+    assert way.len() == 2 && length(way) < 16.1
+    assert p.path(v3(10.0, 0.0, -2.0), v3(10.0, 3.2, 14.0), mut way)
+    assert (way[way.len() - 1].y - 3.2).abs() < 0.05 && holds(p, way)
+    assert (p.nearest(v3(10.0, 0.2, 10.0)).y).abs() < 0.05 && (p.nearest(v3(10.0, 3.0, 10.0)).y - 3.2).abs() < 0.05
+}
+
+test "a gap too narrow for the walker is no way through" {
+    for gap in [0.4f32, 1.0] {
+        let s = Soup.new()
+        s.floor(0.0, 0.0, 20.0, 10.0, 0.0)
+        s.block(9.0, 0.0, 0.0, 10.0, 3.0, 5.0)
+        s.block(9.0, 0.0, 5.0 + gap, 10.0, 3.0, 10.0)
+        let p = s.build()
+        let way: Vec<V3> = []
+        assert p.path(v3(2.0, 0.0, 2.0), v3(18.0, 0.0, 2.0), mut way) == (gap > 0.7)
+    }
+}
+
+test "an unreachable goal is told and the way ends as near to it as one can get" {
+    let s = Soup.new()
+    s.floor(0.0, 0.0, 10.0, 10.0, 0.0)
+    s.floor(14.0, 0.0, 20.0, 10.0, 0.0)
+    let p = s.build()
+    let way: Vec<V3> = []
+    assert !p.path(v3(2.0, 0.0, 5.0), v3(18.0, 0.0, 5.0), mut way)
+    let end = way[way.len() - 1]
+    assert end.x > 9.0 && end.x < 10.0 && (end.z - 5.0).abs() < 0.5
+    let n = p.nearest(v3(30.0, 0.0, 5.0))
+    assert n.x > 19.0 && n.x < 20.0
+    for k in 0u64..50 {
+        let a = p.random(k)
+        let b = p.random(k)
+        assert a.x == b.x && a.z == b.z && p.clear_line(a, a)
+    }
+}
+
+test "blocking a door shuts it and freeing it opens it again" {
+    let s = Soup.new()
+    s.floor(0.0, 0.0, 20.0, 10.0, 0.0)
+    s.block(9.0, 0.0, 0.0, 10.0, 3.0, 4.0)
+    s.block(9.0, 0.0, 6.0, 10.0, 3.0, 10.0)
+    let p = s.build()
+    let from = v3(2.0, 0.0, 2.0)
+    let to = v3(18.0, 0.0, 8.0)
+    let way: Vec<V3> = []
+    assert p.path(from, to, mut way)
+    let before = length(way)
+    let door = Area.rect(9.2, 3.5, 9.8, 6.5)
+    p.block(door)
+    p.block(door)
+    assert !p.path(from, to, mut way) && way[way.len() - 1].x < 9.0 && p.version == 2
+    p.free(door)
+    assert !p.path(from, to, mut way)
+    p.free(door)
+    assert p.path(from, to, mut way) && (length(way) - before).abs() < 0.01
+    // a barrel in the open is walked round
+    let barrel = Area.circle(4.0, 2.0, 1.0)
+    p.block(barrel)
+    assert p.path(v3(2.0, 0.0, 2.0), v3(7.0, 0.0, 2.0), mut way) && way.len() > 2 && holds(p, way)
+    p.free(barrel)
+    assert p.path(v3(2.0, 0.0, 2.0), v3(7.0, 0.0, 2.0), mut way) && way.len() == 2
+}
+
+test "ground from a land goes round what stands on it" {
+    let things = [Area.rect(9.0, -1.0, 11.0, 14.0), Area.circle(5.0, 15.0, 1.0)]
+    let p = Paths.from_land(Land.flat(), 0.0, 0.0, 20.0, 20.0, things, Stride.new())
+    let way: Vec<V3> = []
+    assert p.path(v3(3.0, 0.0, 3.0), v3(17.0, 0.0, 3.0), mut way) && holds(p, way)
+    assert length(way) > 24.0
+    for q in way { assert q.x < 8.7 || q.x > 11.3 || q.z > 14.25 }
+}
+
+/// Rooms with doors, some of them shut off.
+priv fn rooms() -> Paths {
+    let things: Vec<Area> = []
+    for k in 1u64..4 {
+        let x = k.to_f32() * 8.0
+        let door = 3.0 + (k * 11 % 17).to_f32()
+        things.push(Area.rect(x, 0.0, x + 0.5, door))
+        things.push(Area.rect(x, door + 1.5, x + 0.5, 24.0))
+    }
+    things.push(Area.rect(2.0, 2.0, 6.0, 2.5))
+    things.push(Area.rect(2.0, 6.0, 6.0, 6.5))
+    things.push(Area.rect(2.0, 2.0, 2.5, 6.5))
+    things.push(Area.rect(5.5, 2.0, 6.0, 6.5))
+    Paths.from_land(Land.flat(), 0.0, 0.0, 32.0, 24.0, things, Stride.new())
+}
+
+test "a flow field reaches exactly what a path reaches and leads there" {
+    let p = rooms()
+    let goal = v3(29.0, 0.0, 12.0)
+    let f = Flow.new()
+    p.flow(goal, mut f)
+    let way: Vec<V3> = []
+    let cut_off: u64 = 0
+    for k in 0u64..60 {
+        let from = if k == 0 { v3(4.0, 0.0, 4.0) } else { p.random(k) }
+        let ok = p.path(from, goal, mut way)
+        assert ok == f.reaches(p, from)
+        if !ok {
+            cut_off += 1
+            assert f.way(p, from).size() == 0.0
+            continue
+        }
+        let at = from
+        for _ in 0..2000 {
+            if at.sub(goal).size() < 0.3 { break }
+            let q = at.add(f.way(p, at).mul(0.1))
+            at = p.nearest(q)
+        }
+        assert at.sub(goal).size() < 0.3
+    }
+    assert cut_off >= 1
+}
+
+test "a herd of hundreds gets through a door to the goal without piling up or leaving the ground" {
+    let things = [Area.rect(15.0, -1.0, 16.0, 9.0), Area.rect(15.0, 11.0, 16.0, 21.0)]
+    let p = Paths.from_land(Land.flat(), 0.0, 0.0, 30.0, 20.0, things, Stride.new())
+    let goal = v3(24.0, 0.0, 10.0)
+    let flows = [Flow.new()]
+    p.flow(goal, mut flows[0])
+    let h = Herd.new()
+    for j in 0u64..20 {
+        for i in 0u64..15 {
+            let k = h.add(p, v3(2.0 + i.to_f32() * 0.7, 0.0, 3.0 + j.to_f32() * 0.7), 0.25, 3.0)
+            h.follow(k, 0)
+        }
+    }
+    let twin = Herd.new()
+    for i in 0..h.len() {
+        let k = twin.add(p, h.at[i], 0.25, 3.0)
+        twin.follow(k, 0)
+    }
+    for _ in 0..1800 {
+        h.step(mut p, flows, 1.0 / 60.0)
+        twin.step(mut p, flows, 1.0 / 60.0)
+    }
+    let deep: u64 = 0
+    let there: u64 = 0
+    let worst: f32 = 0.0
+    for i in 0..h.len() {
+        let a = h.at[i]
+        assert a.x == twin.at[i].x && a.z == twin.at[i].z
+        assert p.clear_line(a, a) && !(a.x > 14.8 && a.x < 16.2 && (a.z < 9.2 || a.z > 10.8))
+        if h.arrived[i] { there += 1 }
+        for j in i + 1..h.len() {
+            let over = 0.5 - h.at[j].sub(a).size()
+            worst = std.f32.max(worst, over)
+            if over > 0.15 { deep += 1 }
+        }
+    }
+    assert there == 300
+    assert deep == 0 && worst < 0.2
+}
+
+test "walkers on their own paths arrive, and find a new way when one is blocked" {
+    let things = [Area.rect(9.0, 3.0, 11.0, 17.0)]
+    let p = Paths.from_land(Land.flat(), 0.0, 0.0, 20.0, 20.0, things, Stride.new())
+    let h = Herd.new()
+    let a = h.add(p, v3(3.0, 0.0, 9.0), 0.3, 3.0)
+    let b = h.add(p, v3(3.0, 0.0, 11.0), 0.3, 3.0)
+    assert h.go(mut p, a, v3(17.0, 0.0, 9.0)) && h.go(mut p, b, v3(17.0, 0.0, 11.0))
+    let none: Vec<Flow> = []
+    for _ in 0..60 { h.step(mut p, none, 1.0 / 60.0) }
+    p.block(Area.rect(8.0, 0.0, 12.0, 3.0))
+    for _ in 0..900 { h.step(mut p, none, 1.0 / 60.0) }
+    assert h.arrived[a] && h.arrived[b]
+    assert h.at[a].sub(v3(17.0, 0.0, 9.0)).size() < 0.6 && h.at[b].sub(v3(17.0, 0.0, 11.0)).size() < 0.6
+    h.remove(a)
+    assert h.len() == 1 && h.arrived[0]
+}
+
+test "a gate that shuts on a crowd, and frames that come far too late, leave everybody on open ground" {
+    let things = [Area.rect(9.5, -1.0, 10.5, 8.0), Area.rect(9.5, 12.0, 10.5, 21.0)]
+    let p = Paths.from_land(Land.flat(), 0.0, 0.0, 20.0, 20.0, things, Stride.new())
+    let flows = [Flow.new()]
+    p.flow(v3(16.0, 0.0, 10.0), mut flows[0])
+    let h = Herd.new()
+    for i in 0u64..100 {
+        let k = h.add(p, v3(2.0 + (i % 10).to_f32() * 0.6, 0.0, 7.0 + (i / 10).to_f32() * 0.6), 0.25, 3.0)
+        h.follow(k, 0)
+    }
+    let gate_ = Area.rect(9.0, 8.0, 11.0, 12.0)
+    for round in 0u64..6 {
+        if round % 2 == 1 { p.block(gate_) } else if round > 0 { p.free(gate_) }
+        p.flow(v3(16.0, 0.0, 10.0), mut flows[0])
+        for n in 0u64..60 { h.step(mut p, flows, if n % 20 == 19 { 1.5 } else { 1.0 / 60.0 }) }
+        for a in h.at.view_of() {
+            assert a.x > 0.0 && a.x < 20.0 && a.z > 0.0 && a.z < 20.0
+            assert !(a.x > 9.5 && a.x < 10.5 && (a.z < 8.0 || a.z > 12.0))
+            assert p.clear_line(a, a)
+        }
+    }
+}

@@ -1,0 +1,105 @@
+/// Walkers on their way through a yard with walls, crates and two gates that open and shut. A click sends all of them there; without one they go from end to end.
+namespace demo
+
+priv const YARD: f32 = 60.0
+pub struct Stroll { pub on: bool, pub ground: Option<bob.Paths> = Option<bob.Paths>.None, pub flows: Vec<bob.Flow> = [], pub herd: bob.Herd = bob.Herd.new(), pub crowd: u64 = 0, pub doors: u64 = 0, pub mark: u64 = 0, pub open: u64 = 0, pub goal: bob.V3 = bob.V3 { x: 0.0, y: 0.0, z: 0.0 }, pub sent: bool = false, pub last: f32 = 0.0, pub label: u64 = 0 }
+priv fn gate(k: u64) -> bob.Area { if k == 0 { bob.Area.rect(29.4, 12.0, 30.6, 18.0) } else { bob.Area.rect(29.4, 42.0, 30.6, 48.0) } }
+
+pub fn stroll(mut s: bob.Scene, file: [u8], count: u64) -> Night {
+    s.fonts(try { bob.Fonts.read(file)? } catch { bob.NoFont { .. } => return Night.none() })
+    s.sun.reach = 40.0
+    s.corners = 0.4
+    let plain = s.material(bob.plain())
+    let cube = s.mesh(bob.block(1.0, 1.0, 1.0))
+    let still = s.crowd(cube, plain, 1, .Still, false)
+    s.crowds[still].list.push(bob.Inst { x: YARD * 0.5, y: -0.5, z: YARD * 0.5, scale: 1.0, turn: bob.NO_TURN, a: 0.3, b: 0.29, c: 0.27, d: 0.9 })
+    let floor = s.crowd(s.mesh(bob.block(YARD, 0.2, YARD)), plain, 1, .Still, false)
+    s.crowds[floor].list.push(bob.Inst { x: YARD * 0.5, y: -0.1, z: YARD * 0.5, scale: 1.0, turn: bob.NO_TURN, a: 0.32, b: 0.31, c: 0.28, d: 0.9 })
+    let things: Vec<bob.Area> = []
+    for q in [(30.0f32, 6.0f32, 12.0f32), (30.0, 30.0, 24.0), (30.0, 54.0, 12.0)] {
+        let wall = s.crowd(s.mesh(bob.block(1.0, 2.4, q.2)), plain, 1, .Still, true)
+        s.crowds[wall].list.push(bob.Inst { x: q.0, y: 1.2, z: q.1, scale: 1.0, turn: bob.NO_TURN, a: 0.42, b: 0.36, c: 0.3, d: 0.8 })
+        things.push(bob.Area.rect(q.0 - 0.5, q.1 - q.2 * 0.5, q.0 + 0.5, q.1 + q.2 * 0.5))
+    }
+    let crates = s.crowd(s.mesh(bob.block(2.0, 1.4, 2.0)), plain, 40, .Still, true)
+    for i in 0u64..40 {
+        let a = i.to_f32()
+        let x = std.f32.sin(a * 12.9898) * 43758.547
+        let z = std.f32.sin(a * 78.233) * 43758.547
+        let p = bob.v3((x - std.f32.floor(x)) * 52.0 + 4.0, 0.7, (z - std.f32.floor(z)) * 52.0 + 4.0)
+        if std.f32.abs(p.x - 30.0) < 4.0 { continue }
+        s.crowds[crates].list.push(bob.Inst { x: p.x, y: p.y, z: p.z, scale: 1.0, turn: bob.NO_TURN, a: 0.36, b: 0.25, c: 0.14, d: 0.8 })
+        things.push(bob.Area.rect(p.x - 1.0, p.z - 1.0, p.x + 1.0, p.z + 1.0))
+    }
+    let doors = s.crowd(s.mesh(bob.block(0.6, 2.0, 6.0)), plain, 2, .Moving, true)
+    for k in 0u64..2 { s.crowds[doors].list.push(bob.Inst { x: 30.0, y: 1.0, z: if k == 0 { 15.0 } else { 45.0 }, scale: 1.0, turn: bob.NO_TURN, a: 0.6, b: 0.12, c: 0.08, d: 0.5 }) }
+    let mark = s.crowd(s.mesh(bob.torus(1.2, 0.08, 40, 10)), plain, 1, .Moving, false)
+    s.crowds[mark].list.push(bob.Inst { x: 0.0, y: 0.1, z: 0.0, scale: 1.0, turn: bob.NO_TURN, a: 0.9, b: 0.7, c: 0.1, d: 0.4 })
+    let crowd = s.crowd(s.mesh(bob.capsule(0.28, 1.5, 14)), plain, count, .Moving, true)
+    let w = Stroll { on: true, crowd, doors, mark, goal: bob.v3(52.0, 0.0, 30.0) }
+    let p = bob.Paths.from_land(bob.Land.flat(), 0.0, 0.0, YARD, YARD, things, bob.Stride.new())
+    w.flows.push(bob.Flow.new())
+    for i in 0..count {
+        let a = p.random(i * 7919 + 1)
+        let k = w.herd.add(p, bob.v3(a.x * 0.45, a.y, a.z), 0.28, 2.6 + 0.8 * (i % 5).to_f32() * 0.25)
+        w.herd.follow(k, 0)
+        s.crowds[crowd].list.push(bob.Inst { x: a.x, y: 0.75, z: a.z, scale: 1.0, turn: bob.NO_TURN, a: 0.2 + 0.1 * (i % 5).to_f32(), b: 0.35, c: 0.5 - 0.07 * (i % 4).to_f32(), d: 0.6 })
+    }
+    p.flow(w.goal, mut w.flows[0])
+    w.ground = .Some(move p)
+    w.label = s.words.add(bob.Text { bold: true, edge: 0.1, side: 0.5, ..bob.on_screen(0.5, 0.92, 34.0) }, "")
+    s.camera.fov = 0.8
+    let o = bob.Orbit.new(bob.v3(YARD * 0.5, 0.0, YARD * 0.5 - 2.0), 62.0)
+    o.tilt = 0.85
+    Night { on: true, orbit: o, last: 0.0, swings: false, walk: w }
+}
+
+/// A click on the ground: everybody goes there.
+pub fn Stroll.touch(mut w: Stroll, s: bob.Scene, x: f32, y: f32, wide: f32, held: u32) {
+    if !w.on || held & 1 == 0 { return }
+    let way = s.camera.through(x, y, wide)
+    if way.y >= -0.01 { return }
+    if w.ground is .Some(p) {
+        w.goal = p.nearest(s.camera.eye.add(way.mul(0.0 - s.camera.eye.y / way.y)))
+        w.sent = true
+        w.send()
+    }
+}
+priv fn Stroll.send(mut w: Stroll) {
+    if w.ground is .Some(p) { p.flow(w.goal, mut w.flows[0]) }
+    for i in 0..w.herd.len() { w.herd.follow(i, 0) }
+}
+pub fn Stroll.step(mut w: Stroll, mut s: bob.Scene, t: f32) {
+    if !w.on { return }
+    let dt = std.f32.clamp(t - w.last, 0.0, 0.05)
+    w.last = t
+    // one gate is open at a time, and they change over every eight seconds
+    let open = (t / 8.0).to_u64() % 2 + 1
+    let ground = std.mem.replace(mut w.ground, Option<bob.Paths>.None)
+    if ground is .Some(p) {
+        if open != w.open {
+            for k in 0u64..2 { if k + 1 == open { if w.open != 0 { p.free(gate(k)) } } else { p.block(gate(k)) } }
+            w.open = open
+            p.flow(w.goal, mut w.flows[0])
+        }
+        w.herd.step(mut p, w.flows, dt)
+        w.ground = .Some(move p)
+    }
+    for k in 0u64..2 {
+        let y = s.crowds[w.doors].list[k].y
+        s.crowds[w.doors].list[k].y = y + ((if k + 1 == open { -1.1f32 } else { 1.0 }) - y) * std.f32.min(1.0, dt * 6.0)
+    }
+    let there: u64 = 0
+    for i in 0..w.herd.len() {
+        s.crowds[w.crowd].list[i].x = w.herd.at[i].x
+        s.crowds[w.crowd].list[i].z = w.herd.at[i].z
+        if w.herd.arrived[i] { there += 1 }
+    }
+    if there * 10 >= w.herd.len() * 9 && !w.sent {
+        w.goal = bob.v3(YARD - w.goal.x, 0.0, YARD - w.goal.z)
+        w.send()
+    }
+    s.crowds[w.mark].list[0].x = w.goal.x
+    s.crowds[w.mark].list[0].z = w.goal.z
+    s.words.set_text(w.label, "<b>$there</b> of ${w.herd.len()} are there. Click to send them")
+}

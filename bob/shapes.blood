@@ -239,3 +239,43 @@ pub fn pipe(path: [V3], radius: f32, across: u64, closed: bool) -> Vec<Vertex> r
     }
     o
 }
+
+/// A flat floor that faces up, seen from above only.
+pub fn plane(w: f32, d: f32) -> Vec<Vertex> {
+    let o: Vec<Vertex> = []
+    let up = v3(0.0, 1.0, 0.0)
+    let (x, z) = (w * 0.5, d * 0.5)
+    let c = corner(v3(x, 0.0, z), up)
+    let a = corner(v3(0.0 - x, 0.0, 0.0 - z), up)
+    add(mut o, a, corner(v3(x, 0.0, 0.0 - z), up), c)
+    add(mut o, a, c, corner(v3(0.0 - x, 0.0, z), up))
+    o
+}
+
+/// The regular solids whose faces are triangles, by how many those are: 4, 8 or 20. radius: from the middle to a corner. Its faces are flat: for gems, dice and rocks.
+pub fn gem(radius: f32, faces: u64) -> Vec<Vertex> requires faces == 4 || faces == 8 || faces == 20 {
+    let g: f32 = 1.618034
+    let at = if faces == 4 {
+        [v3(1.0, 1.0, 1.0), v3(1.0, -1.0, -1.0), v3(-1.0, 1.0, -1.0), v3(-1.0, -1.0, 1.0)].to_vec()
+    } else if faces == 8 {
+        [v3(1.0, 0.0, 0.0), v3(-1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, -1.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, -1.0)].to_vec()
+    } else {
+        [v3(0.0, 1.0, g), v3(0.0, 1.0, -g), v3(0.0, -1.0, g), v3(0.0, -1.0, -g), v3(1.0, g, 0.0), v3(1.0, -g, 0.0), v3(-1.0, g, 0.0), v3(-1.0, -g, 0.0), v3(g, 0.0, 1.0), v3(-g, 0.0, 1.0), v3(g, 0.0, -1.0), v3(-g, 0.0, -1.0)].to_vec()
+    }
+    // corners next to each other are as near as any are
+    let near: f32 = 1.0e9
+    for p in at.view_of() { for q in at.view_of() { let d = p.sub(q).size(); if d > 0.001 { near = std.f32.min(near, d) } } }
+    near *= 1.01
+    let o: Vec<Vertex> = []
+    for i in 0..at.len() {
+        for j in i + 1..at.len() {
+            for k in j + 1..at.len() {
+                if at[i].sub(at[j]).size() > near || at[j].sub(at[k]).size() > near || at[i].sub(at[k]).size() > near { continue }
+                let n = at[i].add(at[j]).add(at[k]).unit()
+                let (a, b, c) = (at[i].unit().mul(radius), at[j].unit().mul(radius), at[k].unit().mul(radius))
+                add(mut o, corner(a, n), corner(b, n), corner(c, n))
+            }
+        }
+    }
+    o
+}

@@ -1,0 +1,1257 @@
+/// Where walkers can go, and many of them going there. The ground is a grid of cells cut out of triangles or out of a Land, several floors above each other
+/// if need be, already drawn back from every edge by a walker's radius: a walker is a point on it. It answers paths, lays flow fields for crowds, and a Herd
+/// walks on it. It knows nothing of pictures or of the game.
+namespace bob
+
+/// radius and height: of the widest and tallest walker. step: how high a ledge it climbs. slope: the steepest ground it walks, radians. cell: how fine the
+/// grid is, metres; a gap is open when it is about the walker's width and a cell more.
+@derive(Copy)
+pub struct Stride { pub radius: f32, pub height: f32, pub step: f32, pub slope: f32, pub cell: f32 }
+pub fn Stride.new() -> Stride { Stride { radius: 0.3, height: 1.8, step: 0.35, slope: 0.8, cell: 0.25 } }
+
+/// A box or a round post standing somewhere, from low to high. hx, hz: half sizes; a round one takes hx for its radius.
+@derive(Copy)
+pub struct Area { pub x: f32, pub z: f32, pub hx: f32, pub hz: f32, pub round: bool, pub low: f32, pub high: f32 }
+pub fn Area.rect(x0: f32, z0: f32, x1: f32, z1: f32) -> Area { Area { x: (x0 + x1) * 0.5, z: (z0 + z1) * 0.5, hx: (x1 - x0) * 0.5, hz: (z1 - z0) * 0.5, round: false, low: -1.0e9, high: 1.0e9 } }
+pub fn Area.circle(x: f32, z: f32, radius: f32) -> Area { Area { x, z, hx: radius, hz: radius, round: true, low: -1.0e9, high: 1.0e9 } }
+/// How far x, z is outside it, seen from above.
+priv fn Area.off(a: Area, x: f32, z: f32) -> f32 {
+    let u = (x - a.x).abs()
+    let v = (z - a.z).abs()
+    if a.round { return std.f32.max(0.0, (u * u + v * v).sqrt() - a.hx) }
+    let p = std.f32.max(0.0, u - a.hx)
+    let q = std.f32.max(0.0, v - a.hz)
+    (p * p + q * q).sqrt()
+}
+
+const NO_CELL: u32 = 0xffff_ffff
+/// Columns to the side of a cluster. Far paths are first found from cluster to cluster.
+const CLUSTER: u64 = 8
+
+@derive(Copy)
+priv struct Heaped { key: f32, at: u32 }
+priv fn heap_put(mut h: Vec<Heaped>, key: f32, at: u32) {
+    let i = h.len()
+    h.push(Heaped { key, at })
+    while i > 0 {
+        let up = (i - 1) / 2
+        let k = h[up].key
+        if k <= key { break }
+        let moved = h[up]
+        h[i] = moved
+        i = up
+    }
+    h[i] = Heaped { key, at }
+}
+priv fn heap_take(mut h: Vec<Heaped>) -> u32 requires h.len() > 0 {
+    let first = h[0].at
+    let last = h.pop() ?? Heaped { key: 0.0, at: 0 }
+    let n = h.len()
+    if n == 0 { return first }
+    let i: u64 = 0
+    loop {
+        let c = i * 2 + 1
+        if c >= n { break }
+        if c + 1 < n && h[c + 1].key < h[c].key { c += 1 }
+        if h[c].key >= last.key { break }
+        let moved = h[c]
+        h[i] = moved
+        i = c
+    }
+    h[i] = last
+    first
+}
+
+/// A connected piece of floor inside one cluster.
+priv struct Region { x: f32, y: f32, z: f32, cluster: u64, first: u32, next: Vec<u32> }
+
+pub struct Paths {
+    pub how: Stride, pub x: f32, pub z: f32, pub wide: u64, pub deep: u64,
+    /// Counts up whenever something is blocked or freed.
+    pub version: u64,
+    priv first: Vec<u32>, priv ys: Vec<f32>, priv cols: Vec<u32>, priv links: Vec<u32>, priv shut: Vec<u16>,
+    priv zone: Vec<u32>, priv regions: Vec<Region>, priv spare: Vec<u32>, priv clusters: Vec<Vec<u32>>, priv island: Vec<u32>,
+    // scratch for searching, kept so that a search allocates nothing once they have grown
+    priv g: Vec<f32>, priv from: Vec<u32>, priv seen: Vec<u32>, priv done: Vec<u32>, priv heap: Vec<Heaped>,
+    priv rg: Vec<f32>, priv rfrom: Vec<u32>, priv rseen: Vec<u32>, priv rway: Vec<u32>, priv chain: Vec<u32>, priv flood: Vec<u32>, priv round: u32,
+}
+
+/// Ways to one goal from everywhere, for as many walkers as like.
+pub struct Flow { pub goal: V3, priv to: u32, priv next: Vec<u32>, priv cost: Vec<u32>, priv buckets: Vec<Vec<u32>> }
+pub fn Flow.new() -> Flow { Flow { goal: v3(0.0, 0.0, 0.0), to: NO_CELL, next: [], cost: [], buckets: [] } }
+
+// ---- building
+
+@derive(Copy)
+priv struct Span { lo: f32, hi: f32, walk: bool, next: u32 }
+
+priv struct Cut { p: [V3; 8], n: u64 }
+/// What is left of a flat polygon on the side of `at` that `side` points to, along x (axis 0) or z.
+priv fn Cut.keep(c: Cut, axis: u32, at: f32, side: f32) -> Cut {
+    let o = Cut { p: [v3(0.0, 0.0, 0.0); 8], n: 0 }
+    for i in 0..c.n {
+        let a = c.p[i]
+        let b = c.p[(i + 1) % c.n]
+        let da = ((if axis == 0 { a.x } else { a.z }) - at) * side
+        let db = ((if axis == 0 { b.x } else { b.z }) - at) * side
+        if da >= 0.0 && o.n < 8 {
+            o.p[o.n] = a
+            o.n += 1
+        }
+        if ((da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0)) && o.n < 8 {
+            o.p[o.n] = a.add(b.sub(a).mul(da / (da - db)))
+            o.n += 1
+        }
+    }
+    o
+}
+
+priv fn span_in(mut pool: Vec<Span>, mut heads: Vec<u32>, col: u64, lo: f32, hi: f32, walk: bool, step: f32) {
+    let s = Span { lo, hi, walk, next: NO_CELL }
+    let before = NO_CELL
+    let at = heads[col]
+    while at != NO_CELL {
+        let o = pool[at.to_u64()]
+        if o.lo > s.hi + 0.01 { break }
+        if o.hi < s.lo - 0.01 {
+            before = at
+        } else {
+            // the higher top says whether one can stand there; tops a step apart both count
+            if (o.hi - s.hi).abs() <= step { s.walk = s.walk || o.walk } else if o.hi > s.hi { s.walk = o.walk }
+            s.lo = std.f32.min(s.lo, o.lo)
+            s.hi = std.f32.max(s.hi, o.hi)
+        }
+        at = o.next
+    }
+    // `at` is now the first span above; everything between `before` and it has been taken in
+    s.next = at
+    let id = pool.len().to_u32()
+    pool.push(s)
+    if before == NO_CELL { heads[col] = id } else { pool[before.to_u64()].next = id }
+}
+
+/// The ground made of these triangles, wound either way.
+pub fn Paths.new(points: [V3], order: [u32], how: Stride) -> Paths requires how.cell > 0.0 && points.len() > 0 {
+    let lo = points[0]
+    let hi = points[0]
+    for p in points {
+        lo = v3(std.f32.min(lo.x, p.x), std.f32.min(lo.y, p.y), std.f32.min(lo.z, p.z))
+        hi = v3(std.f32.max(hi.x, p.x), std.f32.max(hi.y, p.y), std.f32.max(hi.z, p.z))
+    }
+    let size = how.cell
+    let wide = std.num.max(1u64, std.f32.ceil((hi.x - lo.x) / size - 0.001).to_u64())
+    let deep = std.num.max(1u64, std.f32.ceil((hi.z - lo.z) / size - 0.001).to_u64())
+    let heads: Vec<u32> = Vec.filled(wide * deep, NO_CELL)
+    let pool: Vec<Span> = []
+    let (_, level) = std.f32.sin_cos(how.slope)
+    for t in 0..order.len() / 3 {
+        let a = points[order[t * 3].to_u64()]
+        let b = points[order[t * 3 + 1].to_u64()]
+        let c = points[order[t * 3 + 2].to_u64()]
+        let n = b.sub(a).cross(c.sub(a))
+        let long = n.size()
+        if long < 1.0e-9 { continue }
+        let flat = n.y.abs() / long
+        let walk = flat >= level
+        // a floor's edge on a cell's edge does not spill into the next cell; a wall standing there goes into one of the two
+        let low = if flat < 0.1 { -0.0001 } else { 0.0001 }
+        let tri = Cut { p: [a, b, c, a, a, a, a, a], n: 3 }
+        let z0 = std.f32.min(a.z, std.f32.min(b.z, c.z)) - lo.z
+        let z1 = std.f32.max(a.z, std.f32.max(b.z, c.z)) - lo.z
+        let j0 = std.f32.max(0.0, z0 / size - 0.01).to_u64()
+        let j1 = std.num.min(deep - 1, std.f32.max(0.0, z1 / size + 0.01).to_u64())
+        for j in j0..j1 + 1 {
+            let row = tri.keep(1, lo.z + j.to_f32() * size + low, 1.0).keep(1, lo.z + (j + 1).to_f32() * size - 0.0001, -1.0)
+            if row.n < 3 { continue }
+            let x0 = row.p[0].x
+            let x1 = x0
+            for k in 1..row.n {
+                x0 = std.f32.min(x0, row.p[k].x)
+                x1 = std.f32.max(x1, row.p[k].x)
+            }
+            let i0 = std.f32.max(0.0, (x0 - lo.x) / size - 0.01).to_u64()
+            let i1 = std.num.min(wide - 1, std.f32.max(0.0, (x1 - lo.x) / size + 0.01).to_u64())
+            for i in i0..i1 + 1 {
+                let part = row.keep(0, lo.x + i.to_f32() * size + low, 1.0).keep(0, lo.x + (i + 1).to_f32() * size - 0.0001, -1.0)
+                if part.n < 3 { continue }
+                let y0 = part.p[0].y
+                let y1 = y0
+                for k in 1..part.n {
+                    y0 = std.f32.min(y0, part.p[k].y)
+                    y1 = std.f32.max(y1, part.p[k].y)
+                }
+                span_in(mut pool, mut heads, j * wide + i, y0, y1, walk, how.step)
+            }
+        }
+    }
+    let first: Vec<u32> = [0u32]
+    let ys: Vec<f32> = []
+    let tops: Vec<f32> = []
+    for col in 0..wide * deep {
+        let at = heads[col]
+        while at != NO_CELL {
+            let s = pool[at.to_u64()]
+            let top = if s.next == NO_CELL { 1.0e9 } else { pool[s.next.to_u64()].lo }
+            if s.walk && top - s.hi >= how.height {
+                ys.push(s.hi)
+                tops.push(top)
+            }
+            at = s.next
+        }
+        first.push(ys.len().to_u32())
+    }
+    settle(how, lo.x, lo.z, wide, deep, move first, move ys, tops)
+}
+
+/// The ground of a Land from x0, z0 to x1, z1, with what stands on it: nothing walks where one of those is.
+pub fn Paths.from_land(l: Land, x0: f32, z0: f32, x1: f32, z1: f32, things: [Area], how: Stride) -> Paths requires how.cell > 0.0 && x1 > x0 && z1 > z0 {
+    let size = how.cell
+    let wide = std.num.max(1u64, std.f32.ceil((x1 - x0) / size - 0.001).to_u64())
+    let deep = std.num.max(1u64, std.f32.ceil((z1 - z0) / size - 0.001).to_u64())
+    let taken: Vec<bool> = Vec.filled(wide * deep, false)
+    for a in things {
+        let hz = if a.round { a.hx } else { a.hz }
+        let i0 = std.f32.clamp((a.x - a.hx - x0) / size, 0.0, wide.to_f32()).to_u64()
+        let i1 = std.f32.clamp((a.x + a.hx - x0) / size + 1.0, 0.0, wide.to_f32()).to_u64()
+        let j0 = std.f32.clamp((a.z - hz - z0) / size, 0.0, deep.to_f32()).to_u64()
+        let j1 = std.f32.clamp((a.z + hz - z0) / size + 1.0, 0.0, deep.to_f32()).to_u64()
+        for j in j0..j1 {
+            for i in i0..i1 {
+                // any part of the cell covered
+                if a.off(x0 + (i.to_f32() + 0.5) * size, z0 + (j.to_f32() + 0.5) * size) < size * 0.49 { taken[j * wide + i] = true }
+            }
+        }
+    }
+    let (_, level) = std.f32.sin_cos(how.slope)
+    let first: Vec<u32> = [0u32]
+    let ys: Vec<f32> = []
+    let tops: Vec<f32> = []
+    for j in 0..deep {
+        for i in 0..wide {
+            if !taken[j * wide + i] {
+                let x = x0 + (i.to_f32() + 0.5) * size
+                let z = z0 + (j.to_f32() + 0.5) * size
+                let soil = l.soil(x, z)
+                let y = l.at(x, z)
+                let n = v3(l.soil(x - size, z) - l.soil(x + size, z), size * 2.0, l.soil(x, z - size) - l.soil(x, z + size)).unit()
+                if y > soil + 0.001 {
+                    let steep = false
+                    for d in l.decks {
+                        if x >= d.x0 && x <= d.x1 && z >= d.z0 && z <= d.z1 && (d.high - d.low).abs() / std.f32.max(0.001, d.x1 - d.x0) * level > (1.0 - level * level).sqrt() { steep = true }
+                    }
+                    if !steep {
+                        ys.push(y)
+                        tops.push(1.0e9)
+                    }
+                } else if n.y >= level {
+                    ys.push(y)
+                    tops.push(1.0e9)
+                }
+            }
+            first.push(ys.len().to_u32())
+        }
+    }
+    settle(how, x0, z0, wide, deep, move first, move ys, tops)
+}
+
+const DX: [i64; 8] = [1, 0, -1, 0, 1, -1, -1, 1]
+const DZ: [i64; 8] = [0, 1, 0, -1, 1, 1, -1, -1]
+
+/// From floors in columns to cells that know their neighbours, drawn back from the edges by the walker's radius.
+priv fn settle(how: Stride, x: f32, z: f32, wide: u64, deep: u64, move first: Vec<u32>, move ys: Vec<f32>, tops: Vec<f32>) -> Paths {
+    let n = ys.len()
+    let cols: Vec<u32> = Vec.filled(n, 0u32)
+    for col in 0..wide * deep { for c in first[col]..first[col + 1] { cols[c.to_u64()] = col.to_u32() } }
+    let links: Vec<u32> = Vec.filled(n * 8, NO_CELL)
+    for c in 0..n {
+        let col = cols[c].to_u64()
+        let i = (col % wide).to_i64()
+        let j = (col / wide).to_i64()
+        for k in 0u64..4 {
+            let a = i + DX[k]
+            let b = j + DZ[k]
+            if a < 0 || b < 0 || a >= wide.to_i64() || b >= deep.to_i64() { continue }
+            let there = b.to_u64() * wide + a.to_u64()
+            let best = how.step + 0.001
+            for o in first[there]..first[there + 1] {
+                let d = (ys[o.to_u64()] - ys[c]).abs()
+                if d <= best && std.f32.min(tops[c], tops[o.to_u64()]) - std.f32.max(ys[c], ys[o.to_u64()]) >= how.height {
+                    best = d
+                    links[c * 8 + k] = o
+                }
+            }
+        }
+    }
+    // a link must lead back, and a diagonal is open only when both ways round the corner arrive at the same cell
+    for c in 0..n {
+        for k in 0u64..4 {
+            let o = links[c * 8 + k]
+            if o != NO_CELL && links[o.to_u64() * 8 + (k + 2) % 4] != c.to_u32() { links[c * 8 + k] = NO_CELL }
+        }
+    }
+    for c in 0..n {
+        for k in 0u64..4 {
+            let a = links[c * 8 + k]
+            let b = links[c * 8 + (k + 1) % 4]
+            if a == NO_CELL || b == NO_CELL { continue }
+            let q = links[a.to_u64() * 8 + (k + 1) % 4]
+            if q != NO_CELL && q == links[b.to_u64() * 8 + k] { links[c * 8 + 4 + k] = q }
+        }
+    }
+    // how far each cell is from an edge, in half cells: 2 straight, 3 across
+    let room = std.f32.max(0.0, std.f32.ceil((how.radius - how.cell * 0.5) / how.cell * 2.0 - 0.001)).to_u64()
+    let far: Vec<u64> = Vec.filled(n, room)
+    let waves: Vec<Vec<u32>> = []
+    for _ in 0..room { waves.push([]) }
+    if room > 0 {
+        for c in 0..n {
+            for k in 0u64..8 {
+                if links[c * 8 + k] == NO_CELL {
+                    far[c] = 0
+                    waves[0].push(c.to_u32())
+                    break
+                }
+            }
+        }
+    }
+    for d in 0..room {
+        let w: u64 = 0
+        while w < waves[d].len() {
+            let c = waves[d][w].to_u64()
+            w += 1
+            if far[c] != d { continue }
+            for k in 0u64..8 {
+                let o = links[c * 8 + k]
+                let e = d + (if k < 4 { 2 } else { 3 })
+                if o == NO_CELL || e >= far[o.to_u64()] { continue }
+                far[o.to_u64()] = e
+                waves[e].push(o)
+            }
+        }
+    }
+    let name: Vec<u32> = Vec.filled(n, NO_CELL)
+    let count: u32 = 0
+    for c in 0..n {
+        if far[c] >= room {
+            name[c] = count
+            count += 1
+        }
+    }
+    let kept_first: Vec<u32> = [0u32]
+    let kept_ys: Vec<f32> = []
+    let kept_cols: Vec<u32> = []
+    let kept_links: Vec<u32> = []
+    for col in 0..wide * deep {
+        for c in first[col]..first[col + 1] {
+            let c = c.to_u64()
+            if name[c] == NO_CELL { continue }
+            kept_ys.push(ys[c])
+            kept_cols.push(col.to_u32())
+            for k in 0u64..8 {
+                let o = links[c * 8 + k]
+                // a corner is open only if both cells beside it are still there
+                let cut = k >= 4 && o != NO_CELL && (name[links[c * 8 + k - 4].to_u64()] == NO_CELL || name[links[c * 8 + (k - 3) % 4].to_u64()] == NO_CELL)
+                kept_links.push(if o == NO_CELL || cut { NO_CELL } else { name[o.to_u64()] })
+            }
+        }
+        kept_first.push(kept_ys.len().to_u32())
+    }
+    let m = kept_ys.len()
+    let across = (wide + CLUSTER - 1) / CLUSTER
+    let clusters: Vec<Vec<u32>> = []
+    for _ in 0..across * ((deep + CLUSTER - 1) / CLUSTER) { clusters.push([]) }
+    let p = Paths {
+        how, x, z, wide, deep, version: 0,
+        first: move kept_first, ys: move kept_ys, cols: move kept_cols, links: move kept_links, shut: Vec.filled(m, 0u16),
+        zone: Vec.filled(m, NO_CELL), regions: [], spare: [], clusters: move clusters, island: [],
+        g: Vec.filled(m, 0.0f32), from: Vec.filled(m, 0u32), seen: Vec.filled(m, 0u32), done: Vec.filled(m, 0u32), heap: [],
+        rg: [], rfrom: [], rseen: [], rway: [], chain: [], flood: [], round: 0,
+    }
+    for k in 0..p.clusters.len() { p.gather(k) }
+    for k in 0..p.clusters.len() { p.join(k) }
+    p.isle()
+    p
+}
+
+// ---- cells and regions
+
+pub fn Paths.cells(p: Paths) -> u64 { p.ys.len() }
+
+/// The neighbour that can be walked to in direction k, if any.
+@inline
+priv fn Paths.open(p: Paths, c: u32, k: u64) -> u32 {
+    let at = c.to_u64() * 8
+    let o = p.links[at + k]
+    if o == NO_CELL || p.shut[o.to_u64()] > 0 { return NO_CELL }
+    if k >= 4 {
+        let a = p.links[at + k - 4]
+        let b = p.links[at + (k - 3) % 4]
+        if p.shut[a.to_u64()] > 0 || p.shut[b.to_u64()] > 0 { return NO_CELL }
+    }
+    o
+}
+priv fn Paths.column(p: Paths, c: u32) -> (i64, i64) {
+    let col = p.cols[c.to_u64()].to_u64()
+    ((col % p.wide).to_i64(), (col / p.wide).to_i64())
+}
+/// The middle of a cell.
+priv fn Paths.middle(p: Paths, c: u32) -> V3 {
+    let (i, j) = p.column(c)
+    v3(p.x + (i.to_f32() + 0.5) * p.how.cell, p.ys[c.to_u64()], p.z + (j.to_f32() + 0.5) * p.how.cell)
+}
+priv fn Paths.cluster_of(p: Paths, c: u32) -> u64 {
+    let (i, j) = p.column(c)
+    j.to_u64() / CLUSTER * ((p.wide + CLUSTER - 1) / CLUSTER) + i.to_u64() / CLUSTER
+}
+
+/// Cuts a cluster's open cells into connected regions.
+priv fn Paths.gather(mut p: Paths, k: u64) {
+    let across = (p.wide + CLUSTER - 1) / CLUSTER
+    let i0 = k % across * CLUSTER
+    let j0 = k / across * CLUSTER
+    for j in j0..std.num.min(p.deep, j0 + CLUSTER) {
+        for i in i0..std.num.min(p.wide, i0 + CLUSTER) {
+            for c in p.first[j * p.wide + i]..p.first[j * p.wide + i + 1] {
+                if p.shut[c.to_u64()] > 0 || p.zone[c.to_u64()] != NO_CELL { continue }
+                let id = p.spare.pop() ?? p.regions.len().to_u32()
+                if id.to_u64() == p.regions.len() {
+                    p.regions.push(Region { x: 0.0, y: 0.0, z: 0.0, cluster: 0, first: 0, next: [] })
+                    p.rg.push(0.0)
+                    p.rfrom.push(0)
+                    p.rseen.push(0)
+                    p.rway.push(0)
+                    p.island.push(NO_CELL)
+                }
+                let sum = v3(0.0, 0.0, 0.0)
+                let many: u64 = 0
+                p.flood.clear()
+                p.flood.push(c)
+                p.zone[c.to_u64()] = id
+                while p.flood.len() > 0 {
+                    let a = p.flood.pop() ?? 0
+                    sum = sum.add(p.middle(a))
+                    many += 1
+                    for d in 0u64..4 {
+                        let o = p.open(a, d)
+                        if o == NO_CELL || p.zone[o.to_u64()] != NO_CELL || p.cluster_of(o) != k { continue }
+                        p.zone[o.to_u64()] = id
+                        p.flood.push(o)
+                    }
+                }
+                let mid = sum.mul(1.0 / many.to_f32())
+                let r = id.to_u64()
+                p.regions[r].x = mid.x
+                p.regions[r].y = mid.y
+                p.regions[r].z = mid.z
+                p.regions[r].cluster = k
+                p.regions[r].first = c
+                p.clusters[k].push(id)
+            }
+        }
+    }
+}
+/// Tells the regions of a cluster and their neighbours about each other.
+priv fn Paths.join(mut p: Paths, k: u64) {
+    let across = (p.wide + CLUSTER - 1) / CLUSTER
+    let i0 = k % across * CLUSTER
+    let j0 = k / across * CLUSTER
+    for j in j0..std.num.min(p.deep, j0 + CLUSTER) {
+        for i in i0..std.num.min(p.wide, i0 + CLUSTER) {
+            if i != i0 && j != j0 && i != i0 + CLUSTER - 1 && j != j0 + CLUSTER - 1 { continue }
+            for c in p.first[j * p.wide + i]..p.first[j * p.wide + i + 1] {
+                let a = p.zone[c.to_u64()]
+                if a == NO_CELL { continue }
+                for d in 0u64..4 {
+                    let o = p.open(c, d)
+                    if o == NO_CELL { continue }
+                    let b = p.zone[o.to_u64()]
+                    if b == a || b == NO_CELL { continue }
+                    if !p.regions[a.to_u64()].next.contains(b) { p.regions[a.to_u64()].next.push(b) }
+                    if !p.regions[b.to_u64()].next.contains(a) { p.regions[b.to_u64()].next.push(a) }
+                }
+            }
+        }
+    }
+}
+/// Which regions reach each other at all.
+priv fn Paths.isle(mut p: Paths) {
+    for r in 0..p.island.len() { p.island[r] = NO_CELL }
+    for start in 0..p.regions.len() {
+        if p.island[start] != NO_CELL { continue }
+        p.island[start] = start.to_u32()
+        p.flood.clear()
+        p.flood.push(start.to_u32())
+        while p.flood.len() > 0 {
+            let a = (p.flood.pop() ?? 0).to_u64()
+            for k in 0..p.regions[a].next.len() {
+                let b = p.regions[a].next[k]
+                if p.island[b.to_u64()] != NO_CELL { continue }
+                p.island[b.to_u64()] = start.to_u32()
+                p.flood.push(b)
+            }
+        }
+    }
+}
+
+// ---- blocking
+
+/// A door shuts, a barricade goes up: no walker's middle comes within its radius of the area. Blocks may overlap; free each one as it was blocked. Flows
+/// laid before still point the old way: lay them again.
+pub fn Paths.block(mut p: Paths, a: Area) { p.shutter(a, true) }
+pub fn Paths.free(mut p: Paths, a: Area) { p.shutter(a, false) }
+priv fn Paths.shutter(mut p: Paths, a: Area, on: bool) {
+    let size = p.how.cell
+    let reach = p.how.radius
+    let hz = if a.round { a.hx } else { a.hz }
+    let i0 = std.f32.clamp((a.x - a.hx - reach - p.x) / size, 0.0, p.wide.to_f32()).to_u64()
+    let i1 = std.f32.clamp((a.x + a.hx + reach - p.x) / size + 1.0, 0.0, p.wide.to_f32()).to_u64()
+    let j0 = std.f32.clamp((a.z - hz - reach - p.z) / size, 0.0, p.deep.to_f32()).to_u64()
+    let j1 = std.f32.clamp((a.z + hz + reach - p.z) / size + 1.0, 0.0, p.deep.to_f32()).to_u64()
+    if i0 >= i1 || j0 >= j1 { return }
+    let changed = false
+    for j in j0..j1 {
+        for i in i0..i1 {
+            if a.off(p.x + (i.to_f32() + 0.5) * size, p.z + (j.to_f32() + 0.5) * size) >= reach { continue }
+            for c in p.first[j * p.wide + i]..p.first[j * p.wide + i + 1] {
+                let c = c.to_u64()
+                if p.ys[c] < a.low - p.how.height || p.ys[c] > a.high { continue }
+                if on { p.shut[c] += 1 } else if p.shut[c] > 0 { p.shut[c] -= 1 }
+                changed = true
+            }
+        }
+    }
+    if !changed { return }
+    p.version += 1
+    let across = (p.wide + CLUSTER - 1) / CLUSTER
+    // a corner passes through its neighbours, so a cell's shutting can reach one column into the next cluster
+    let a0 = (std.num.max(i0, 1u64) - 1) / CLUSTER
+    let a1 = std.num.min(p.wide - 1, i1) / CLUSTER
+    let b0 = (std.num.max(j0, 1u64) - 1) / CLUSTER
+    let b1 = std.num.min(p.deep - 1, j1) / CLUSTER
+    for b in b0..b1 + 1 {
+        for q in a0..a1 + 1 {
+            let k = b * across + q
+            while p.clusters[k].len() > 0 {
+                let id = p.clusters[k].pop() ?? 0
+                let r = id.to_u64()
+                while p.regions[r].next.len() > 0 {
+                    let o = (p.regions[r].next.pop() ?? 0).to_u64()
+                    let keep: u64 = 0
+                    for t in 0..p.regions[o].next.len() {
+                        let v = p.regions[o].next[t]
+                        if v == id { continue }
+                        p.regions[o].next[keep] = v
+                        keep += 1
+                    }
+                    while p.regions[o].next.len() > keep { let _ = p.regions[o].next.pop() ?? 0 }
+                }
+                p.spare.push(id)
+            }
+            for j in b * CLUSTER..std.num.min(p.deep, (b + 1) * CLUSTER) {
+                for i in q * CLUSTER..std.num.min(p.wide, (q + 1) * CLUSTER) {
+                    for c in p.first[j * p.wide + i]..p.first[j * p.wide + i + 1] { p.zone[c.to_u64()] = NO_CELL }
+                }
+            }
+        }
+    }
+    for b in b0..b1 + 1 { for q in a0..a1 + 1 { p.gather(b * across + q) } }
+    for b in b0..b1 + 1 { for q in a0..a1 + 1 { p.join(b * across + q) } }
+    p.isle()
+}
+
+// ---- asking
+
+/// The open cell at a place: of the floors in that column the one nearest in height. NO_CELL off the walkable ground.
+priv fn Paths.under(p: Paths, at: V3) -> u32 {
+    let u = (at.x - p.x) / p.how.cell
+    let v = (at.z - p.z) / p.how.cell
+    if u < 0.0 || v < 0.0 || u >= p.wide.to_f32() || v >= p.deep.to_f32() { return NO_CELL }
+    let col = v.to_u64() * p.wide + u.to_u64()
+    let best = NO_CELL
+    let off: f32 = 1.0e9
+    for c in p.first[col]..p.first[col + 1] {
+        let d = (p.ys[c.to_u64()] - at.y).abs()
+        if d < off && p.shut[c.to_u64()] == 0 {
+            off = d
+            best = c
+        }
+    }
+    best
+}
+/// The open cell closest to a place, rings of columns outward; with `island`, only one that can be reached from there.
+priv fn Paths.close(p: Paths, at: V3, island: u32) -> u32 {
+    let here = p.under(at)
+    if here != NO_CELL && (island == NO_CELL || p.island[p.zone[here.to_u64()].to_u64()] == island) && (p.ys[here.to_u64()] - at.y).abs() <= p.how.height { return here }
+    let ci = std.f32.clamp((at.x - p.x) / p.how.cell, 0.0, (p.wide - 1).to_f32()).to_u64().to_i64()
+    let cj = std.f32.clamp((at.z - p.z) / p.how.cell, 0.0, (p.deep - 1).to_f32()).to_u64().to_i64()
+    let best = NO_CELL
+    let off: f32 = 1.0e18
+    let far = std.num.max(p.wide, p.deep).to_i64()
+    let ring: i64 = 0
+    while ring <= far {
+        let near = (ring - 1).to_f32() * p.how.cell
+        if best != NO_CELL && near > 0.0 && near * near > off { break }
+        let j = cj - ring
+        while j <= cj + ring {
+            if j >= 0 && j < p.deep.to_i64() {
+                let pace = if j == cj - ring || j == cj + ring || ring == 0 { 1 } else { ring * 2 }
+                let i = ci - ring
+                while i <= ci + ring {
+                    if i >= 0 && i < p.wide.to_i64() {
+                        let col = j.to_u64() * p.wide + i.to_u64()
+                        for c in p.first[col]..p.first[col + 1] {
+                            if p.shut[c.to_u64()] > 0 || (island != NO_CELL && p.island[p.zone[c.to_u64()].to_u64()] != island) { continue }
+                            let d = p.middle(c).sub(at)
+                            let q = d.dot(d)
+                            if q < off {
+                                off = q
+                                best = c
+                            }
+                        }
+                    }
+                    i += pace
+                }
+            }
+            j += 1
+        }
+        ring += 1
+    }
+    best
+}
+/// A place within its own cell stays as it is; elsewhere the cell's middle.
+priv fn Paths.spot(p: Paths, at: V3, c: u32) -> V3 {
+    if p.under(at) == c { v3(at.x, p.ys[c.to_u64()], at.z) } else { p.middle(c) }
+}
+
+/// The walkable place nearest to `at`; `at` itself when there is none anywhere.
+pub fn Paths.nearest(p: Paths, at: V3) -> V3 {
+    let c = p.close(at, NO_CELL)
+    if c == NO_CELL { at } else { p.spot(at, c) }
+}
+/// Some walkable place, the same one for the same seed.
+pub fn Paths.random(p: Paths, seed: u64) -> V3 {
+    let n = p.ys.len()
+    if n == 0 { return v3(p.x, 0.0, p.z) }
+    let h = (seed % 0x7fff_ffff) * 0x9e37_79b1 + 0x2545_f491
+    for _ in 0u64..64 {
+        h = (h ^ (h >> 29)) % 0x7fff_ffff * 0x85eb_ca6b + 0x1234_5677
+        let c = (h >> 16) % n
+        if p.shut[c] == 0 { return p.middle(c.to_u32()) }
+    }
+    for c in 0..n { if p.shut[c] == 0 { return p.middle(c.to_u32()) } }
+    v3(p.x, 0.0, p.z)
+}
+
+/// Goes straight from a place in cell c towards `to`, cell by cell. Returns the cell it ends in when nothing is in the way, else NO_CELL.
+priv fn Paths.sight(p: Paths, c: u32, from: V3, to: V3) -> u32 {
+    let size = p.how.cell
+    let u = (from.x - p.x) / size
+    let v = (from.z - p.z) / size
+    let du = (to.x - p.x) / size - u
+    let dv = (to.z - p.z) / size - v
+    let (i, j) = p.column(c)
+    let ti = std.f32.floor((to.x - p.x) / size).to_i64()
+    let tj = std.f32.floor((to.z - p.z) / size).to_i64()
+    let kx: u64 = if du > 0.0 { 0 } else { 2 }
+    let kz: u64 = if dv > 0.0 { 1 } else { 3 }
+    // how much of the line is behind at the next upright and the next level grid line, and between two of them
+    let ox = if du.abs() > 1.0e-6 { 1.0 / du.abs() } else { 1.0e9 }
+    let oz = if dv.abs() > 1.0e-6 { 1.0 / dv.abs() } else { 1.0e9 }
+    let nx = std.f32.max(0.0, if du > 0.0 { i.to_f32() + 1.0 - u } else { u - i.to_f32() }) * ox
+    let nz = std.f32.max(0.0, if dv > 0.0 { j.to_f32() + 1.0 - v } else { v - j.to_f32() }) * oz
+    // counted per axis, so that rounding never steps past the end
+    let xs = (ti - i).abs()
+    let zs = (tj - j).abs()
+    let at = c
+    while xs > 0 || zs > 0 {
+        if xs > 0 && zs > 0 && (nx - nz).abs() < 1.0e-5 {
+            at = p.open(at, if kx == 0 { if kz == 1 { 4 } else { 7 } } else { if kz == 1 { 5 } else { 6 } })
+            nx += ox
+            nz += oz
+            xs -= 1
+            zs -= 1
+        } else if zs == 0 || (xs > 0 && nx < nz) {
+            at = p.open(at, kx)
+            nx += ox
+            xs -= 1
+        } else {
+            at = p.open(at, kz)
+            nz += oz
+            zs -= 1
+        }
+        if at == NO_CELL { return NO_CELL }
+    }
+    at
+}
+priv fn Paths.sees(p: Paths, c: u32, from: V3, to: V3, goal: u32) -> bool { p.sight(c, from, to) == goal }
+
+/// Whether one can walk straight from one place to the other.
+pub fn Paths.clear_line(p: Paths, from: V3, to: V3) -> bool {
+    let a = p.under(from)
+    let b = p.under(to)
+    a != NO_CELL && b != NO_CELL && p.sees(a, from, to, b)
+}
+
+priv fn Paths.fresh(mut p: Paths) {
+    if p.round == 0xffff_fffe {
+        for c in 0..p.seen.len() {
+            p.seen[c] = 0
+            p.done[c] = 0
+        }
+        for r in 0..p.rseen.len() {
+            p.rseen[r] = 0
+            p.rway[r] = 0
+        }
+        p.round = 0
+    }
+    p.round += 1
+}
+priv fn Paths.apart(p: Paths, a: u64, b: u64) -> f32 {
+    let x = p.regions[a].x - p.regions[b].x
+    let y = p.regions[a].y - p.regions[b].y
+    let z = p.regions[a].z - p.regions[b].z
+    (x * x + y * y + z * z).sqrt()
+}
+/// The rough way, region to region; marks its regions as where the fine search may go.
+priv fn Paths.corridor(mut p: Paths, a: u32, b: u32) {
+    let round = p.round
+    p.heap.clear()
+    p.rg[a.to_u64()] = 0.0
+    p.rseen[a.to_u64()] = round
+    p.rfrom[a.to_u64()] = a
+    heap_put(mut p.heap, 0.0, a)
+    while p.heap.len() > 0 {
+        let r = heap_take(mut p.heap)
+        if r == b { break }
+        let at = r.to_u64()
+        for k in 0..p.regions[at].next.len() {
+            let o = p.regions[at].next[k]
+            let s = o.to_u64()
+            let g = p.rg[at] + p.apart(at, s)
+            if p.rseen[s] == round && g >= p.rg[s] { continue }
+            p.rseen[s] = round
+            p.rg[s] = g
+            p.rfrom[s] = r
+            heap_put(mut p.heap, g + p.apart(s, b.to_u64()), o)
+        }
+    }
+    let r = b
+    loop {
+        let at = r.to_u64()
+        p.rway[at] = round
+        if r == a { break }
+        r = p.rfrom[at]
+    }
+}
+/// A* over the cells of the corridor. Leaves the cells from a to b in `chain`.
+priv fn Paths.search(mut p: Paths, a: u32, b: u32) -> bool {
+    let round = p.round
+    let (bi, bj) = p.column(b)
+    p.heap.clear()
+    p.g[a.to_u64()] = 0.0
+    p.seen[a.to_u64()] = round
+    p.from[a.to_u64()] = a
+    heap_put(mut p.heap, 0.0, a)
+    while p.heap.len() > 0 {
+        let c = heap_take(mut p.heap)
+        if c == b { break }
+        let at = c.to_u64()
+        if p.done[at] == round { continue }
+        p.done[at] = round
+        for k in 0u64..8 {
+            let o = p.open(c, k)
+            if o == NO_CELL { continue }
+            let s = o.to_u64()
+            if p.done[s] == round || p.rway[p.zone[s].to_u64()] != round { continue }
+            let g = p.g[at] + (if k < 4 { 1.0 } else { 1.41421 })
+            if p.seen[s] == round && g >= p.g[s] { continue }
+            p.seen[s] = round
+            p.g[s] = g
+            p.from[s] = c
+            let (i, j) = p.column(o)
+            let x = (i - bi).abs().to_f32()
+            let z = (j - bj).abs().to_f32()
+            // a touch more than the true distance, so that of equally short ways one is followed and not all
+            heap_put(mut p.heap, g + (std.f32.max(x, z) + 0.41421 * std.f32.min(x, z)) * 1.002, o)
+        }
+    }
+    if p.seen[b.to_u64()] != round { return false }
+    p.chain.clear()
+    let c = b
+    while c != a {
+        p.chain.push(c)
+        c = p.from[c.to_u64()]
+    }
+    p.chain.push(a)
+    let n = p.chain.len()
+    for k in 0..n / 2 {
+        let t = p.chain[k]
+        let u = p.chain[n - 1 - k]
+        p.chain[k] = u
+        p.chain[n - 1 - k] = t
+    }
+    true
+}
+
+/// The way from one place to another as corners to walk to in turn, written into `out`, which is emptied first: the first is `from` (or the walkable place
+/// nearest it), the last `to`. False when `to` cannot be got to; then the way leads to the nearest place that can.
+pub fn Paths.path(mut p: Paths, from: V3, to: V3, mut out: Vec<V3>) -> bool {
+    out.clear()
+    let a = p.close(from, NO_CELL)
+    if a == NO_CELL { return false }
+    let isle = p.island[p.zone[a.to_u64()].to_u64()]
+    let meant = p.close(to, NO_CELL)
+    let b = p.close(to, isle)
+    let end = p.spot(to, b)
+    let reached = meant == b && (end.sub(to).x.abs() + end.sub(to).z.abs()) <= p.how.cell * 2.0 + p.how.radius * 2.0
+    let start = p.spot(from, a)
+    out.push(start)
+    if p.sees(a, start, end, b) {
+        out.push(end)
+        return reached
+    }
+    p.fresh()
+    p.corridor(p.zone[a.to_u64()], p.zone[b.to_u64()])
+    if !p.search(a, b) { return false }
+    p.pull(start, end, mut out)
+    reached
+}
+/// Straightens the chain of cells: from each corner, the farthest cell still in sight.
+priv fn Paths.pull(p: Paths, start: V3, end: V3, mut out: Vec<V3>) {
+    let last = p.chain.len() - 1
+    let here = start
+    let cell = p.chain[0]
+    let k: u64 = 0
+    while k < last {
+        // strides that double until the view is lost, then halved back
+        let good = k + 1
+        let bad = last + 1
+        let stride: u64 = 2
+        while bad > last && good < last {
+            let t = std.num.min(last, k + stride)
+            let c = p.chain[t]
+            if p.sees(cell, here, if t == last { end } else { p.middle(c) }, c) {
+                good = t
+                stride *= 2
+            } else {
+                bad = t
+            }
+        }
+        while bad <= last && bad - good > 1 {
+            let t = (good + bad) / 2
+            let c = p.chain[t]
+            if p.sees(cell, here, if t == last { end } else { p.middle(c) }, c) { good = t } else { bad = t }
+        }
+        k = good
+        cell = p.chain[k]
+        here = if k == last { end } else { p.middle(cell) }
+        out.push(here)
+    }
+    if last == 0 { out.push(end) }
+}
+
+// ---- flows
+
+/// Lays the ways to `goal` into f: once for a goal, then every walker reads it. It takes a few thousandths of a second on a large ground.
+pub fn Paths.flow(p: Paths, goal: V3, mut f: Flow) {
+    let n = p.ys.len()
+    f.next.clear()
+    f.cost.clear()
+    for _ in 0..n {
+        f.next.push(NO_CELL)
+        f.cost.push(NO_CELL)
+    }
+    for _ in f.buckets.len()..16 { f.buckets.push([]) }
+    f.to = p.close(goal, NO_CELL)
+    if f.to == NO_CELL { return }
+    f.goal = p.spot(goal, f.to)
+    // steps cost 10 straight and 14 across, so the waiting cells fit in a ring of 16 lists
+    f.cost[f.to.to_u64()] = 0
+    f.buckets[0].push(f.to)
+    let waiting: u64 = 1
+    let d: u32 = 0
+    while waiting > 0 {
+        let b = d.to_u64() % 16
+        while f.buckets[b].len() > 0 {
+            let c = f.buckets[b].pop() ?? 0
+            waiting -= 1
+            if f.cost[c.to_u64()] != d { continue }
+            for k in 0u64..8 {
+                let o = p.open(c, k)
+                if o == NO_CELL { continue }
+                let e = d + (if k < 4 { 10 } else { 14 })
+                if e >= f.cost[o.to_u64()] { continue }
+                f.cost[o.to_u64()] = e
+                f.next[o.to_u64()] = c
+                f.buckets[e.to_u64() % 16].push(o)
+                waiting += 1
+            }
+        }
+        d += 1
+    }
+}
+/// Whether the goal can be got to from there.
+pub fn Flow.reaches(f: Flow, p: Paths, at: V3) -> bool {
+    let c = p.under(at)
+    c != NO_CELL && c.to_u64() < f.cost.len() && f.cost[c.to_u64()] != NO_CELL
+}
+/// Which way to walk from there: a level direction of length 1, or nothing where there is no way.
+pub fn Flow.way(f: Flow, p: Paths, at: V3) -> V3 {
+    let c = p.under(at)
+    if c == NO_CELL { return v3(0.0, 0.0, 0.0) }
+    let d = f.towards(p, c, at).sub(at)
+    let long = (d.x * d.x + d.z * d.z).sqrt()
+    if long < 1.0e-4 { v3(0.0, 0.0, 0.0) } else { v3(d.x / long, 0.0, d.z / long) }
+}
+/// The place to make for from cell c: some cells down the flow, as far as is still in sight.
+priv fn Flow.towards(f: Flow, p: Paths, c: u32, at: V3) -> V3 {
+    if c.to_u64() >= f.next.len() || f.cost[c.to_u64()] == NO_CELL { return at }
+    let t = c
+    let near = c
+    for k in 0u64..8 {
+        let o = f.next[t.to_u64()]
+        if o == NO_CELL { break }
+        t = o
+        if k < 3 { near = o }
+    }
+    if t == f.to && p.sees(c, at, f.goal, t) { return f.goal }
+    if t == c { return f.goal }
+    let far = p.middle(t)
+    if p.sees(c, at, far, t) { return far }
+    let mid = p.middle(near)
+    if p.sees(c, at, mid, near) { return mid }
+    let o = f.next[c.to_u64()]
+    if o == NO_CELL { f.goal } else { p.middle(o) }
+}
+
+// ---- walkers
+
+const STILL: u32 = 0
+const OWN: u32 = 1
+/// Goals of 2 and up are the flow of that number less 2.
+const FLOWS: u32 = 2
+/// New paths worked out in one step at most, for walkers that have lost theirs.
+const REPATHS: u64 = 8
+
+/// Many walkers. Read at, speed and arrived; everything is in the order they were added, except that `remove` moves the last into the gap.
+pub struct Herd {
+    pub at: Vec<V3>, pub speed: Vec<V3>, pub radius: Vec<f32>, pub top: Vec<f32>, pub arrived: Vec<bool>,
+    priv cell: Vec<u32>, priv goal: Vec<u32>, priv to: Vec<V3>, priv ways: Vec<Vec<V3>>, priv turn: Vec<u64>, priv built: Vec<u64>,
+    priv starts: Vec<u32>, priv sorted: Vec<u32>, priv keys: Vec<u32>, priv near: Vec<Near>, priv push: Vec<V3>, priv ticks: u64,
+}
+/// What neighbours need of a walker, packed in the order of the grid.
+@derive(Copy)
+priv struct Near { x: f32, y: f32, z: f32, radius: f32, who: u32, goal: u32, arrived: bool }
+
+pub fn Herd.new() -> Herd {
+    Herd { at: [], speed: [], radius: [], top: [], arrived: [], cell: [], goal: [], to: [], ways: [], turn: [], built: [], starts: [], sorted: [], keys: [], near: [], push: [], ticks: 0 }
+}
+pub fn Herd.len(h: Herd) -> u64 { h.at.len() }
+
+/// A walker on the walkable place nearest to `at`, standing. Its radius should not be more than the Paths was built for. Returns its number.
+pub fn Herd.add(mut h: Herd, p: Paths, at: V3, radius: f32, top: f32) -> u64 {
+    let c = p.close(at, NO_CELL)
+    let q = if c == NO_CELL { at } else { p.spot(at, c) }
+    h.at.push(q)
+    h.speed.push(v3(0.0, 0.0, 0.0))
+    h.radius.push(radius)
+    h.top.push(top)
+    h.arrived.push(false)
+    h.cell.push(c)
+    h.goal.push(STILL)
+    h.to.push(q)
+    h.ways.push([])
+    h.turn.push(0)
+    h.built.push(0)
+    h.at.len() - 1
+}
+pub fn Herd.remove(mut h: Herd, i: u64) requires i < h.at.len() {
+    let n = h.at.len() - 1
+    if i < n {
+        h.at[i] = h.at[n]
+        h.speed[i] = h.speed[n]
+        h.radius[i] = h.radius[n]
+        h.top[i] = h.top[n]
+        h.arrived[i] = h.arrived[n]
+        h.cell[i] = h.cell[n]
+        h.goal[i] = h.goal[n]
+        h.to[i] = h.to[n]
+        h.turn[i] = h.turn[n]
+        h.built[i] = h.built[n]
+        h.ways[i].clear()
+        for k in 0..h.ways[n].len() {
+            let q = h.ways[n][k]
+            h.ways[i].push(q)
+        }
+    }
+    let _ = h.at.pop() ?? v3(0.0, 0.0, 0.0)
+    let _ = h.speed.pop() ?? v3(0.0, 0.0, 0.0)
+    let _ = h.radius.pop() ?? 0.0
+    let _ = h.top.pop() ?? 0.0
+    let _ = h.arrived.pop() ?? false
+    let _ = h.cell.pop() ?? 0
+    let _ = h.goal.pop() ?? 0
+    let _ = h.to.pop() ?? v3(0.0, 0.0, 0.0)
+    let _ = h.ways.pop() ?? []
+    let _ = h.turn.pop() ?? 0
+    let _ = h.built.pop() ?? 0
+}
+
+/// Sends walker i to a place by a path of its own. False when it cannot get there: it goes as near as it can.
+pub fn Herd.go(mut h: Herd, mut p: Paths, i: u64, to: V3) -> bool {
+    h.goal[i] = OWN
+    h.to[i] = to
+    h.arrived[i] = false
+    h.repath(mut p, i)
+}
+/// Has walker i follow flow number `flow` of those given to `step`.
+pub fn Herd.follow(mut h: Herd, i: u64, flow: u64) {
+    h.goal[i] = FLOWS + flow.to_u32()
+    h.arrived[i] = false
+}
+pub fn Herd.halt(mut h: Herd, i: u64) {
+    h.goal[i] = STILL
+    h.arrived[i] = false
+}
+priv fn Herd.repath(mut h: Herd, mut p: Paths, i: u64) -> bool {
+    let from = h.at[i]
+    let to = h.to[i]
+    let ok = p.path(from, to, mut h.ways[i])
+    h.turn[i] = 1
+    h.built[i] = p.version
+    ok
+}
+
+/// Where walker i wants to go and how fast; marks it arrived when it is there.
+priv fn Herd.wish(mut h: Herd, mut p: Paths, flows: [Flow], i: u64, mut repaths: u64, reach: f32) -> V3 {
+    let none = v3(0.0, 0.0, 0.0)
+    let goal = h.goal[i]
+    let c = h.cell[i]
+    if goal == STILL || h.arrived[i] || c == NO_CELL { return none }
+    let at = h.at[i]
+    let aim = at
+    let end = false
+    if goal == OWN {
+        if h.built[i] != p.version && repaths < REPATHS {
+            repaths += 1
+            let _ = h.repath(mut p, i)
+        }
+        let n = h.ways[i].len()
+        if n == 0 { return none }
+        let k = std.num.min(h.turn[i], n - 1)
+        let round = h.radius[i] + p.how.cell
+        while k + 1 < n {
+            let d = h.ways[i][k].sub(at)
+            let passed = d.x * d.x + d.z * d.z < round * round
+            // now and then: is the corner after this one already in sight
+            if !passed && (h.ticks + i) % 8 != 0 { break }
+            let q = h.ways[i][k + 1]
+            let s = p.sight(c, at, q)
+            if s == NO_CELL || (p.ys[s.to_u64()] - q.y).abs() > p.how.step { break }
+            k += 1
+        }
+        h.turn[i] = k
+        aim = h.ways[i][k]
+        end = k + 1 == n
+        // pushed off its way and getting nowhere: find it again. Brushing past a corner is not that
+        let v = h.speed[i]
+        let slow = v.x * v.x + v.z * v.z < h.top[i] * h.top[i] * 0.16
+        if slow && (h.ticks + i) % 32 == 0 && repaths < 2 && p.sight(c, at, aim) == NO_CELL {
+            repaths += 1
+            let _ = h.repath(mut p, i)
+        }
+    } else {
+        let f = (goal - FLOWS).to_u64()
+        if f >= flows.len() || flows[f].to == NO_CELL { return none }
+        aim = flows[f].towards(p, c, at)
+        let g = flows[f].goal
+        end = (aim.x - g.x).abs() + (aim.z - g.z).abs() < 0.001 && flows[f].cost[c.to_u64()] != NO_CELL
+    }
+    let d = aim.sub(at)
+    let long = (d.x * d.x + d.z * d.z).sqrt()
+    if end && long < std.f32.max(h.radius[i], reach) {
+        h.arrived[i] = true
+        return none
+    }
+    if long < 1.0e-4 { return none }
+    // slow into the last stretch
+    let pace = if end { h.top[i] * std.f32.min(1.0, long / (h.radius[i] * 3.0) + 0.2) } else { h.top[i] }
+    v3(d.x / long * pace, 0.0, d.z / long * pace)
+}
+
+/// Moves a point on the ground by dx, dz, sliding along whatever is in the way.
+priv fn Paths.slide(p: Paths, c: u32, at: V3, dx: f32, dz: f32) -> (u32, V3) {
+    let size = p.how.cell
+    let parts = std.num.max(1u64, std.num.min(8, std.f32.ceil(std.f32.max(dx.abs(), dz.abs()) / size).to_u64()))
+    // never more than a cell at once, or a wall could be stepped over
+    let sx = std.f32.clamp(dx / parts.to_f32(), 0.0 - size * 0.99, size * 0.99)
+    let sz = std.f32.clamp(dz / parts.to_f32(), 0.0 - size * 0.99, size * 0.99)
+    let cell = c
+    let q = at
+    for _ in 0..parts {
+        let (i, j) = p.column(cell)
+        let x = q.x + sx
+        let z = q.z + sz
+        let a = std.f32.floor((x - p.x) / size).to_i64() - i
+        let b = std.f32.floor((z - p.z) / size).to_i64() - j
+        if a == 0 && b == 0 {
+            q = v3(x, q.y, z)
+            continue
+        }
+        let ox = if a > 0 { p.open(cell, 0) } else if a < 0 { p.open(cell, 2) } else { cell }
+        let oz = if b > 0 { p.open(cell, 1) } else if b < 0 { p.open(cell, 3) } else { cell }
+        let o = if a != 0 && b != 0 { p.open(cell, if a > 0 { if b > 0 { 4 } else { 7 } } else { if b > 0 { 5 } else { 6 } }) } else if a != 0 { ox } else { oz }
+        if o != NO_CELL {
+            cell = o
+            q = v3(x, q.y, z)
+            continue
+        }
+        // one way at a time, stopping just short of the edge in the other
+        let lx = p.x + i.to_f32() * size
+        let lz = p.z + j.to_f32() * size
+        let inx = std.f32.clamp(x, lx + size * 0.001, lx + size * 0.999)
+        let inz = std.f32.clamp(z, lz + size * 0.001, lz + size * 0.999)
+        if a != 0 && ox != NO_CELL && (b == 0 || sx.abs() >= sz.abs() || oz == NO_CELL) {
+            cell = ox
+            q = v3(x, q.y, inz)
+        } else if b != 0 && oz != NO_CELL {
+            cell = oz
+            q = v3(inx, q.y, z)
+        } else {
+            q = v3(inx, q.y, inz)
+        }
+    }
+    (cell, q)
+}
+
+/// All walkers on by dt seconds. `flows` are those that `follow` numbers. The same calls give the same walk.
+pub fn Herd.step(mut h: Herd, mut p: Paths, flows: [Flow], dt: f32) {
+    let n = h.at.len()
+    if n == 0 || dt <= 0.0 { return }
+    h.ticks += 1
+    let widest: f32 = 0.05
+    for r in h.radius { widest = std.f32.max(widest, r) }
+    // sort into a grid whose squares are as wide as the farthest two walkers feel each other
+    let side = widest * 2.5
+    let across = (p.wide.to_f32() * p.how.cell / side).to_u64() + 1
+    let along = (p.deep.to_f32() * p.how.cell / side).to_u64() + 1
+    h.starts.clear()
+    for _ in 0..across * along + 1 { h.starts.push(0) }
+    h.keys.clear()
+    for i in 0..n {
+        let a = std.f32.clamp((h.at[i].x - p.x) / side, 0.0, (across - 1).to_f32()).to_u64()
+        let b = std.f32.clamp((h.at[i].z - p.z) / side, 0.0, (along - 1).to_f32()).to_u64()
+        let k = b * across + a
+        h.keys.push(k.to_u32())
+        h.starts[k] += 1
+    }
+    let sum: u32 = 0
+    for k in 0..across * along + 1 {
+        sum += h.starts[k]
+        h.starts[k] = sum
+    }
+    h.sorted.clear()
+    for _ in 0..n { h.sorted.push(0) }
+    let i = n
+    while i > 0 {
+        i -= 1
+        let k = h.keys[i].to_u64()
+        h.starts[k] -= 1
+        h.sorted[h.starts[k].to_u64()] = i.to_u32()
+    }
+    h.near.clear()
+    h.push.clear()
+    for s in 0..n {
+        let i = h.sorted[s].to_u64()
+        let q = h.at[i]
+        h.near.push(Near { x: q.x, y: q.y, z: q.z, radius: h.radius[i], who: i.to_u32(), goal: h.goal[i], arrived: h.arrived[i] })
+        h.push.push(v3(0.0, 0.0, 0.0))
+    }
+    // a crowd cannot all stand on one spot: who touches one that has arrived at the same goal, near enough, has arrived too
+    let crowd = widest * (2.0 + 1.3 * n.to_f32().sqrt())
+    let repaths: u64 = 0
+    for s in 0..n {
+        let me = h.near[s]
+        let i = me.who.to_u64()
+        let want = h.wish(mut p, flows, i, mut repaths, 0.0)
+        let fx: f32 = 0.0
+        let fz: f32 = 0.0
+        let ax: f32 = 0.0
+        let az: f32 = 0.0
+        let settled = false
+        let k = h.keys[i].to_u64()
+        let a = k % across
+        let b = k / across
+        let seen: u64 = 0
+        for row in std.num.max(b, 1u64) - 1..std.num.min(along, b + 2) {
+            let lo = row * across + std.num.max(a, 1u64) - 1
+            let hi = row * across + std.num.min(across, a + 2)
+            for t in h.starts[lo]..h.starts[hi] {
+                let o = h.near[t.to_u64()]
+                let dx = me.x - o.x
+                let dz = me.z - o.z
+                let reach = me.radius + o.radius
+                let q = dx * dx + dz * dz
+                if q >= reach * reach * 1.5625 || o.who == me.who || (me.y - o.y).abs() > p.how.height { continue }
+                let d = q.sqrt()
+                // two on one spot part along a direction of their own
+                let (ux, uz) = if d > 1.0e-4 { (dx / d, dz / d) } else if me.who < o.who { (1.0f32, 0.0f32) } else { (-1.0f32, 0.0f32) }
+                if o.arrived && !me.arrived && me.goal != STILL && o.goal == me.goal && d < reach * 1.1 {
+                    let to = if me.goal == OWN { h.to[i].sub(h.to[o.who.to_u64()]) } else { v3(0.0, 0.0, 0.0) }
+                    if to.x * to.x + to.z * to.z < 1.0 { settled = true }
+                }
+                let soft = 1.0 - d / (reach * 1.25)
+                ax += ux * soft
+                az += uz * soft
+                if d < reach {
+                    // one that stands gives way less than one that walks
+                    let share = if me.arrived == o.arrived { 0.5 } else if me.arrived { 0.25 } else { 0.75 }
+                    fx += ux * (reach - d) * share
+                    fz += uz * (reach - d) * share
+                }
+                seen += 1
+                if seen >= 12 { break }
+            }
+        }
+        if settled {
+            let aim = if me.goal == OWN { h.to[i] } else if (me.goal - FLOWS).to_u64() < flows.len() { flows[(me.goal - FLOWS).to_u64()].goal } else { h.at[i] }
+            let d = aim.sub(h.at[i])
+            if d.x * d.x + d.z * d.z < crowd * crowd {
+                h.arrived[i] = true
+                want = v3(0.0, 0.0, 0.0)
+            }
+        }
+        let vx = want.x + ax * h.top[i] * 0.6
+        let vz = want.z + az * h.top[i] * 0.6
+        let fast = (vx * vx + vz * vz).sqrt()
+        let top = if h.arrived[i] || me.goal == STILL { h.top[i] * 0.3 } else { h.top[i] }
+        let cut = if fast > top { top / fast } else { 1.0 }
+        // speed comes and goes over a tenth of a second or so
+        let ease = std.f32.min(1.0, dt * 12.0)
+        let old = h.speed[i]
+        h.speed[i] = v3(old.x + (vx * cut - old.x) * ease, 0.0, old.z + (vz * cut - old.z) * ease)
+        h.push[s] = v3(fx * 0.8, 0.0, fz * 0.8)
+    }
+    for s in 0..n {
+        let i = h.near[s].who.to_u64()
+        let at = h.at[i]
+        let c = h.cell[i]
+        // shut in by something put down on it: out to the nearest open place
+        if c == NO_CELL || p.shut[c.to_u64()] > 0 {
+            let o = p.close(at, NO_CELL)
+            if o != NO_CELL {
+                h.cell[i] = o
+                h.at[i] = p.middle(o)
+            }
+            continue
+        }
+        let v = h.speed[i]
+        let out = h.push[s]
+        let most = h.radius[i] * 0.5
+        let dx = v.x * dt + std.f32.clamp(out.x, 0.0 - most, most)
+        let dz = v.z * dt + std.f32.clamp(out.z, 0.0 - most, most)
+        let (cell, q) = p.slide(c, at, dx, dz)
+        h.cell[i] = cell
+        h.at[i] = v3(q.x, q.y + (p.ys[cell.to_u64()] - q.y) * std.f32.min(1.0, dt * 20.0), q.z)
+    }
+}

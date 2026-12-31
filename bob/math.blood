@@ -74,3 +74,54 @@ pub fn perspective(fov: f32, wide: f32, near: f32, far: f32) -> Mat4 {
 pub fn boxed(half: f32, far: f32) -> Mat4 {
     Mat4 { m: [1.0 / half, 0.0, 0.0, 0.0, 0.0, 1.0 / half, 0.0, 0.0, 0.0, 0.0, 1.0 / far, 0.0, 0.0, 0.0, 0.0, 1.0] }
 }
+
+/// From one turn to another by the shorter way round: t 0 is a, 1 is b, at an even speed.
+pub fn Turn.toward(a: Turn, b: Turn, t: f32) -> Turn {
+    let d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+    let sign: f32 = if d < 0.0 { -1.0 } else { 1.0 }
+    let c = std.f32.min(d * sign, 1.0)
+    let (p, q) = (1.0 - t, t)
+    // nearly the same turn: a straight line is as good, and does not divide by nothing
+    if c < 0.9995 {
+        let w = std.f32.acos(c)
+        let s = std.f32.sin(w)
+        p = std.f32.sin(w * p) / s
+        q = std.f32.sin(w * q) / s
+    }
+    q *= sign
+    let o = Turn { x: a.x * p + b.x * q, y: a.y * p + b.y * q, z: a.z * p + b.z * q, w: a.w * p + b.w * q }
+    let n = 1.0 / (o.x * o.x + o.y * o.y + o.z * o.z + o.w * o.w).sqrt()
+    Turn { x: o.x * n, y: o.y * n, z: o.z * n, w: o.w * n }
+}
+
+/// The matrix that undoes this one. None when nothing can, as after a scale of 0.
+pub fn Mat4.undo(a: Mat4) -> Option<Mat4> {
+    let m = a.m
+    let o: [f32; 16] = [0.0; 16]
+    for r in 0u64..4 { o[r * 5] = 1.0 }
+    for c in 0u64..4 {
+        // the largest that is left, so that little is lost
+        let best = c
+        for k in c + 1..4 { if m[c * 4 + k].abs() > m[c * 4 + best].abs() { best = k } }
+        let p = m[c * 4 + best]
+        if p.abs() < 1.0e-20 { return .None }
+        for k in 0u64..4 {
+            let (x, y) = (m[k * 4 + c], o[k * 4 + c])
+            m[k * 4 + c] = m[k * 4 + best] / p
+            o[k * 4 + c] = o[k * 4 + best] / p
+            if best != c {
+                m[k * 4 + best] = x
+                o[k * 4 + best] = y
+            }
+        }
+        for r in 0u64..4 {
+            if r == c { continue }
+            let f = m[c * 4 + r]
+            for k in 0u64..4 {
+                m[k * 4 + r] -= f * m[k * 4 + c]
+                o[k * 4 + r] -= f * o[k * 4 + c]
+            }
+        }
+    }
+    .Some(Mat4 { m: o })
+}

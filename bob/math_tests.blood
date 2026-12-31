@@ -30,3 +30,23 @@ test "a quarter turn to the right takes forward to right" {
     assert (p.x - 1.0).abs() < 0.0001
     assert p.z.abs() < 0.0001
 }
+
+test "between two turns the way is short and even" {
+    let a = yaw(0.4)
+    let b = about(v3(0.0, 1.0, 0.0), 1.4)
+    let half = a.toward(b, 0.5).rot(v3(0.0, 0.0, 1.0))
+    assert half.sub(yaw(0.9).rot(v3(0.0, 0.0, 1.0))).size() < 1.0e-5
+    // the same turn written the other way round is no detour
+    let other = Turn { x: 0.0 - b.x, y: 0.0 - b.y, z: 0.0 - b.z, w: 0.0 - b.w }
+    assert a.toward(other, 0.25).rot(v3(0.0, 0.0, 1.0)).sub(yaw(0.65).rot(v3(0.0, 0.0, 1.0))).size() < 1.0e-5
+    assert a.toward(a, 0.3).rot(v3(1.0, 0.0, 0.0)).sub(a.rot(v3(1.0, 0.0, 0.0))).size() < 1.0e-5
+}
+
+test "a matrix and what undoes it leave everything as it was" {
+    let m = perspective(0.9, 1.7, 0.3, 200.0).mul(look(v3(3.0, 4.0, -5.0), v3(0.3, -0.4, 1.0)))
+    if m.undo() is .Some(back) {
+        let one = back.mul(m)
+        for i in 0u64..16 { assert (one.m[i] - (if i % 5 == 0 { 1.0f32 } else { 0.0 })).abs() < 1.0e-3 }
+    } else { assert false }
+    assert !(Mat4 { m: [0.0; 16] }.undo() is .Some(_))
+}

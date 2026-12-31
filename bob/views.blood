@@ -1,13 +1,14 @@
 /// The scene drawn into a picture as well, from another camera: a monitor, a map from above, a mirror that need not be exact, a portrait. Materials show the picture
-/// like any other of `Picture.live`. A view costs a whole frame of its own, so let it be drawn every few frames only, or while somebody can see it.
+/// like any other of `Picture.live`. A view costs a frame of its own, of the size of its picture, so let it be
+/// drawn every few frames only, or while somebody can see it. One near the main camera takes over the sun's shadows from there, which saves much of it.
 namespace bob
 
 /// every: 1 to draw it each frame, 4 for each fourth. on: false keeps what it showed last.
-pub struct View { pub camera: Camera, pub every: u32, pub on: bool, priv picture: str, priv wide: f32, priv wait: u32 }
+pub struct View { pub camera: Camera, pub every: u32, pub on: bool, priv picture: str, priv wide: f32, priv tall: f32, priv wait: u32 }
 
-/// Before start(). wide, tall: size of the picture in dots; no use to have it larger than the window. Hand the picture to a material, as `Model.screen` does.
+/// Before start(). wide, tall: size of the picture in dots; Hand the picture to a material, as `Model.screen` does.
 pub fn Scene.view(mut s: Scene, name: str, wide: u32, tall: u32, camera: Camera, every: u32) -> (u64, Picture) requires wide > 0 && tall > 0 && every > 0 {
-    s.views.push(View { camera, every, on: true, picture: name.clone(), wide: wide.to_f32() / tall.to_f32(), wait: 0 })
+    s.views.push(View { camera, every, on: true, picture: name.clone(), wide: wide.to_f32() / tall.to_f32(), tall: tall.to_f32(), wait: 0 })
     (s.views.len() - 1, Picture.live(name, wide, tall))
 }
 
@@ -23,19 +24,28 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     s.whole_frame(time, wide, mut cmd, mut data)
 }
 priv fn Scene.glance_at(mut s: Scene, i: u64, time: f32, mut cmd: [u32], mut data: [f32]) -> Cursor {
-    let (camera, was) = (s.camera, s.time)
+    let (camera, was, tall) = (s.camera, s.time, s.tall)
     // which level each thing is drawn in belongs to the main camera, and must not jump there and back
     let swaps: Vec<Vec<Swap>> = []
     for k in s.kinds.view_of() { swaps.push(k.swaps.clone()) }
+    // the widest of the main camera's shadow squares, and whether this one stands well inside of it
+    let reach = if s.square_count() > 1 { std.f32.max(s.shadows, s.sun.reach) } else { s.sun.reach }
+    let mid = if camera.back > 0.0 { camera.eye.add(camera.ahead.unit().mul(camera.back)) } else { camera.eye.add(v3(camera.ahead.x, 0.0, camera.ahead.z).mul(reach * 0.8)) }
+    // what counts is the ground it looks at
+    let other = s.views[i].camera
+    s.borrows = other.eye.add(v3(other.ahead.x, 0.0, other.ahead.z).mul(reach * 0.3)).sub(mid).size() < reach * 0.7
     s.camera = s.views[i].camera
+    s.tall = s.views[i].tall
     s.glance = .Some(i.to_u32())
     let at = s.whole_frame(time, s.views[i].wide, mut cmd, mut data)
     s.glance = .None
     s.camera = camera
     s.time = was
+    s.tall = tall
     for k in 0..s.kinds.len() { s.kinds[k].swaps = std.mem.take(mut swaps[k]) }
     // the shadow squares lie round the other camera now: all of them anew
-    s.sun_was = v3(0.0, 0.0, 0.0)
+    if !s.borrows { s.sun_was = v3(0.0, 0.0, 0.0) }
+    s.borrows = false
     at
 }
 priv fn view_names(s: Scene, mut o: std.bytes.Bytes) {

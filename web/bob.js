@@ -42,29 +42,37 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const pipes = await Promise.all(shaders.map((module, i) => S.roles[i] === 'compute' ? dev.createComputePipelineAsync({ layout: 'auto', compute: { module } }) : dev.createRenderPipelineAsync({ layout: 'auto', ...make[S.roles[i]](module, i) })));
   const T3 = GPUTextureUsage, volumes = S.volumes.map(([w, h, d, format = 'rgba16float']) => dev.createTexture({ size: [w, h, d || 1], dimension: d ? '3d' : '2d', format, usage: T3.TEXTURE_BINDING | T3.STORAGE_BINDING | T3.COPY_DST | T3.COPY_SRC }));
   const samplers = { compare: dev.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' }), smooth: dev.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 }), ...Object.fromEntries([['wrap', 'repeat', 'clamp-to-edge'], ['tile', 'repeat', 'repeat'], ['edge', 'clamp-to-edge', 'clamp-to-edge'], ['mips', 'clamp-to-edge', 'clamp-to-edge', 'linear']].map(([k, a, b, m = 'nearest']) => [k, dev.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: m, addressModeU: a, addressModeV: b, addressModeW: a })])) };
-  let screens = [], groups = [], W = 0, H = 0;
+  let screens = [], groups = [], W = 0, H = 0; const sides = new Map();
   const resize = () => {
-    const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; x[app + '_size']?.(h, W, H); screens.forEach((t, i) => S.screens[i][1] > 0 || t.destroy());
-    // what does not follow the size of the picture stays, and what was drawn into it
-    screens = S.screens.map(([f, size, count, layers = 1, mips = 1], i) => size > 0 && screens[i] || dev.createTexture({ size: size > 0 ? [size, size, layers] : size < 0 ? [Math.ceil(w / 2 ** -size), Math.ceil(hh / 2 ** -size)] : [w, hh], format: f, mipLevelCount: mips, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !((S.corners || S.air || S.effects || S.echo) && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
-    groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_, layer, level], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'shadow' ? screens[i].createView({ dimension: '2d-array' }) : kind === 'level' ? screens[i].createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1 }) : kind === 'around' ? around : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
+    const w = canvas.width, hh = canvas.height; if (w === W && hh === H) return; W = w; H = hh; x[app + '_size']?.(h, W, H); screens.forEach((t, i) => S.screens[i][1] > 0 || t.destroy()); for (const q of sides.values()) q.own.forEach(t => t.destroy()); sides.clear();
+    ({ screens, groups } = pictures(w, hh, (i, size) => size > 0 && screens[i]));
   };
+  /// The pictures a frame of this size is drawn by way of, but for those there are already.
+  const pictures = (w, hh, kept) => {
+    // what does not follow the size of the picture stays, and what was drawn into it
+    const screens = S.screens.map(([f, size, count, layers = 1, mips = 1], i) => kept(i, size) || dev.createTexture({ size: size > 0 ? [size, size, layers] : size < 0 ? [Math.ceil(w / 2 ** -size), Math.ceil(hh / 2 ** -size)] : [w, hh], format: f, mipLevelCount: mips, sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT | (count > 1 && !((S.corners || S.air || S.effects || S.echo) && f.startsWith('depth')) ? 0 : GPUTextureUsage.TEXTURE_BINDING) }));
+    const groups = S.groups.map(([pipe, slot, list]) => list.length ? dev.createBindGroup({ layout: pipes[pipe].getBindGroupLayout(slot), entries: list.map(([kind, i, slot_, layer, level], k) => ({ binding: slot_ ?? k, resource: kind === 'buffer' ? { buffer: buffers[i] } : kind === 'screen' ? screens[i].createView() : kind === 'shadow' ? screens[i].createView({ dimension: '2d-array' }) : kind === 'level' ? screens[i].createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1 }) : kind === 'around' ? around : kind === 'file' ? files[i] : kind === 'volume' ? volumes[i].createView() : samplers[kind] })) }) : null);
+    return { screens, groups };
+  };
+  /// A view has its own of them, as large as its picture; the shadows and the picture of the frame before are those of the main camera.
+  const aside = to => { let q = sides.get(to); if (!q) { const shared = (i, size) => (size > 0 || S.echo && !S.bends && i === S.echo) && screens[i], t = dev.createTexture({ size: [to.width, to.height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), set = pictures(to.width, to.height, shared); sides.set(to, q = { ...set, view: t.createView(), own: [t, ...set.screens.filter((s, i) => s !== screens[i])] }); } return q; };
   const timing = want.includes('timestamp-query') && { set: dev.createQuerySet({ type: 'timestamp', count: 24 }), buf: dev.createBuffer({ size: 192, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), free: [] };
   const stats = { move: 0, blood: 0, play: 0, gpu: 0, shade: 0, main: 0, film: 0, drawn: 0, commands: 0 };
   /// Plays one list of commands into a picture. Returns the buffer the times will be in, for the main one.
-  const playback = (count, target, main) => {
+  const playback = (count, target, main, { screens, groups }) => {
     const mem = x.memory.buffer, C = new Uint32Array(mem, cmdAt, count + 1), enc = dev.createCommandEncoder();
     let pass = null, ordered = false;
     for (let i = 0; i < count;) switch (C[i++]) {
       case 19: i++; break;
       case 1: dev.queue.writeBuffer(buffers[C[i]], C[i + 1], mem, dataAt + C[i + 2] * 4, C[i + 3] * 4); i += 4; break;
       case 2: { const p = C[i++], T = timing && { timestampWrites: { querySet: timing.set, ...(p < 9 ? { beginningOfPassWriteIndex: p === 8 ? 14 : p * 2 } : {}), ...(p !== 8 ? { endOfPassWriteIndex: p > 8 ? 15 : p * 2 + 1 } : {}) } };
-        pass = enc.beginRenderPass(p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }, ...(S.corners ? [{ view: screens[4].createView(), resolveTarget: screens[5].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }] : [])], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: S.corners || S.air || S.effects || S.echo ? 'store' : 'discard' }, ...T }
+        pass = enc.beginRenderPass(p === 1 ? { colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: S.bends ? 'store' : 'discard' }, ...(S.corners ? [{ view: screens[4].createView(), resolveTarget: screens[5].createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: S.bends ? 'store' : 'discard' }] : [])], depthStencilAttachment: { view: screens[2].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: S.corners || S.air || S.effects || S.echo ? 'store' : 'discard' }, ...T }
           : p === 8 ? { colorAttachments: [0, 1].map(k => ({ view: screens[S.air + k].createView(), loadOp: 'clear', storeOp: 'store' })), ...T }
           : p > 8 ? { colorAttachments: [{ view: screens[S.air + p - 7].createView(), loadOp: 'clear', storeOp: 'store' }], ...T }
           : p === 4 ? { colorAttachments: [{ view: screens[S.wall].createView(), loadOp: 'clear', storeOp: 'discard' }], ...T }
           : p === 3 ? { colorAttachments: [{ view: screens[6].createView(), loadOp: 'clear', storeOp: 'store' }], ...T }
           : { colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store' }], ...T }); break; }
+      case 20: pass = enc.beginRenderPass({ colorAttachments: [{ view: screens[1].createView(), resolveTarget: screens[3].createView(), loadOp: 'load', storeOp: 'discard' }, ...(S.corners ? [{ view: screens[4].createView(), resolveTarget: screens[5].createView(), loadOp: 'load', storeOp: 'discard' }] : [])], depthStencilAttachment: { view: screens[2].createView(), depthLoadOp: 'load', depthStoreOp: 'store' } }); break;   // on where the main pass was left
       case 3: pass.setPipeline(pipes[C[i++]]); break;
       case 4: pass.setBindGroup(C[i], groups[C[i + 1]]); i += 2; break;
       case 5: pass.setVertexBuffer(C[i], buffers[C[i + 1]], C[i + 2]); i += 3; break;
@@ -90,13 +98,12 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
     dev.queue.submit([enc.finish()]);
     return read;
   };
-  let side = null;
   const frame = t => {
     if (dev.films) films(dev);
     resize(); const z = performance.now(); x[app + '_move'](h, t); const a = performance.now(); let count; const ask = () => (count = x[app + '_frame'](h, t, W / H, cmdAt, words, dataAt, data)) && new Uint32Array(x.memory.buffer, cmdAt, 2);
     // pictures from other cameras come first, each a whole list of its own
-    for (let c; (c = ask())[0] === 19;) { const to = dev.live?.[base + S.views[c[1]]]; if (to) { side ??= new Map(); let q = side.get(to); if (!q || q.t.width !== W || q.t.height !== H) { q?.t.destroy(); const t = dev.createTexture({ size: [W, H], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }); side.set(to, q = { t, view: t.createView() }); } playback(count, q.view, false); fit(dev, q.view, to); } }
-    const b = performance.now(), read = playback(count, ctx.getCurrentTexture().createView(), true);
+    for (let c; (c = ask())[0] === 19;) { const to = dev.live?.[base + S.views[c[1]]]; if (to) { const q = aside(to); playback(count, q.view, false, q); fit(dev, q.view, to); } }
+    const b = performance.now(), read = playback(count, ctx.getCurrentTexture().createView(), true, { screens, groups });
     if (read) read.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(read.getMappedRange()); const ms = (a, b) => { const v = Number(q[b] - q[a]) / 1e6; return v >= 0 && v < 1e4 ? v : 0; }; stats.gpu = ms(0, 5); stats.shade = ms(0, 1); stats.main = ms(2, 3); stats.film = ms(4, 5); if (S.corners) stats.corner = ms(6, 7); if (S.volumes.length) { stats.cells = ms(8, 9); stats.bounce = ms(10, 11); stats.sky = ms(12, 13); } if (S.air) stats.air = ms(14, 15); if (S.effects) { stats.effects = ms(16, 17); stats.smoke = ms(18, 19); stats.glare = ms(20, 21); } read.unmap(); timing.free.push(read); });
     stats.move = a - z; stats.blood = b - a; stats.play = performance.now() - b; stats.drawn = new Uint32Array(x.memory.buffer, cmdAt, count + 1)[count]; stats.commands = count; return stats;
   };

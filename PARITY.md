@@ -14,9 +14,9 @@ here, with an honest mark, and moves the commit above.
 
 ## Next, in this order
 
-1. **Navigation meshes.**
-2. **Glass that bends what is behind it:** volume, dispersion.
-3. **Small gaps** in textures, materials and maths, listed below.
+1. **Light:** several suns, lamps with an area.
+2. **Loose ends:** variants and visibility that change while the game runs, animation of materials, strips of sprites that play.
+3. **Small gaps** listed below.
 
 Waiting: Gaussian splatting. Not wanted: VR and AR, the `.babylon` format.
 
@@ -35,7 +35,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Depth / Stencil Buffer | ✅ | ⚡ | depth only |
 | HDR Rendering | ✅ | ✅ | rg11b10ufloat where the card can draw to it |
 | Tone Mapping | ✅ | ✅ |  |
-| Exposure / Contrast | ✅ | ⚡ | `air.exposure`; no contrast |
+| Exposure / Contrast | ✅ | ✅ | `air.exposure`, `film.contrast` |
 | Canvas Resize Handling | ✅ | ✅ |  |
 | Draw Call Counting | ✅ | ⚡ | `drawn`, `triangles` and the count of commands |
 | EffectRenderer / EffectWrapper | ✅ | — |  |
@@ -65,8 +65,8 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Lightmap Textures | ✅ | ✅ | `Model.bake` |
 | Ambient Textures | ✅ | — |  |
 | Reflection Textures | ✅ | ⚡ | the surroundings only |
-| UV Scaling / Offset | ✅ | — |  |
-| UV2 Channel | ✅ | — |  |
+| UV Scaling / Offset | ✅ | ✅ | as the glTF file says |
+| UV2 Channel | ✅ | ✅ | `s.uv2` |
 | Node Material | ✅ | — |  |
 | Shader Material | ✅ | ✅ | every material is one |
 | Material Plugins | ✅ | — |  |
@@ -76,7 +76,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | PBR Anisotropy | ✅ | ✅ |  |
 | PBR Subsurface / Translucency | ✅ | — |  |
 | Material Variants (KHR_materials_variants) | ✅ | ⚡ | chosen before the model is placed |
-| PBR Iridescence | ✅ | — |  |
+| PBR Iridescence | ✅ | ✅ | `shimmer` |
 | Grid Material | ✅ | ⚡ | a few lines of WGSL; none ready-made |
 
 ## Lights
@@ -120,9 +120,9 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Transform Hierarchy | ✅ | — |  |
 | Clone Transform Node | ✅ | — |  |
 | Cylinder | ✅ | ✅ | `tube` |
-| Plane | ✅ | ⚡ | a flat `block` |
+| Plane | ✅ | ✅ | `plane` |
 | Disc / Ring | ✅ | ✅ | `disc`; no part of a circle |
-| Polyhedra | ✅ | — |  |
+| Polyhedra | ✅ | ⚡ | `gem`: 4, 8 or 20 faces |
 | Ribbon / Tube / Extrude | ✅ | ⚡ | `pipe` |
 | CSG / CSG2 (Boolean Ops) | ✅ | — |  |
 | Instanced Meshes | 🚫 | 🚫 | crowds instead, as Lite |
@@ -133,7 +133,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | --- | :-: | :-: | --- |
 | Skeletal Animation | ✅ | ✅ | dual quaternions, 40,000 figures |
 | 4-Bone Skinning | ✅ | ✅ |  |
-| 8-Bone Skinning | ✅ | ⚡ | the four that pull hardest |
+| 8-Bone Skinning | ✅ | ⚡ | the four that pull hardest; checked against the same figure with four |
 | Morph Targets | ✅ | ✅ | only corners that move are sent; normals too, no tangents |
 | Animation Groups | ✅ | ⚡ | `Scene.act`, `Troupe.act`: start, speed, loop |
 | Linear Interpolation | ✅ | ✅ | moves are worked out once, 16 bytes a copy a frame |
@@ -143,7 +143,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Animation Blending | ✅ | ✅ | one move into the next; `Body.added` lays one over another |
 | Animation Masking | ✅ | ⚡ | `Scene.over`: one part of the body at a time, from a bone outwards |
 | Animation Events | — | — |  |
-| Animation Weights | ✅ | — |  |
+| Animation Weights | ✅ | ✅ | `Actor.added`: one move laid over another by a share |
 | Vertex Animation Textures (VAT) | ✅ | ✅ | all moves are played this way |
 
 ## Environment & IBL
@@ -206,13 +206,13 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | KHR_materials_clearcoat | ✅ | ✅ |  |
 | KHR_materials_sheen | ✅ | ✅ | lamps light it as they do plain cloth |
 | KHR_materials_anisotropy | ✅ | ✅ | the sun and the surroundings; lamps shine round |
-| KHR_materials_volume | ✅ | — |  |
-| KHR_materials_transmission | ✅ | ⚡ | as plain glass |
-| KHR_materials_ior | ✅ | ⚡ | as shine; nothing bends |
+| KHR_materials_volume | ✅ | ✅ | with `scene.bends` |
+| KHR_materials_transmission | ✅ | ✅ | with `scene.bends`; else as plain glass |
+| KHR_materials_ior | ✅ | ✅ | as shine, and as bend with `scene.bends` |
 | KHR_materials_specular | ✅ | ✅ |  |
 | KHR_materials_iridescence | ✅ | ✅ |  |
 | KHR_materials_emissive_strength | ✅ | ✅ |  |
-| KHR_materials_dispersion | ✅ | — |  |
+| KHR_materials_dispersion | ✅ | ✅ | with `scene.bends` |
 | KHR_lights_punctual | ✅ | ✅ | lamps and spotlights; the first directional light is handed over as `sun` |
 | KHR_texture_transform | ✅ | ✅ |  |
 | KHR_texture_basisu | ✅ | ✅ |  |
@@ -240,8 +240,8 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Cube Textures | ✅ | ⚡ | the surroundings only |
 | Solid Color Textures | ✅ | — |  |
 | GPU Mipmap Generation | ✅ | ✅ | for every picture that comes as an image |
-| sRGB Handling | ✅ | — |  |
-| Sampler Configuration | ✅ | — | one sampler for all |
+| sRGB Handling | ✅ | ✅ | colour pictures by their kind, `Picture.image` |
+| Sampler Configuration | ✅ | ⚡ | near or smooth, and what happens at the edge, as the glTF file says |
 | InvertY Control | ✅ | — |  |
 | Procedural Textures | — | — |  |
 | Video Textures | ⚡ | ✅ | `Picture.video` |
@@ -254,8 +254,8 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
 | Vec3 / Vec4 | ✅ | ⚡ | `V3` |
-| Mat4 (4×4 Matrix) | ✅ | ⚡ | product, look, perspective, box; no inverse |
-| Quaternion | ✅ | ⚡ | `Turn`; no slerp |
+| Mat4 (4×4 Matrix) | ✅ | ✅ | `undo` is the inverse |
+| Quaternion | ✅ | ✅ | `Turn`; `toward` is slerp |
 | Color3 / Color4 | ✅ | ⚡ | `V3` |
 | ObservableVec3 | ✅ | — |  |
 | LH Column-Major Layout | ✅ | ✅ |  |
@@ -285,7 +285,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Physics Engine | ⚡ | ⚡ | loose blocks and breaking walls; no joints |
 | Particle System | ⚡ | ✅ | `Spray`: worked out on the graphics card, a million at once |
 | Post-Processing Pipeline | ✅ | ⚡ | film, corners, glare |
-| GUI (2D / 3D UI) | — | ⚡ | panels, icons, bars, buttons, groups, pointer and keys; no clipping |
+| GUI (2D / 3D UI) | — | ⚡ | panels, icons, bars, buttons, lists that scroll, groups, pointer and keys |
 | Sprites / SpriteManager | ⚡ | ⚡ | icons in panels, on the screen and in the world; no strips that play |
 | Gaussian Splatting | ✅ | — |  |
 | Octree / Frustum Culling | ⚡ | ✅ | all copies, every frame, in Blood; also for each shadow square |
@@ -301,7 +301,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Solid Particle System | — | — |  |
 | Fluid Rendering | — | — |  |
 | Bones IK | — | — |  |
-| Navigation Mesh | ⚡ | — |  |
+| Navigation Mesh | ⚡ | ✅ | `Paths`, `Flow`, `Herd`: paths, fields for crowds, walkers that keep apart, gates that shut |
 | Device Lost Recovery | ✅ | — |  |
 | OffscreenCanvas / Worker Rendering | ✅ | — |  |
 | Text Rendering | ✅ | ✅ | `scene.words`: distance fields, any fonts, tags in the text, one draw |

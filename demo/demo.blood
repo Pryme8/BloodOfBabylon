@@ -220,6 +220,7 @@ pub fn demo_model(file: [u8], name: [u8], light: [u8], light_name: [u8], count: 
     }
     if more & 1 != 0 { scene.bounce = 0.25 }
     if more & 2048 != 0 { scene.echo.smooth = 0.4 }
+    scene.bends = more & 4096 != 0
     scene.effects.on = more & 2 != 0
     scene.effects.bubbles = more & 6 == 6
     scene.weather.on = more & 8 != 0
@@ -236,11 +237,20 @@ pub fn demo_gui(file: [u8], count: u32) -> u64 {
     let r = Demo { scene, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night }
     std.hot.box_new(move r)
 }
+/// `count` walkers in a yard.
+@export("demo_walk_yard")
+pub fn demo_walk_yard(file: [u8], count: u32) -> u64 {
+    let scene = bob.Scene.new()
+    let night = stroll(mut scene, file, std.num.max(count, 1).to_u64())
+    let r = Demo { scene, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night }
+    std.hot.box_new(move r)
+}
 /// Where the pointer is; whether the labels have it.
 @export("demo_touch")
-pub fn demo_touch(h: u64, x: f32, y: f32, held: u32, wheel: f32) -> u32 {
+pub fn demo_touch(h: u64, x: f32, y: f32, held: u32, wheel: f32, wide: f32) -> u32 {
     let r = std.hot.box_take<Demo>(h)
     let taken = r.scene.point(x, y, held, wheel)
+    if !taken { r.night.walk.touch(r.scene, x, y, wide, held) }
     std.hot.box_put(h, move r)
     if taken { 1 } else { 0 }
 }

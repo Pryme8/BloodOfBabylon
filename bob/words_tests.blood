@@ -237,3 +237,84 @@ test "the pointer comes, presses, drags away and clicks, on the screen and on a 
     let _ = shown(mut s)
     assert !s.point(0.0, 0.0, 0, 0.0) && !s.words.key(.KeyDown, 13)
 }
+
+test "a list shows what fits, moves by the wheel and by pulling, and a pull is no click" {
+    let s = lettered()
+    let list = s.words.add_panel(Text { side: 0.0, drop: 0.0, live: true, ..on_screen(0.0, 0.0, 1.0) }, Panel { wide: 540.0, tall: 540.0, clip: true, long: 1080.0 })
+    let rows: Vec<u64> = []
+    for i in 0u64..10 {
+        let row = s.words.add_panel(Text { dy: i.to_f32() * 108.0, side: 0.0, drop: 0.0, layer: 1, live: true, ..on_screen(0.0, 0.0, 1.0) }, Panel { wide: 540.0, tall: 108.0 })
+        s.words.join(row, list)
+        rows.push(row)
+    }
+    let _ = shown(mut s)
+    // the sixth row lies wholly below the edge
+    let under = if s.label_at(-0.9, -0.05) is .Some(q) { q.0 } else { 0 }
+    assert under == 0 && (s.label_at(-0.9, 0.95) ?? (0, 0.0f32, 0.0f32)).0 == rows[0]
+    let _ = s.point(-0.9, 0.95, 0, 0.0 - 1.0)
+    assert std.f32.abs(s.words.scroll(list) - 108.0) < 0.01
+    let _ = shown(mut s)
+    assert (s.label_at(-0.9, 0.95) ?? (0, 0.0f32, 0.0f32)).0 == rows[1]
+    let _ = heard(mut s)
+    let _ = s.point(-0.9, 0.5, 1, 0.0)
+    let _ = s.point(-0.9, 0.7, 1, 0.0)
+    let _ = s.point(-0.9, 0.7, 0, 0.0)
+    assert std.f32.abs(s.words.scroll(list) - 216.0) < 0.1
+    for w in heard(mut s).0 { assert w != What.Click }
+    s.words.set_scroll(list, 9999.0)
+    assert s.words.scroll(list) == 540.0
+}
+
+test "a label behind a box is not found, one that shows through is" {
+    for through in [false, true] {
+        let s = lettered()
+        s.camera = Camera { eye: v3(0.0, 0.0, 0.0), ahead: v3(0.0, 0.0, 1.0), fov: 1.0, near: 0.1, far: 100.0 }
+        let c = s.crowd(s.mesh(block(2.0, 2.0, 2.0)), s.material(plain()), 1, .Moving, true)
+        let _ = s.words.add_panel(Text { live: true, through, ..sign(v3(0.0, 0.0, 10.0), NO_TURN, 1.0) }, Panel { wide: 2.0, tall: 2.0 })
+        let _ = shown(mut s)
+        assert found(s)
+        s.crowds[c].list.push(Inst { x: 0.0, y: 0.0, z: 5.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 0.5 })
+        assert found(s) == through
+    }
+}
+priv fn found(s: Scene) -> bool { if s.label_at(0.0, 0.0) is .Some(_) { true } else { false } }
+
+test "on a picture taller than wide, points are counted along its width, and the pointer knows" {
+    let s = lettered()
+    let a = s.words.add_panel(Text { side: 0.0, drop: 0.0, live: true, ..on_screen(0.0, 0.0, 1.0) }, Panel { wide: 540.0, tall: 540.0 })
+    let cmd: Vec<u32> = Vec.filled(65536, 0)
+    let data: Vec<f32> = Vec.filled(400_000, 0.0)
+    let _ = s.frame(0.0, 0.5, mut cmd, mut data)
+    let q = s.label_at(0.0 - 0.001, 0.51) ?? (0, 0.0f32, 0.0f32)
+    assert q.0 == a && std.f32.abs(q.1 - 1.0) < 0.01 && std.f32.abs(q.2 - 0.98) < 0.01
+}
+
+test "a row of a list is clicked where the list has been moved to, and lies over labels of the world" {
+    let s = lettered()
+    let bag = s.words.add_panel(Text { side: 0.5, drop: 0.5, live: true, ..on_screen(0.5, 0.5, 1.0) }, Panel { wide: 300.0, tall: 300.0, clip: true, long: 1000.0 })
+    let rows: Vec<u64> = []
+    for i in 0u64..10 {
+        let r = s.words.add_panel(Text { dy: i.to_f32() * 100.0 - 150.0, side: 0.5, drop: 0.0, layer: 1, live: true, ..on_screen(0.5, 0.5, 1.0) }, Panel { wide: 280.0, tall: 90.0 })
+        s.words.join(r, bag)
+        rows.push(r)
+    }
+    let foe = s.words.add_panel(Text { live: true, side: 0.5, drop: 0.5, ..over(s.camera.eye.add(s.camera.ahead.unit().mul(5.0)), 1.0) }, Panel { wide: 600.0, tall: 600.0 })
+    let cmd: Vec<u32> = Vec.filled(65536, 0)
+    let data: Vec<f32> = Vec.filled(400_000, 0.0)
+    let _ = s.frame(0.0, 1.0, mut cmd, mut data)
+    let y: f32 = 0.0
+    let _ = s.point(0.0, y, 0, 0.0)
+    let _ = s.point(0.0, y, 1, 0.0)
+    let _ = s.point(0.0, y + 0.3, 1, 0.0)
+    let _ = s.point(0.0, y + 0.3, 0, 0.0)
+    let _ = s.frame(1.0, 1.0, mut cmd, mut data)
+    assert s.words.scroll(bag) > 100.0 && foe != bag
+    let _ = s.point(0.0, y, 0, 0.0)
+    let _ = s.point(0.0, y, 1, 0.0)
+    let _ = s.frame(2.0, 1.0, mut cmd, mut data)
+    let _ = s.point(0.0, y, 0, 0.0)
+    let clicked: Vec<u64> = []
+    for e in s.words.events.clone() { if e.what == .Click { clicked.push(e.label) } }
+    assert clicked.len() == 1
+    assert clicked[0] == rows[3]
+}

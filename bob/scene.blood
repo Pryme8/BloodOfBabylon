@@ -86,7 +86,7 @@ pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thi
 /// sprays: grains such as sparks and smoke, see sprays.blood.
 /// sheer: how each material is drawn, see cover.blood. panes: the glass drawn in the last frame.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub effects: Effects, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around, pub sprays: Sprays, pub film: Film, pub words: Words, pub views: Vec<View>, priv glance: Option<u32>, pub echo: Echo }
+pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub effects: Effects, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around, pub sprays: Sprays, pub film: Film, pub words: Words, pub views: Vec<View>, priv glance: Option<u32>, priv borrows: bool, pub echo: Echo, pub bends: bool }
 
 /// Size of the shadow picture, pixels.
 pub const SHADOW: u32 = 2048
@@ -97,7 +97,7 @@ pub fn Scene.new() -> Scene {
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
         meshes: [], materials: [], crowds: [], looks: [], drawn: 0, waiting: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
-        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), effects: Effects.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none(), sprays: Sprays.new(), film: Film {}, words: Words.new(), views: [], glance: .None, echo: Echo.new()
+        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), effects: Effects.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none(), sprays: Sprays.new(), film: Film {}, words: Words.new(), views: [], glance: .None, borrows: false, echo: Echo.new(), bends: false
     }
 }
 
@@ -414,14 +414,14 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     // all of them share one depth, long enough for the widest
     let deep = reach[count - 1] * 4.0
     let turned = !main || s.shots == 0 || s.sun.from.sub(s.sun_was).size() > 0.0
-    let fresh: [bool; 4] = [true, count > 1, count > 2 && (turned || s.shots % 2 == 0), count > 3 && (turned || s.shots % 2 == 1)]
+    let fresh: [bool; 4] = if s.borrows { [false; 4] } else { [true, count > 1, count > 2 && (turned || s.shots % 2 == 0), count > 3 && (turned || s.shots % 2 == 1)] }
     for k in 0..count {
         if !fresh[k] { continue }
         let mid = if cam.back > 0.0 { cam.eye.add(cam.ahead.unit().mul(cam.back)) } else { cam.eye.add(v3(cam.ahead.x, 0.0, cam.ahead.z).mul(reach[k] * 0.8)) }
         let p = 2.0 * reach[k] / SHADOW.to_f32()
         s.squares[k] = v3(std.f32.floor((l.m[0] * mid.x + l.m[4] * mid.y + l.m[8] * mid.z) / p) * p, std.f32.floor((l.m[1] * mid.x + l.m[5] * mid.y + l.m[9] * mid.z) / p) * p, l.m[2] * mid.x + l.m[6] * mid.y + l.m[10] * mid.z)
     }
-    s.sun_was = s.sun.from
+    if !s.borrows { s.sun_was = s.sun.from }
     if main { s.shots += 1 }
     let px = 2.0 * s.sun.reach / SHADOW.to_f32()
     let first = s.squares[0]
@@ -683,7 +683,7 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
         }
     }
     let final = count - 1
-    while !fresh[final] { final -= 1 }
+    while final > 0 && !fresh[final] { final -= 1 }
     for k in 0..count {
         if !fresh[k] { continue }
         op(mut cmd, mut at, [14, k.to_u32(), (if k == 0 { 1u32 } else { 0 }) + (if k == final { 2u32 } else { 0 }), 3, 0, 4, 0, if k == 0 { 0 } else { (more + k - 1).to_u32() }])
@@ -720,7 +720,7 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     if s.sprays.kinds.len() > 0 { s.spray_step(see, mut cmd, mut data, mut at) }
     let written = s.words.on()
     if main && written { s.word_step(wide, mut cmd, mut data, mut at) }
-    if main && s.echo.smooth > 0.0 { s.echo_step(view, mut cmd, mut data, mut at) }
+    if s.echo.smooth > 0.0 { if main { s.echo_step(view, mut cmd, mut data, mut at) } else if s.bends { s.echo_none(mut cmd, mut data, mut at) } }
     op(mut cmd, mut at, [2, 1])
     // cut-outs after what is whole, which hides many of them
     for late in [false, true] {
@@ -734,6 +734,12 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     }
     // the sky last, only where nothing else was drawn
     op(mut cmd, mut at, [3, 2, 4, 0, if w.on { (more_groups + 26).to_u32() + w.cur * 3 + w.next } else { 2 }, 9, 3])
+    if s.bends {
+        // glass shows what was drawn until here: put that away, and go on where we were
+        op(mut cmd, mut at, [7])
+        s.echo_keep(mut cmd, mut at)
+        op(mut cmd, mut at, [20])
+    }
     // glass over all of it, farthest first
     let held = NONE
     for q in s.panes.runs.view_of() {
@@ -746,7 +752,7 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     if main && s.effects.on { s.effect_add(mut cmd, mut at) }
     if written { s.word_draw(0, mut cmd, mut at) }
     op(mut cmd, mut at, [7])
-    if main && s.echo.smooth > 0.0 { s.echo_keep(mut cmd, mut at) }
+    if main && s.echo.smooth > 0.0 && !s.bends { s.echo_keep(mut cmd, mut at) }
     if s.corners > 0.0 {
         let n = s.looks.len().to_u32()
         op(mut cmd, mut at, [2, 3, 3, 3 + n, 4, 0, 3 + 2 * n, 9, 3, 7])
@@ -982,7 +988,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let written = s.words.on()
     if written { o.push_str(word_buffers(s.words)) }
     let echo = s.echo.smooth > 0.0
-    if echo { o.push_str(",[80,\"uniform\"]") }
+    let keeps = s.keeps()
+    if keeps { o.push_str(",[80,\"uniform\"]") }
     let soft = s.corners > 0.0
     // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
     // 6 the corners, half size
@@ -995,8 +1002,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if close { for _ in 0u64..4 { o.push_str(",[\"with-alpha\",-1,1]") } }
     if effects { o.push_str(EFFECT_SCREENS) }
     if dark { o.push_str(",[\"depth32float\",$DARK_WIDE,1,${s.lights.shadows}]") }
-    if echo { o.push_str(",[\"with-alpha\",-1,1]") }
-    o.push_str("],\"echo\":$echo")
+    if keeps { o.push_str(",[\"with-alpha\",${if s.bends { 0i32 } else { -1 }},1]") }
+    o.push_str("],\"bends\":${s.bends},\"echo\":${if keeps { s.echo_base().screen } else { 0 }}")
     view_names(s, mut o)
     o.push_str(",\"effects\":${if effects { base.screen } else { 0 }},\"air\":${if close { air } else { 0 }},\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
     if bounce { o.push_str("[16,40,16],[16,40,16],[16,40,16],[16,40,16],[16,8,16],[16,8,16],[16,8,16],[16,8,16]") }
@@ -1020,7 +1027,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     }
     for _ in s.sprays.kinds { o.push_str(",\"grains\"") }
     if written { o.push_str(",\"grains\",\"print\"") }
-    if echo { o.push_str(",\"blend\"") }
+    if keeps { o.push_str(",\"blend\"") }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${if s.looks[i].body != NONE { 2u32 } else if s.looks[i].levelled { 1u32 } else { 0u32 }}") }
     o.push_str("],\"sheer\":[")
@@ -1081,7 +1088,10 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
         let change = if moving { "${s.bones_for(k)}$BODY_FADES$FADES" } else if k.levelled { "$FADES_IN$FADES" } else { WHOLE.clone() }
         let about = if bounce { BOUNCED } else { EVEN }
         let lit = layered(lit_for(s.sheer[k.material]), s.materials[k.material].wgsl)
+        let shows = s.shows(k.material)
         if echo { lit = s.echo.heard(lit) }
+        if shows { lit = bent(lit) }
+        if echo || shows { lit = "$BEHELD$lit" }
         let end = end_for(s.sheer[k.material], soft)
         o.push_str(",")
         let code = "$COMMON$open$squares$fire$near_by$shape$about$lit$change$end${s.materials[k.material].wgsl}"
@@ -1162,9 +1172,9 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
             std.json.push_str(mut o, word_shader(s.words, late, soft))
         }
     }
-    if echo {
+    if keeps {
         o.push_str(",")
-        std.json.push_str(mut o, "$COMMON$DEEP$KEEP")
+        std.json.push_str(mut o, "const SHARE = ${if s.bends { 1u32 } else { 2 }};\n$COMMON$DEEP$KEEP")
     }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
@@ -1181,12 +1191,13 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let kept = if echo { ",[\"screen\",${s.echo_base().screen},30],[\"buffer\",${s.echo_base().buffer},31]" } else { "" }
     // points of light: read by surfaces and by the points themselves
     let points = ",[\"volume\",0,5],[\"volume\",1,6],[\"volume\",2,7],[\"volume\",3,8]"
+    let behind_it = ",[\"screen\",${s.echo_base().screen},30]"
     for look in 0..s.looks.len() {
         // the browser refuses a sampler the shader never reads, so only materials with pictures get one
         let pictured = if s.materials[s.looks[look].material].pictures.len() > 0 { ",[\"smooth\",0]" } else { "" }
         let lit_by = if bounce { points } else { "" }
         let bones = s.bone_groups(s.looks[look])
-        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"shadow\",0],[\"compare\",0]$pictured$lit_by$open_all$played$shone$bones$kept]],")
+        o.push_str(",[${3 + look},0,[[\"buffer\",0],[\"shadow\",0],[\"compare\",0]$pictured$lit_by$open_all$played$shone$bones${if echo || !s.shows(s.looks[look].material) { kept } else { behind_it }}]],")
         s.material_group(mut o, 3 + look, s.looks[look].material)
     }
     if soft { o.push_str(",[${3 + s.looks.len()},0,[[\"buffer\",0],[\"screen\",2]]]") }
@@ -1229,7 +1240,7 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if dark { dark_groups(s, mut o) }
     if s.sprays.kinds.len() > 0 { spray_groups(s, mut o) }
     if written { word_groups(s, mut o) }
-    if echo { o.push_str(",[${s.echo_base().pipe},0,[[\"buffer\",0],[\"screen\",2],[\"screen\",3]]]") }
+    if keeps { o.push_str(",[${s.echo_base().pipe},0,[[\"buffer\",0],[\"screen\",2],[\"screen\",3]]]") }
     o.push_str("]}")
     o
 }

@@ -73,3 +73,14 @@ priv fn held(c: Vec<Vertex>) -> f32 {
     for t in 0..c.len() / 3 { sum += place_of(c[t * 3]).dot(place_of(c[t * 3 + 1]).cross(place_of(c[t * 3 + 2]))) / 6.0 }
     sum.abs()
 }
+
+test "gems have the faces asked for, and a floor its size" {
+    for (faces, room) in [(4u64, 0.5132f32), (8, 1.3333), (20, 2.5362)] {
+        let g = gem(1.0, faces)
+        assert g.len() == faces * 3
+        assert (held(g) - room).abs() < 0.002
+    }
+    let p = plane(4.0, 6.0)
+    assert p.len() == 6
+    for v in p.view_of() { assert v.x.abs() == 2.0 && v.z.abs() == 3.0 && v.ny == 1.0 }
+}
