@@ -1,0 +1,83 @@
+namespace bob
+
+/// Two bones, one on the other's tip, each a metre long and upright, and a clip that bends the upper one forward by a quarter turn and back.
+priv fn arm() -> Body {
+    let b = Body.new([Bone { parent: 0, turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }, Bone { parent: 0, turn: NO_TURN, at: v3(0.0, 1.0, 0.0) }])
+    let up = Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }
+    let tip = v3(0.0, 1.0, 0.0)
+    let _ = b.clip(1.0, true, [up, Pose { turn: NO_TURN, at: tip }, up, Pose { turn: NO_TURN, at: tip }])
+    let _ = b.clip(2.0, false, [up, Pose { turn: NO_TURN, at: tip }, up, Pose { turn: about(v3(1.0, 0.0, 0.0), std.f32.PI / 2.0), at: tip }, up, Pose { turn: about(v3(1.0, 0.0, 0.0), std.f32.PI), at: tip }])
+    b
+}
+priv fn near_to(a: V3, b: V3) -> bool { a.sub(b).size() < 0.001 }
+priv fn stage(copies: u64) -> Scene {
+    let s = Scene.new()
+    s.camera = Camera { eye: v3(0.0, 1.0, 0.0), ahead: v3(0.0, 0.0, 1.0), fov: 1.0, near: 0.1, far: 500.0 }
+    let p = s.material(plain())
+    let m = s.mesh(block(0.2, 2.0, 0.2))
+    let ties: Vec<Tie> = []
+    for v in s.meshes[m].verts { ties.push(if v.y > 0.0 { tie([1, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]) } else { tie([0, 1, 0, 0], [0.75, 0.25, 0.0, 0.0]) }) }
+    s.tie(m, ties)
+    let b = s.body(arm())
+    let k = s.figure([Level { mesh: m, material: p, error: 0.0 }], b, 64, true)
+    for i in 0..copies { let _ = s.place(k, Inst { x: 0.0, y: 0.0, z: 5.0 + i.to_f32(), scale: 1.0, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 }) }
+    s
+}
+
+test "turns follow each other, and a turn and its way back cancel" {
+    let a = yaw(0.7)
+    let b = about(v3(1.0, 0.0, 0.0), 0.4)
+    let p = v3(0.3, -1.2, 2.0)
+    assert near_to(a.after(b).rot(p), a.rot(b.rot(p)))
+    assert near_to(a.back().rot(a.rot(p)), p)
+}
+
+test "a point follows its bone, and the copy it belongs to" {
+    let s = stage(1)
+    let tip = v3(0.0, 2.0, 0.0)
+    assert near_to(s.point_on(0, 0, 1, tip), v3(0.0, 2.0, 5.0))
+    s.act_since(0, 0, 1, -1.0, 1.0, 0.0)
+    // half way: bent forward by a quarter turn about the joint at one metre
+    assert near_to(s.point_on(0, 0, 1, tip), v3(0.0, 1.0, 6.0))
+    s.kinds[0].copies[0].turn = yaw(std.f32.PI / 2.0)
+    assert near_to(s.point_on(0, 0, 1, tip), v3(1.0, 1.0, 5.0))
+}
+
+test "a clip that loops starts over, one that does not stays at its end" {
+    let b = arm()
+    assert b.clips[0].frame_at(0.0, 1.0, 3.25) == 0.25
+    assert b.clips[1].frame_at(0.0, 1.0, 1.0) == 3.0
+    assert b.clips[1].frame_at(0.0, 1.0, 99.0) == 4.0
+}
+
+test "shares fill a byte each and unused bones are nought" {
+    let t = tie([3, 9, 7, 0], [1.0, 1.0, 0.0, 0.0])
+    assert t.bones == 3 | (9 << 8)
+    assert t.shares == 128 | (128 << 8)
+}
+
+test "every copy drawn sends what it is doing, and a change of clip fades" {
+    let s = stage(3)
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(40000, 0.0)
+    let _ = s.frame(1.0, 1.6, mut cmd, mut data)
+    s.act(0, 1, 1, 1.0, 0.5)
+    let at = s.frame(1.25, 1.6, mut cmd, mut data)
+    let buffer = s.move_buffer(0).to_u32()
+    let found: u64 = 0
+    for i in 0..at.c - 4 {
+        if cmd[i] == 1 && cmd[i + 1] == buffer && cmd[i + 4] == 12 {
+            found += 1
+            let d = cmd[i + 3].to_u64()
+            // the first stands, the second is an eighth into its clip and half out of the last one
+            assert data[d + 2] == 0.0 && data[d + 3] == 2.0
+            assert std.f32.abs(data[d + 4] - 2.25) < 0.001 && std.f32.abs(data[d + 6] - 0.5) < 0.001
+        }
+    }
+    assert found == 1
+}
+
+test "a scene without bodies has no buffers for them" {
+    let s = Scene.new()
+    assert s.body_buffers() == 0
+}

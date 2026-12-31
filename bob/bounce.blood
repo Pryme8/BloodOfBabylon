@@ -65,7 +65,7 @@ const CELLS: str = r#"
 fn two(a: f32, b: f32) -> u32 { return u32(a * 63.0 + 0.5) | (u32(b * 63.0 + 0.5) << 16u); }
 @fragment fn fs(i: Out) -> @location(0) vec4f {
     let m = abs(cross(dpdx(i.p), dpdy(i.p))); var most = 2u; if (m.x > m.y && m.x > m.z) { most = 0u; } else if (m.y > m.z) { most = 1u; }
-    let turn = normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); let s = spot_of(i, turn); let k = surface(s);
+    let turn = way(i); let s = spot_of(i, turn); let k = surface(s);
     let l = u32(F.turn.x); let g = F.grid[l]; let q = vec3i(floor((i.p - g.xyz) / g.w));
     if (most != axis.x || any(q < vec3i(0)) || any(q >= vec3i(64, 32, 64))) { discard; }
     let at = (l * 131072u + u32(q.x + 64 * (q.y + 32 * q.z))) * 5u; let c = sqrt(saturate(k.colour)); let n = s.n * 0.5 + 0.5; let w = sqrt(saturate(k.glow / 64.0));

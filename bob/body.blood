@@ -1,0 +1,220 @@
+/// Moving bodies: thousands of copies of one shape on bones, each in the middle of its own move. Every move is worked out once, as a row of frames of
+/// what each bone does to the shape at rest. The graphics card keeps those rows; a copy only says which frame it is at, so a crowd costs the program no
+/// more than a crowd of stones, and nothing is worked out for a copy that is not drawn.
+/// Between two frames, and between two moves, corners go by dual quaternions (Kavan and others, 2007), so a bent elbow keeps its thickness.
+namespace bob
+
+/// Where something is and which way it is turned.
+@derive(Copy)
+pub struct Pose { turn: Turn, at: V3 }
+
+/// parent: number of the bone it hangs on, which must come before it, or its own number if it hangs on nothing. turn, at: how it sits there at rest.
+@derive(Copy)
+pub struct Bone { parent: u64, turn: Turn, at: V3 }
+
+/// One move: a run of frames evenly spread over its seconds. One that loops ends on the frame it began with.
+@derive(Copy)
+pub struct Clip { first: u32, frames: u32, seconds: f32, loops: bool }
+
+/// rest: every bone at rest, in the shape's own space. rows: eight numbers a bone a frame. far: how much farther out than at rest any bone gets.
+pub struct Body { bones: Vec<Bone>, rest: Vec<Pose>, clips: Vec<Clip>, rows: Vec<f32>, far: f32, sent: bool }
+
+/// Which four bones a corner follows, and how much, a byte each.
+@derive(Copy)
+pub struct Tie { bones: u32, shares: u32 }
+pub struct Tied { mesh: u64, list: Vec<Tie>, sent: bool }
+
+/// What a copy is doing: a clip since when and how fast, and the one it is coming from, which fades out over `blend` seconds.
+@derive(Copy)
+pub struct Move { clip: u32, start: f32, rate: f32, was: u32, was_start: f32, was_rate: f32, since: f32, blend: f32 }
+const STAND: Move = Move { clip: 0, start: 0.0, rate: 1.0, was: 0, was_start: 0.0, was_rate: 1.0, since: 0.0, blend: 0.0 }
+
+/// First b, then a.
+@inline
+pub fn Turn.after(a: Turn, b: Turn) -> Turn {
+    Turn {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    }
+}
+@inline
+pub fn Turn.back(q: Turn) -> Turn { Turn { x: 0.0 - q.x, y: 0.0 - q.y, z: 0.0 - q.z, w: q.w } }
+/// A turn about any axis one long.
+pub fn about(axis: V3, a: f32) -> Turn {
+    let (s, c) = std.f32.sin_cos(a * 0.5)
+    Turn { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: c }
+}
+@inline
+pub fn Pose.after(a: Pose, b: Pose) -> Pose { Pose { turn: a.turn.after(b.turn), at: a.at.add(a.turn.rot(b.at)) } }
+
+pub fn tie(bones: [u32; 4], shares: [f32; 4]) -> Tie {
+    let sum = shares[0] + shares[1] + shares[2] + shares[3]
+    let b: u32 = 0
+    let w: u32 = 0
+    for i in 0u64..4 {
+        let share = (shares[i] / sum * 255.0 + 0.5).to_u32()
+        b = b | ((if share > 0 { bones[i] } else { 0 }) << (i.to_u32() * 8))
+        w = w | (share << (i.to_u32() * 8))
+    }
+    Tie { bones: b, shares: w }
+}
+
+pub fn Body.new(bones: Vec<Bone>) -> Body requires bones.len() > 0 && bones.len() <= 256 {
+    let rest: Vec<Pose> = []
+    for i in 0..bones.len() {
+        let q = Pose { turn: bones[i].turn, at: bones[i].at }
+        rest.push(if bones[i].parent < i { rest[bones[i].parent].after(q) } else { q })
+    }
+    Body { bones: bones.clone(), rest, clips: [], rows: [], far: 0.0, sent: false }
+}
+
+/// Adds a move and returns its number. frames: for each frame every bone's place on its parent, bones in order.
+pub fn Body.clip(mut b: Body, seconds: f32, loops: bool, frames: [Pose]) -> u32 requires frames.len() >= b.bones.len() && frames.len() % b.bones.len() == 0 && seconds > 0.0 {
+    let n = b.bones.len()
+    let first = (b.rows.len() / (8 * n)).to_u32()
+    let still: f32 = 0.0
+    for q in b.rest { still = std.f32.max(still, q.at.size()) }
+    let now: Vec<Pose> = Vec.filled(n, b.rest[0])
+    for f in 0..frames.len() / n {
+        for i in 0..n {
+            let q = frames[f * n + i]
+            let w = if b.bones[i].parent < i { now[b.bones[i].parent].after(q) } else { q }
+            now[i] = w
+            b.far = std.f32.max(b.far, w.at.size() - still)
+            // from rest to here, as one turn and one shift, then the shift folded into the second half of a dual quaternion
+            let r = w.turn.after(b.rest[i].turn.back())
+            let t = w.at.sub(r.rot(b.rest[i].at))
+            let d = Turn { x: t.x * 0.5, y: t.y * 0.5, z: t.z * 0.5, w: 0.0 }.after(r)
+            for v in [r.x, r.y, r.z, r.w, d.x, d.y, d.z, d.w] { b.rows.push(v) }
+        }
+    }
+    b.clips.push(Clip { first, frames: (frames.len() / n).to_u32(), seconds, loops })
+    b.clips.len().to_u32() - 1
+}
+
+/// Which frame a clip is at, counted from the body's first.
+@inline
+pub fn Clip.frame_at(c: Clip, start: f32, rate: f32, time: f32) -> f32 {
+    let u = (time - start) * rate / c.seconds
+    let v = if c.loops { u - std.f32.floor(u) } else { std.f32.clamp(u, 0.0, 1.0) }
+    c.first.to_f32() + v * (c.frames - 1).to_f32()
+}
+
+pub fn Scene.body(mut s: Scene, move b: Body) -> u64 requires b.clips.len() > 0 {
+    s.bodies.push(move b)
+    s.bodies.len() - 1
+}
+
+/// Says which bones the corners of a mesh follow, one Tie for each of `meshes[mesh].verts`.
+pub fn Scene.tie(mut s: Scene, mesh: u64, list: Vec<Tie>) requires list.len() == s.meshes[mesh].verts.len() { s.tied.push(Tied { mesh, list: list.clone(), sent: false }) }
+
+/// As kind(), for a body. A mesh that was never tied follows the first bone whole. Copies come from place() and stand in clip 0 until act() says otherwise.
+/// Bodies throw and take shadows and are lit like all else, but bounced light does not see them.
+pub fn Scene.figure(mut s: Scene, levels: [Level], body: u64, room: u64, shades: bool) -> u64 requires levels.len() > 0 {
+    // a body reaches farther than its shape at rest
+    for l in levels {
+        s.meshes[l.mesh].radius += s.bodies[body].far
+        let known = false
+        for t in s.tied { if t.mesh == l.mesh { known = true } }
+        if !known { s.tie(l.mesh, Vec.filled(s.meshes[l.mesh].verts.len(), tie([0; 4], [1.0, 0.0, 0.0, 0.0]))) }
+    }
+    s.kind_of(levels, room, shades, body.to_u32())
+}
+
+/// The copy starts this clip now, `rate` times as fast as it was made. What it did until now fades out over `blend` seconds.
+pub fn Scene.act(mut s: Scene, kind: u64, copy: u64, clip: u32, rate: f32, blend: f32) { s.act_since(kind, copy, clip, s.time, rate, blend) }
+/// The same as if the clip had begun at `start`, so that a crowd need not move in step.
+pub fn Scene.act_since(mut s: Scene, kind: u64, copy: u64, clip: u32, start: f32, rate: f32, blend: f32) {
+    let m = s.kinds[kind].moves[copy]
+    s.kinds[kind].moves[copy] = Move { clip, start, rate, was: m.clip, was_start: m.start, was_rate: m.rate, since: s.time, blend }
+}
+
+/// Where a point of the shape at rest is now in the world, if it follows this bone: a muzzle, a hand. Leaves out any fade between two clips.
+pub fn Scene.point_on(s: Scene, kind: u64, copy: u64, bone: u64, p: V3) -> V3 {
+    let body = s.crowds[s.kinds[kind].crowds[0]].body.to_u64()
+    let m = s.kinds[kind].moves[copy]
+    let f = (s.bodies[body].clips[m.clip.to_u64()].frame_at(m.start, m.rate, s.time) + 0.5).to_u64()
+    let at = (f * s.bodies[body].bones.len() + bone) * 8
+    let r = s.bodies[body].rows.view_of()
+    let q = Turn { x: r[at], y: r[at + 1], z: r[at + 2], w: r[at + 3] }
+    let d = Turn { x: r[at + 4], y: r[at + 5], z: r[at + 6], w: r[at + 7] }.after(q.back())
+    let i = s.kinds[kind].copies[copy]
+    v3(i.x, i.y, i.z).add(i.turn.rot(q.rot(p).add(v3(d.x, d.y, d.z).mul(2.0)).mul(i.scale)))
+}
+
+/// Which frame it is at, the frame of what it is leaving, how much of that is left, how many bones. coarse: whole frames only, which is half the reading,
+/// for copies so far off that a pixel covers more than a body moves between two frames.
+@inline
+pub fn Move.now(m: Move, clips: [Clip], time: f32, bones: f32, coarse: bool) -> simd<f32, 4> {
+    let a = clips[m.clip.to_u64()].frame_at(m.start, m.rate, time)
+    let left: f32 = 0.0
+    let b: f32 = 0.0
+    if time - m.since < m.blend {
+        let t = 1.0 - (time - m.since) / m.blend
+        left = t * t * (3.0 - 2.0 * t)
+        b = clips[m.was.to_u64()].frame_at(m.was_start, m.was_rate, time)
+    }
+    if coarse {
+        a = std.f32.floor(a + 0.5)
+        b = std.f32.floor(b + 0.5)
+    }
+    std.simd.f32x4.from_array([a, b, left, bones])
+}
+
+// Buffers of bodies come right after those of crowds: one per tied mesh, one per body, one per crowd. Without bodies there are none.
+pub fn Scene.body_buffers(s: Scene) -> u64 { if s.bodies.len() > 0 { s.tied.len() + s.bodies.len() + s.crowds.len() } else { 0 } }
+pub fn Scene.tie_buffer(s: Scene, mesh: u64) -> u64 {
+    let at = 1 + 2 * s.meshes.len() + 2 * s.crowds.len()
+    for i in 0..s.tied.len() { if s.tied[i].mesh == mesh { return at + i } }
+    at
+}
+pub fn Scene.row_buffer(s: Scene, body: u64) -> u64 { 1 + 2 * s.meshes.len() + 2 * s.crowds.len() + s.tied.len() + body }
+pub fn Scene.move_buffer(s: Scene, crowd: u64) -> u64 { s.row_buffer(s.bodies.len()) + crowd }
+
+/// What a shader needs to bend a corner. moves: as move_of() gives them.
+const BONES: str = r#"
+@group(0) @binding(24) var<storage, read> rows: array<vec4f>;
+struct Tied { @location(6) bones: vec4u, @location(7) shares: vec4f, @location(8) moves: vec4f }
+struct Bent { r: vec4f, d: vec4f }
+fn bend(t: Tied) -> Bent {
+    var r = vec4f(0.0); var d = vec4f(0.0); let many = u32(t.moves.w); let lead = rows[(u32(t.moves.x) * many + t.bones.x) * 2u];
+    for (var s = 0; s < 2; s++) {
+        let part = select(t.moves.z, 1.0 - t.moves.z, s == 0); if (part <= 0.0) { continue; }
+        let f = select(t.moves.y, t.moves.x, s == 0); let whole = u32(f); let rest = fract(f);
+        for (var k = 0; k < 4; k++) {
+            let w = t.shares[k] * part; if (w == 0.0) { continue; }
+            let at = (whole * many + t.bones[k]) * 2u; let q = rows[at]; let g = select(-w, w, dot(q, lead) >= 0.0) * (1.0 - rest); r += q * g; d += rows[at + 1u] * g;
+            if (rest > 0.0) { let on = at + many * 2u; let o = rows[on]; let h = select(-w, w, dot(o, lead) >= 0.0) * rest; r += o * h; d += rows[on + 1u] * h; }
+        }
+    }
+    let l = 1.0 / length(r); return Bent(r * l, d * l);
+}
+fn bent(b: Bent, p: vec3f) -> vec3f { return spin(b.r, p) + 2.0 * (b.r.w * b.d.xyz - b.d.w * b.r.xyz + cross(b.r.xyz, b.d.xyz)); }
+"#
+
+const SHADE_BODIES: str = r#"
+@group(0) @binding(1) var<uniform> which: vec4u;
+@vertex fn vs(i: In, t: Tied) -> @builtin(position) vec4f {
+    var j = i; j.p = vec4f(bent(bend(t), i.p.xyz), i.p.w); let q = F.shade * vec4f(place(j), 1.0); let c = F.square[which.x]; return vec4f(q.xy * c.z + c.xy, q.z + c.w, 1.0);
+}
+"#
+
+/// How a pixel gets from the shape's own space to the world. On a stone that is the copy's one turn. On a body it changes from corner to corner.
+const TURNED: str = r#"
+alias Way = vec4f;
+fn way(i: Out) -> Way { return normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); }
+fn wend(q: Way, v: vec3f) -> vec3f { return spin(q, v); }
+"#
+const BENT: str = r#"
+struct Way { x: vec3f, y: vec3f, z: vec3f }
+fn way(i: Out) -> Way { let x = normalize(i.bx); let z = normalize(cross(x, i.by)); return Way(x, cross(z, x), z); }
+fn wend(q: Way, v: vec3f) -> vec3f { return q.x * v.x + q.y * v.y + q.z * v.z; }
+"#
+const BODY_FADES: str = r#"
+@vertex fn vs(i: In, @location(5) fade: f32, t: Tied) -> Out {
+    let b = bend(t); var j = i; j.p = vec4f(bent(b, i.p.xyz), i.p.w); var o = hand(j); o.lp = i.p.xyz * i.at.w; o.fade = fade;
+    o.bx = spin(i.turn, spin(b.r, vec3f(1.0, 0.0, 0.0))); o.by = spin(i.turn, spin(b.r, vec3f(0.0, 1.0, 0.0))); return o;
+}
+"#

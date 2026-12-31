@@ -134,6 +134,27 @@ A shot is one record of 48 bytes, written once; `shoot` returns how long it take
 
 See `?battle=plain` and `?battle=storm`.
 
+## Crowds on bones
+![Seven moves of a jointed figure, and 40,000 of them fighting, seen close up, from above and over a shoulder](pictures/people.jpg)
+
+```
+let body = s.body(move moves)                 // bones, and every move worked out once
+s.tie(mesh, ties)                             // which bones each corner follows
+let men = s.figure(levels, body, 40000, true) // like kind(), with levels of detail
+s.act(men, 7, RUNS, 1.0, 0.3)                 // number 7 breaks into a run over 0.3 seconds
+let muzzle = s.point_on(men, 7, GUN, tip)     // where a point on a bone is right now
+```
+
+Every copy is in the middle of its own move, at its own speed, and fades from one move into the next. The moves lie on the graphics card as rows of frames; a copy only says which frame it is at, 16 bytes. Corners go by dual quaternions, so a bent elbow keeps its thickness. Shadows and the light of shots follow the bent shape, and a material still sees the shape at rest, so paint stays where it was put.
+
+**From a file.** `Gltf.read` takes a glTF file in one piece (`.glb`) and gives the bones, the ties and the moves. Moves may come from other files with the same bone names, and one that loops is kept in place and tells its speed over the ground.
+
+**Cost:** 40,000 figures that each decide for themselves, move, shoot and fall, 10,000 of them in view at 1920 x 1080: 3 to 4 ms in Blood, 1.2 to 1.7 ms playing the commands back, and about 1.3 ms on the graphics card by its own timers. With 10,000 figures it is 0.9, 0.5 and 0.5 ms. All on our one test machine, with other programs running.
+
+**Limits:** bones turn and shift but do not stretch, 256 at most. Moves are not mixed by body part, so nobody reloads while running unless there is a move for it. Bounced light reaches the figures but they give none. Feet do not feel for uneven ground.
+
+See `?battle=moves` and `?battle=people`. The figures are made from nothing in `demo/people.blood`.
+
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the
 coarsest shape whose error looks smaller than a pixel from where the camera is. A copy that changes is drawn in both shapes for a third of a second, and
@@ -162,7 +183,7 @@ export BLOOD_WASM_LD=/path/to/wasm-ld
 bash build.sh
 python web/serve.py
 ```
-Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
+Then open `http://localhost:8791/demo/index.html` for the shapes (`?balls=levels` for the levels of detail, `?yard=bounce` and `?yard=even` for the two yards, `?city=all` for the city, `?sky=strange`, `?sky=earth` and `?sky=flight` for the weather, `?battle=plain` and `?battle=storm` for weapon fire, `?battle=people` for a crowd on bones), or `http://localhost:8791/race/index.html?who=blood&n=100000` for the race. In the console, `hold = true; await measure()` gives the numbers above.
 
 To race the others, put them in `build/`:
 ```

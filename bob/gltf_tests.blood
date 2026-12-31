@@ -1,0 +1,64 @@
+namespace bob
+
+/// A file of two bones, the upper one metre up. A triangle on the skin, a loose one hanging on the upper bone, and a move of a second in which the
+/// lower bone goes two metres along z and the upper one turns by a quarter about x.
+priv fn small() -> Vec<u8> {
+    let numbers: Vec<f32> = [
+        // corners on the skin, their shares, corners of the loose one
+        0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0.0
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.25, 0.75, 0.0, 0.0
+        0.0, 0.5, 0.0, 0.5, 0.5, 0.0, 0.0, 0.5, 0.5
+        // times, places, turns
+        0.0, 1.0
+        0.0, 0.0, 0.0, 0.0, 0.0, 2.0
+        0.0, 0.0, 0.0, 1.0, 0.707_106_8, 0.0, 0.0, 0.707_106_8
+    ]
+    let text = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"root\",\"children\":[1,2]},{\"name\":\"low\",\"children\":[3]},{\"name\":\"skin\",\"mesh\":0,\"skin\":0},{\"name\":\"high\",\"translation\":[0,1,0],\"children\":[4]},{\"name\":\"loose\",\"mesh\":1}],\"skins\":[{\"joints\":[1,3]}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2}}]},{\"primitives\":[{\"attributes\":{\"POSITION\":3}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3},{\"bufferView\":6,\"componentType\":5121,\"count\":3},{\"bufferView\":1,\"componentType\":5126,\"count\":3},{\"bufferView\":2,\"componentType\":5126,\"count\":3},{\"bufferView\":3,\"componentType\":5126,\"count\":2},{\"bufferView\":4,\"componentType\":5126,\"count\":2},{\"bufferView\":5,\"componentType\":5126,\"count\":2}],\"bufferViews\":[{\"byteOffset\":0},{\"byteOffset\":36},{\"byteOffset\":84},{\"byteOffset\":120},{\"byteOffset\":128},{\"byteOffset\":152},{\"byteOffset\":184}],\"animations\":[{\"samplers\":[{\"input\":4,\"output\":5},{\"input\":4,\"output\":6}],\"channels\":[{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}},{\"sampler\":1,\"target\":{\"node\":3,\"path\":\"rotation\"}}]}]}"
+    let t: Vec<u8> = copied(text)
+    while t.len() % 4 != 0 { t.push(32) }
+    let o: Vec<u8> = []
+    let bin = numbers.len() * 4 + 12
+    for v in [0x46546c67u32, 2, (28 + t.len() + bin).to_u32(), t.len().to_u32(), 0x4e4f534a] { four(mut o, v) }
+    for b in t { o.push(b) }
+    four(mut o, bin.to_u32())
+    four(mut o, 0x4e4942)
+    for v in numbers { four(mut o, v.to_bits()) }
+    for b in [0u8, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0] { o.push(b) }
+    o
+}
+priv fn four(mut o: Vec<u8>, v: u32) { for i in 0u32..4 { o.push(((v >> (i * 8)) & 255).to_u8()) } }
+priv fn corner_at(p: V3) -> Vertex { Vertex { x: p.x, y: p.y, z: p.z, part: 0.0, nx: 0.0, ny: 1.0, nz: 0.0, id: 0.0 } }
+priv fn close_to(a: V3, b: V3) -> bool { a.sub(b).size() < 0.001 }
+
+test "a file gives bones parents first, and ties for corners that lie where its own do" {
+    let g = Gltf.read(small(), true)?
+    let high = g.bone("high") ?? 99
+    let low = g.bone("low") ?? 99
+    assert g.bones.len() == 3 && low < high && g.bones[high].parent == low
+    let t = g.ties([corner_at(v3(1.0, 0.0, 0.0)), corner_at(v3(0.0, 2.0, 0.0)), corner_at(v3(0.0, 1.5, 0.0))])
+    assert t[0].bones == high.to_u32() << 8 && t[0].shares == 255 << 8
+    assert t[1].bones == low.to_u32() | (high.to_u32() << 8) && t[1].shares == 64 | (191 << 8)
+    // the loose one goes whole with the bone it hangs on, half a metre above it
+    assert t[2].bones == high.to_u32() && t[2].shares == 255
+    assert close_to(g.middle("loose") ?? v3(9.0, 9.0, 9.0), v3(0.1667, 1.5, 0.1667))
+}
+
+test "a move that loops stays in place and tells its speed, one that does not travels" {
+    let g = Gltf.read(small(), false)?
+    let b = g.body()
+    let (loops, speed) = g.add_move(mut b, g.names, true)
+    let (once, none) = g.add_move(mut b, g.names, false)
+    // z is mirrored, so ahead is behind
+    assert close_to(speed, v3(0.0, 0.0, -2.0)) && close_to(none, v3(0.0, 0.0, 0.0))
+    assert b.clips[loops.to_u64()].frames == 31 && b.clips[once.to_u64()].frames == 31
+    let s = Scene.new()
+    let p = s.material(plain())
+    let m = s.mesh(block(0.2, 2.0, 0.2))
+    let high = g.bone("high") ?? 99
+    let body = s.body(move b)
+    let k = s.figure([Level { mesh: m, material: p, error: 0.0 }], body, 1, true)
+    let _ = s.place(k, Inst { x: 0.0, y: 0.0, z: 0.0, scale: 1.0, turn: NO_TURN, a: 0.0, b: 0.0, c: 0.0, d: 0.0 })
+    // at its end the upper bone has turned a quarter: what was above it now lies behind, and the whole has gone two metres
+    s.act_since(k, 0, once, -5.0, 1.0, 0.0)
+    assert close_to(s.point_on(k, 0, high, v3(0.0, 2.0, 0.0)), v3(0.0, 1.0, -3.0))
+}

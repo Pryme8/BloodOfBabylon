@@ -52,15 +52,15 @@ fn sunlit(p: vec3f, n: vec3f) -> f32 {
     }
     return sum + left;
 }
-fn spot_of(i: Out, turn: vec4f) -> Spot {
-    var s: Spot; s.at = i.clip.xy; s.p = i.p; s.lp = i.lp; s.ln = normal(i); s.n = spin(turn, s.ln); s.own = i.own; s.part = i.a.w & 255u; s.id = i.a.w >> 8u;
+fn spot_of(i: Out, turn: Way) -> Spot {
+    var s: Spot; s.at = i.clip.xy; s.p = i.p; s.lp = i.lp; s.ln = normal(i); s.n = wend(turn, s.ln); s.own = i.own; s.part = i.a.w & 255u; s.id = i.a.w >> 8u;
     s.foot = length(fwidth(i.lp)) * 0.7; return s;
 }
 // all: everything. soft: the part that came from the sky and ground all round, which corners take away
 struct Lit { all: vec3f, soft: vec3f }
 fn lit(i: Out) -> Lit {
-    let turn = normalize(vec4f(unpack2x16snorm(i.a.x), unpack2x16snorm(i.a.y))); let s = spot_of(i, turn); let far = distance(i.p, F.eye.xyz);
-    let k = surface(s); let n = normalize(spin(turn, k.n)); let e = (F.eye.xyz - i.p) / far; let l = F.sun.xyz;
+    let turn = way(i); let s = spot_of(i, turn); let far = distance(i.p, F.eye.xyz);
+    let k = surface(s); let n = normalize(wend(turn, k.n)); let e = (F.eye.xyz - i.p) / far; let l = F.sun.xyz;
     let nl = saturate(dot(n, l)); let h = normalize(e + l); let nh = saturate(dot(n, h)); let nv = max(dot(n, e), 0.03); let vh = saturate(dot(e, h));
     let r = max(k.rough, 0.05); let a2 = r * r * r * r; let q = nh * nh * (a2 - 1.0) + 1.0; let d = a2 / (3.14159 * q * q); let g = (r + 1.0) * (r + 1.0) / 8.0;
     let v = 1.0 / ((nl * (1.0 - g) + g) * (nv * (1.0 - g) + g) * 4.0); let f0 = mix(vec3f(k.spec), k.colour, k.metal); let f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
@@ -102,8 +102,10 @@ fn give_way(i: Out) {}
 "#
 /// A copy that is changing level is drawn at both for a moment, and each pixel belongs to one of them: never a hole, never a double. fade above 0:
 /// arriving, keeps that share of the pixels. Below 0: leaving, keeps the rest. 0: whole.
-const FADES: str = r#"
+const FADES_IN: str = r#"
 @vertex fn vs(i: In, @location(5) fade: f32) -> Out { var o = hand(i); o.fade = fade; return o; }
+"#
+const FADES: str = r#"
 fn give_way(i: Out) {
     if (i.fade == 0.0) { return; }
     let q = fract(52.9829189 * fract(dot(floor(i.clip.xy), vec2f(0.06711056, 0.00583715))));

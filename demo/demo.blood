@@ -1,7 +1,7 @@
 /// Flat and smooth shapes side by side, and a field of balls to time the two against each other.
 namespace demo
 
-pub struct Demo { scene: bob.Scene, sun_turns: bool, flight: f32, field: Field }
+pub struct Demo { scene: bob.Scene, sun_turns: bool, flight: f32, field: Field, people: People }
 
 priv fn put(mut s: bob.Scene, crowd: u64, x: f32, y: f32, z: f32, colour: [f32; 4]) {
     s.crowds[crowd].list.push(bob.Inst { x, y, z, scale: 1.0, turn: bob.yaw(0.5), a: colour[0], b: colour[1], c: colour[2], d: colour[3] })
@@ -25,13 +25,27 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
 /// 5: a yard with coloured walls and a covered walk, lit with bounced light. 6: the same without. 7 and 8: the same two
 /// with no shine and no haze, to hold against a picture worked out by brute force. 9: a city of plain
 /// blocks two kilometres across, with shadows all the way. 10: the same with shadows close by only. 11: the same city under a strange simulated sky. 12: under an earthly one. 13: 11 seen in flight.
-/// 14: `count` men of two armies firing at each other. 15: the same under a storm.
+/// 14: `count` men of two armies firing at each other. 15: the same under a storm. 16: the seven moves of a jointed figure. 17: `count` such figures in a battle.
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
     let floor = s.mesh(bob.block(4000.0, 0.2, 4000.0))
     let ground = s.crowd(floor, plain, 1, true, false)
     put(mut s, ground, 0.0, -0.1, 0.0, [0.16, 0.14, 0.11, 0.9])
+    if kind >= 16 {
+        let fights = kind > 16
+        let p = raise(mut s, if fights { count } else { std.num.min(count, 70) }, fights)
+        s.camera = bob.Camera { eye: if fights { bob.v3(-22.0, 2.6, -30.0) } else { bob.v3(0.0, 1.7, -7.0) }, ahead: (if fights { bob.v3(0.62, -0.06, 0.78) } else { bob.v3(0.0, -0.10, 1.0) }).unit(), fov: if fights { 0.9 } else { 0.62 }, near: 0.2, far: 4000.0 }
+        s.sun.reach = if fights { 24.0 } else { 9.0 }
+        s.shadows = 400.0
+        s.corners = 0.6
+        if fights {
+            s.sun.from = bob.v3(0.70, 0.42, 0.40).unit()
+            s.sun.colour = bob.v3(2.5, 2.0, 1.45)
+            s.air = bob.Air { sky: bob.v3(0.22, 0.24, 0.28), ground: bob.v3(0.10, 0.085, 0.07), low: bob.v3(0.42, 0.37, 0.30), high: bob.v3(0.17, 0.19, 0.22), thick: 0.0035, exposure: 1.0 }
+        }
+        return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: p }
+    }
     if kind >= 14 {
         let f = muster(mut s, plain, count)
         if kind == 15 {
@@ -41,7 +55,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
             s.weather.strange = 1.0
             s.air.thick = 0.0006
         }
-        return Demo { scene: s, sun_turns: false, flight: -1.0, field: f }
+        return Demo { scene: s, sun_turns: false, flight: -1.0, field: f, people: People.none() }
     }
     if kind > 0 && kind < 5 {
         if kind >= 3 {
@@ -60,7 +74,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
             }
             s.camera = bob.Camera { eye: bob.v3(0.0, 9.0, -86.0), ahead: bob.v3(0.0, -0.16, 1.0).unit(), fov: 0.9, near: 0.5, far: 2000.0 }
             s.sun.reach = 120.0
-            return Demo { scene: s, sun_turns: true, flight: -1.0, field: Field.none() }
+            return Demo { scene: s, sun_turns: true, flight: -1.0, field: Field.none(), people: People.none() }
         }
         let ball = bob.ball(0.8, 24)
         if kind == 2 { bob.smooth(mut ball, 0.0) }
@@ -73,7 +87,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
         }
         s.camera = bob.Camera { eye: bob.v3(0.0, 30.0, -80.0), ahead: bob.v3(0.0, -0.36, 1.0).unit(), fov: 0.9, near: 0.5, far: 2000.0 }
         s.sun.reach = 120.0
-        return Demo { scene: s, sun_turns: true, flight: -1.0, field: Field.none() }
+        return Demo { scene: s, sun_turns: true, flight: -1.0, field: Field.none(), people: People.none() }
     }
     if kind >= 9 {
         let tall: Vec<u64> = []
@@ -111,7 +125,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
             s.sun.colour = bob.v3(3.0, 1.75, 0.95)
             s.sun.from = bob.v3(-0.45, 0.20, 0.87).unit()
         }
-        return Demo { scene: s, sun_turns: false, flight: if kind == 13 { 0.0 } else { -1.0 }, field: Field.none() }
+        return Demo { scene: s, sun_turns: false, flight: if kind == 13 { 0.0 } else { -1.0 }, field: Field.none(), people: People.none() }
     }
     if kind >= 5 {
         let matte = s.material(bob.Material { wgsl: "fn surface(s: Spot) -> Skin { return Skin(s.own.rgb, s.ln, 1.0, 0.0, 1.0, 0.0, vec3f(0.0)); }", numbers: [], pictures: [], sent: false })
@@ -140,7 +154,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
         s.sun.from = bob.v3(0.45, 0.75, -0.5).unit()
         s.camera = bob.Camera { eye: bob.v3(-0.6, 3.4, -11.5), ahead: bob.v3(0.04, -0.09, 1.0).unit(), fov: 0.95, near: 0.2, far: 2000.0 }
         s.sun.reach = 20.0
-        return Demo { scene: s, sun_turns: false, flight: if kind == 13 { 0.0 } else { -1.0 }, field: Field.none() }
+        return Demo { scene: s, sun_turns: false, flight: if kind == 13 { 0.0 } else { -1.0 }, field: Field.none(), people: People.none() }
     }
     let colours = [[0.30f32, 0.07, 0.05, 0.35], [0.05, 0.13, 0.15, 0.45], [0.34, 0.24, 0.10, 0.30], [0.22, 0.21, 0.19, 0.75]]
     for flat in [true, false] {
@@ -157,7 +171,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
     s.camera = bob.Camera { eye: bob.v3(0.0, 6.4, -12.5), ahead: bob.v3(0.0, -0.44, 1.0).unit(), fov: 0.62, near: 0.3, far: 2000.0 }
     s.sun.reach = 12.0
     s.corners = 1.5
-    Demo { scene: s, sun_turns: true, flight: -1.0, field: Field.none() }
+    Demo { scene: s, sun_turns: true, flight: -1.0, field: Field.none(), people: People.none() }
 }
 
 @export("demo_new")
@@ -266,6 +280,7 @@ pub fn demo_frame(h: u64, t: f32, wide: f32, mut cmd: [u32], mut data: [f32]) ->
     let a = t * 0.3 - 2.3
     if r.sun_turns { r.scene.sun.from = bob.v3(std.f32.sin(a) * 0.8, 0.6, std.f32.cos(a) * 0.8).unit() }
     fight(mut r.field, mut r.scene, t)
+    live(mut r.people, mut r.scene, t)
     if r.flight >= 0.0 {
         let since = if t > 1.0 { (t - 1.0) - std.f32.floor((t - 1.0) / (bob.FLIGHT + 4.0)) * (bob.FLIGHT + 4.0) } else { 0.0 }
         r.scene.fly_out(bob.v3(0.0, 2.0, -20.0), bob.v3(0.0, 0.05, 1.0), since)

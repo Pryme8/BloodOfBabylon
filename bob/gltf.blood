@@ -1,0 +1,283 @@
+/// Reads figures on bones and their moves from glTF 2.0 files in one piece (.glb): the common way to hand them from a modelling program to an engine.
+/// What it needs is read and the rest is left alone: no pictures, no materials, no scaled bones.
+namespace bob
+
+@derive(std.Json)
+struct GltfNode { name: str = "", children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], mesh: Option<u64>, skin: Option<u64> }
+@derive(std.Json)
+struct GltfPart { attributes: GltfPlaces }
+@derive(std.Json)
+struct GltfPlaces { POSITION: u64, JOINTS_0: Option<u64>, WEIGHTS_0: Option<u64> }
+@derive(std.Json)
+struct GltfMesh { primitives: Vec<GltfPart> }
+@derive(std.Json)
+struct GltfSkin { joints: Vec<u64> }
+@derive(std.Json)
+struct GltfList { bufferView: u64 = 0, byteOffset: u64 = 0, componentType: u32, count: u64 }
+@derive(std.Json)
+struct GltfView { byteOffset: u64 = 0, byteStride: u64 = 0 }
+@derive(std.Json)
+struct GltfTarget { node: Option<u64>, path: str }
+@derive(std.Json)
+struct GltfChannel { sampler: u64, target: GltfTarget }
+@derive(std.Json)
+struct GltfSampler { input: u64, output: u64 }
+@derive(std.Json)
+struct GltfMove { channels: Vec<GltfChannel>, samplers: Vec<GltfSampler> }
+@derive(std.Json)
+struct GltfScene { nodes: Vec<u64> = [] }
+@derive(std.Json)
+struct GltfFile { scenes: Vec<GltfScene>, nodes: Vec<GltfNode>, meshes: Vec<GltfMesh> = [], skins: Vec<GltfSkin> = [], accessors: Vec<GltfList> = [], bufferViews: Vec<GltfView> = [], animations: Vec<GltfMove> = [] }
+
+/// bones: the bones found, by the number of their node. names: the same by name, by which moves from other files find them.
+/// Such files look along +z with x to the left; everything read here is turned to this engine's x to the right by mirroring z, unless `keep` was asked for.
+pub struct Gltf { file: GltfFile, bytes: Vec<u8>, data: u64, keep: bool, bones: Vec<Bone>, names: Vec<str>, nodes: Vec<u64>, bone_of: Vec<u64> }
+
+const NO_BONE: u64 = 0xffff_ffff
+
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
+
+priv fn copied(b: [u8]) -> Vec<u8> {
+    let o: Vec<u8> = Vec.with_capacity<u8>(b.len())
+    for v in b { o.push(v) }
+    o
+}
+
+/// keep: leave the file's own axes alone.
+pub fn Gltf.read(file: [u8], keep: bool) -> Gltf fails { std.json.Bad } {
+    let long = word(file, 12).to_u64()
+    let doc = std.json.decode_bytes<GltfFile>(file[20..20 + long])?
+    let g = Gltf { file: move doc, bytes: copied(file), data: 28 + long, keep, bones: [], names: [], nodes: [], bone_of: [] }
+    // a bone is what a skin names, or what carries a loose mesh, and whatever those hang on
+    let n = g.file.nodes.len()
+    let wanted: Vec<bool> = Vec.filled(n, false)
+    for s in g.file.skins { for j in s.joints { wanted[j] = true } }
+    let up: Vec<u64> = Vec.filled(n, NO_BONE)
+    for i in 0..n { for c in g.file.nodes[i].children { up[c] = i } }
+    for i in 0..n {
+        if g.file.nodes[i].mesh is .Some(_) && g.file.nodes[i].skin is .None { wanted[if up[i] != NO_BONE { up[i] } else { i }] = true }
+        // a file of moves alone has neither
+        if g.file.skins.len() == 0 && g.file.meshes.len() == 0 { wanted[i] = true }
+    }
+    for i in 0..n {
+        let at = i
+        while wanted[i] && up[at] != NO_BONE {
+            at = up[at]
+            wanted[at] = true
+        }
+    }
+    g.bone_of = Vec.filled(n, NO_BONE)
+    // parents first
+    let next: Vec<u64> = []
+    for r in g.file.scenes[0].nodes { next.push(r) }
+    while next.len() > 0 {
+        let i = next.pop() ?? 0
+        if wanted[i] {
+            let me = g.bones.len()
+            let q = g.rest_of(i)
+            g.bones.push(Bone { parent: if up[i] != NO_BONE { g.bone_of[up[i]] } else { me }, turn: q.turn, at: q.at })
+            g.names.push(g.file.nodes[i].name.clone())
+            g.nodes.push(i)
+            g.bone_of[i] = me
+        }
+        for c in g.file.nodes[i].children { next.push(c) }
+    }
+    g
+}
+
+priv fn Gltf.place(g: Gltf, x: f32, y: f32, z: f32) -> V3 { v3(x, y, if g.keep { z } else { 0.0 - z }) }
+priv fn Gltf.turn(g: Gltf, x: f32, y: f32, z: f32, w: f32) -> Turn { if g.keep { Turn { x, y, z, w } } else { Turn { x: 0.0 - x, y: 0.0 - y, z, w } } }
+priv fn Gltf.rest_of(g: Gltf, i: u64) -> Pose {
+    let t = g.file.nodes[i].translation.view_of()
+    let r = g.file.nodes[i].rotation.view_of()
+    Pose { turn: if r.len() == 4 { g.turn(r[0], r[1], r[2], r[3]) } else { NO_TURN }, at: if t.len() == 3 { g.place(t[0], t[1], t[2]) } else { v3(0.0, 0.0, 0.0) } }
+}
+
+/// Number k of item i of a list whose items have `wide` numbers.
+priv fn Gltf.number(g: Gltf, list: u64, wide: u64, i: u64, k: u64) -> f32 {
+    let kind = g.file.accessors[list].componentType
+    let size: u64 = if kind == 5126 { 4 } else if kind == 5123 { 2 } else { 1 }
+    let v = g.file.accessors[list].bufferView
+    let step = if g.file.bufferViews[v].byteStride > 0 { g.file.bufferViews[v].byteStride } else { size * wide }
+    let at = g.data + g.file.bufferViews[v].byteOffset + g.file.accessors[list].byteOffset + i * step + k * size
+    if size == 4 { std.f32.from_bits(word(g.bytes, at)) } else if size == 2 { (g.bytes[at].to_u32() | (g.bytes[at + 1].to_u32() << 8)).to_f32() } else { g.bytes[at].to_f32() }
+}
+
+/// The figure at rest, with no moves yet.
+pub fn Gltf.body(g: Gltf) -> Body { Body.new(g.bones) }
+
+/// Which bone has this name.
+pub fn Gltf.bone(g: Gltf, name: str) -> Option<u64> {
+    for i in 0..g.names.len() { if g.names[i] == name { return .Some(i) } }
+    .None
+}
+
+/// The middle of the mesh a node of this name carries, in the space of the figure at rest: a muzzle, a blade's tip.
+pub fn Gltf.middle(g: Gltf, name: str) -> Option<V3> {
+    let rest = g.body()
+    for i in 0..g.file.nodes.len() {
+        if g.file.nodes[i].name != name { continue }
+        let m = if g.file.nodes[i].mesh is .Some(v) { v } else { continue }
+        let own = Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }
+        if g.file.nodes[i].skin is .None {
+            for b in 0..g.nodes.len() { if g.nodes[b] == i { own = rest.rest[b] } else if Gltf.holds(g, g.nodes[b], i) { own = rest.rest[b].after(g.rest_of(i)) } }
+        }
+        let list = g.file.meshes[m].primitives[0].attributes.POSITION
+        let n = g.file.accessors[list].count
+        let sum = v3(0.0, 0.0, 0.0)
+        for k in 0..n { sum = sum.add(g.place(g.number(list, 3, k, 0), g.number(list, 3, k, 1), g.number(list, 3, k, 2))) }
+        return .Some(own.at.add(own.turn.rot(sum.mul(1.0 / n.to_f32()))))
+    }
+    .None
+}
+
+/// Ties for corners that lie where the file's own do, whatever program made a mesh out of them: each corner follows the bones of the nearest one in the file.
+pub fn Gltf.ties(g: Gltf, corners: [Vertex]) -> Vec<Tie> {
+    let rest = g.body()
+    // the file's corners in cells of a centimetre
+    let cells: Map<u64, u32> = Map.new()
+    let next: Vec<u32> = []
+    let at: Vec<V3> = []
+    let ties: Vec<Tie> = []
+    for i in 0..g.file.nodes.len() {
+        let m = if g.file.nodes[i].mesh is .Some(v) { v } else { continue }
+        let skin = if g.file.nodes[i].skin is .Some(v) { v } else { NO_BONE }
+        // a loose mesh goes whole with what it hangs on
+        let own = Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }
+        let holder: u64 = 0
+        if skin == NO_BONE {
+            for b in 0..g.nodes.len() { if g.nodes[b] == i || Gltf.holds(g, g.nodes[b], i) { holder = b } }
+            own = if g.nodes[holder] == i { rest.rest[holder] } else { rest.rest[holder].after(g.rest_of(i)) }
+        }
+        for p in g.file.meshes[m].primitives {
+            let list = p.attributes.POSITION
+            for k in 0..g.file.accessors[list].count {
+                let q = own.at.add(own.turn.rot(g.place(g.number(list, 3, k, 0), g.number(list, 3, k, 1), g.number(list, 3, k, 2))))
+                let t = tie([holder.to_u32(), 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+                if skin != NO_BONE {
+                    if p.attributes.JOINTS_0 is .Some(j) {
+                        if p.attributes.WEIGHTS_0 is .Some(w) {
+                            let bones: [u32; 4] = [0; 4]
+                            let shares: [f32; 4] = [0.0; 4]
+                            for h in 0u64..4 {
+                                bones[h] = g.bone_of[g.file.skins[skin].joints[g.number(j, 4, k, h).to_u64()]].to_u32()
+                                shares[h] = g.number(w, 4, k, h)
+                            }
+                            t = tie(bones, shares)
+                        }
+                    }
+                }
+                let key = cell_of(q, 0, 0, 0)
+                next.push(cells.get(key) ?? NONE)
+                cells.insert(key, at.len().to_u32())
+                at.push(q)
+                ties.push(t)
+            }
+        }
+    }
+    let out: Vec<Tie> = []
+    for c in corners {
+        let p = v3(c.x, c.y, c.z)
+        let best: f32 = 1.0e9
+        let found = tie([0; 4], [1.0, 0.0, 0.0, 0.0])
+        // the corner's own cell, and all round it only if nothing lies within a millimetre there
+        for wide in [0i64, 1, 4] {
+            if best < 0.001 || (wide == 4 && best < 0.01) { continue }
+            for x in 0 - wide..wide + 1 {
+                for y in 0 - wide..wide + 1 {
+                    for z in 0 - wide..wide + 1 {
+                        let j = cells.get(cell_of(p, x, y, z)) ?? NONE
+                        while j != NONE {
+                            let d = at[j.to_u64()].sub(p).size()
+                            if d < best {
+                                best = d
+                                found = ties[j.to_u64()]
+                            }
+                            j = next[j.to_u64()]
+                        }
+                    }
+                }
+            }
+        }
+        out.push(found)
+    }
+    out
+}
+priv fn cell_of(p: V3, x: i64, y: i64, z: i64) -> u64 {
+    cell_on(p.x, x) | (cell_on(p.y, y) << 21) | (cell_on(p.z, z) << 42)
+}
+priv fn cell_on(v: f32, o: i64) -> u64 { (std.f32.floor(v * 100.0).to_i64() + o + 1_000_000).to_u64() & 0x1f_ffff }
+priv fn Gltf.holds(g: Gltf, node: u64, child: u64) -> bool {
+    for c in g.file.nodes[node].children { if c == child { return true } }
+    false
+}
+
+/// Adds this file's first move to a body made from another file with the same bone names. A move that loops is kept in place, and its speed over the
+/// ground, in metres a second along x and z, is returned with its number, for whoever moves the copy.
+pub fn Gltf.add_move(g: Gltf, mut b: Body, names: [str], loops: bool) -> (u32, V3) requires g.file.animations.len() > 0 {
+    let n = b.bones.len()
+    let long: f32 = 0.0
+    for q in g.file.animations[0].samplers { long = std.f32.max(long, g.number(q.input, 1, g.file.accessors[q.input].count - 1, 0)) }
+    let frames = std.num.max(2, (long * 30.0 + 0.5).to_u64() + 1)
+    // a bone the file says nothing about stays as that file has it, or as the body has it at rest
+    let out: Vec<Pose> = Vec.with_capacity<Pose>(frames * n)
+    let from: Vec<u64> = Vec.filled(g.file.nodes.len(), NO_BONE)
+    for i in 0..n {
+        for k in 0..g.file.nodes.len() { if g.file.nodes[k].name == names[i] { from[k] = i } }
+    }
+    let still: Vec<Pose> = []
+    for q in b.bones { still.push(Pose { turn: q.turn, at: q.at }) }
+    for k in 0..g.file.nodes.len() { if from[k] != NO_BONE { still[from[k]] = g.rest_of(k) } }
+    for _ in 0..frames { for q in still { out.push(q) } }
+    for c in g.file.animations[0].channels {
+        let node = if c.target.node is .Some(v) { v } else { continue }
+        let bone = from[node]
+        if bone == NO_BONE { continue }
+        let input = g.file.animations[0].samplers[c.sampler].input
+        let output = g.file.animations[0].samplers[c.sampler].output
+        let keys = g.file.accessors[input].count
+        let k: u64 = 0
+        for f in 0..frames {
+            let t = long * f.to_f32() / (frames - 1).to_f32()
+            while k + 2 < keys && g.number(input, 1, k + 1, 0) <= t { k += 1 }
+            let k1 = std.num.min(k + 1, keys - 1)
+            let t0 = g.number(input, 1, k, 0)
+            let t1 = g.number(input, 1, k1, 0)
+            let u = if t1 > t0 { std.f32.clamp((t - t0) / (t1 - t0), 0.0, 1.0) } else { 0.0 }
+            if c.target.path == "translation" {
+                let a = g.place(g.number(output, 3, k, 0), g.number(output, 3, k, 1), g.number(output, 3, k, 2))
+                let e = g.place(g.number(output, 3, k1, 0), g.number(output, 3, k1, 1), g.number(output, 3, k1, 2))
+                out[f * n + bone].at = a.mul(1.0 - u).add(e.mul(u))
+            } else if c.target.path == "rotation" {
+                let a = g.turn(g.number(output, 4, k, 0), g.number(output, 4, k, 1), g.number(output, 4, k, 2), g.number(output, 4, k, 3))
+                let e = g.turn(g.number(output, 4, k1, 0), g.number(output, 4, k1, 1), g.number(output, 4, k1, 2), g.number(output, 4, k1, 3))
+                let w = if a.x * e.x + a.y * e.y + a.z * e.z + a.w * e.w < 0.0 { 0.0 - u } else { u }
+                let r = Turn { x: a.x * (1.0 - u) + e.x * w, y: a.y * (1.0 - u) + e.y * w, z: a.z * (1.0 - u) + e.z * w, w: a.w * (1.0 - u) + e.w * w }
+                let l = 1.0 / (r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w).sqrt()
+                out[f * n + bone].turn = Turn { x: r.x * l, y: r.y * l, z: r.z * l, w: r.w * l }
+            }
+        }
+    }
+    let speed = v3(0.0, 0.0, 0.0)
+    if loops {
+        // the first bone that moves about carries the figure over the ground
+        for i in 0..n {
+            let way = out[(frames - 1) * n + i].at.sub(out[i].at)
+            way.y = 0.0
+            if way.size() < 0.01 || speed.size() > 0.0 { continue }
+            speed = way.mul(1.0 / long)
+            for f in 0..frames { out[f * n + i].at = out[f * n + i].at.sub(way.mul(f.to_f32() / (frames - 1).to_f32())) }
+        }
+        // and it ends as it began
+        for i in 0..n { out[(frames - 1) * n + i] = out[i] }
+    }
+    (b.clip(std.f32.max(long, 0.01), loops, out), speed)
+}
+
+/// File i of several that web/bob.js handed over as one.
+pub fn parcel(all: [u8], i: u64) -> [u8] {
+    let at = word(all, 4 + i * 8).to_u64()
+    all[at..at + word(all, 8 + i * 8).to_u64()]
+}
+/// How many there are.
+pub fn parcels(all: [u8]) -> u64 { word(all, 0).to_u64() }

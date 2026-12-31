@@ -433,7 +433,7 @@ struct Three { @location(0) sum: vec4f, @location(1) left: f32, @location(2) glo
 const SMOKED: str = r#"
 @group(0) @binding(7) var smoke_sum: texture_2d<f32>; @group(0) @binding(8) var smoke_left: texture_2d<f32>; @group(0) @binding(9) var smoke_glow: texture_2d<f32>;
 // flames pile up; what is thin stays deep orange, and only the heart goes towards white
-fn warm(g: vec3f) -> vec3f { let m = max(g.r, max(g.g, g.b)); if (m < 1e-4) { return g; } let c = g / m; return mix(c * c, c, smoothstep(0.3, 4.5, m)) * m / (1.0 + m * 0.24); }
+fn warm(g: vec3f) -> vec3f { let m = max(g.r, max(g.g, g.b)); if (m < 1e-4) { return g; } let c = g / m; return mix(mix(c * c, c * vec3f(1.0, 0.34, 0.10) / max(c.r, 0.05), 0.75), c, smoothstep(0.5, 4.5, m)) * m * (m / (m + 0.9)) / (1.0 + m * 0.18); }
 fn picture(p: vec2f) -> vec3f {
     let z = ahead_at(vec2i(p)); let g = p * 0.5 - 0.5; let start = vec2i(floor(g)); let f = g - floor(g); let size = vec2i(textureDimensions(smoke_sum)) - 1; var sum = vec4f(0.0); var left = 0.0; var glow = vec3f(0.0); var all = 0.0;
     for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) { let h = clamp(start + vec2i(x, y), vec2i(0), size); let w = (abs(f32(1 - x) - f.x) * abs(f32(1 - y) - f.y) + 0.01) / (0.03 + abs(ahead_at(h * 2) / z - 1.0)); sum += textureLoad(smoke_sum, h, 0) * w; left += textureLoad(smoke_left, h, 0).r * w; glow += textureLoad(smoke_glow, h, 0).rgb * w; all += w; } }

@@ -18,7 +18,16 @@ priv fn at(mut s: Scene, z: f32, time: f32) {
     let data: Vec<f32> = Vec.filled(40000, 0.0)
     let _ = s.frame(time, 1.6, mut cmd, mut data)
 }
-priv fn counts(s: Scene) -> [u64; 3] { [s.crowds[0].list.len(), s.crowds[1].list.len(), s.crowds[2].list.len()] }
+priv fn on_level(s: Scene, c: u64) -> u64 {
+    let n: u64 = 0
+    for g in 0u64..10 { n += s.kinds[0].sorted[c * 10 + g].len() }
+    n
+}
+priv fn fade_on(s: Scene, c: u64) -> f32 {
+    for g in 0u64..10 { for p in s.kinds[0].sorted[c * 10 + g] { return p.fade } }
+    0.0
+}
+priv fn counts(s: Scene) -> [u64; 3] { [on_level(s, 0), on_level(s, 1), on_level(s, 2)] }
 
 test "a copy takes the coarsest level that looks right, at once on first sight" {
     let s = staged()
@@ -39,9 +48,9 @@ test "a change shows both levels for its time, then one" {
     at(mut s, 40.0, 0.2)
     assert counts(s) == [1, 1, 0]
     assert s.fading == 1
-    assert s.crowds[0].fades[0] == 0.0 - s.crowds[1].fades[0]
+    assert fade_on(s, 0) == 0.0 - fade_on(s, 1)
     at(mut s, 40.0, 0.4)
-    assert s.crowds[1].fades[0] > 0.3 && s.crowds[1].fades[0] < 0.8
+    assert fade_on(s, 1) > 0.3 && fade_on(s, 1) < 0.8
     at(mut s, 40.0, 0.6)
     assert counts(s) == [0, 1, 0]
     assert s.fading == 0
@@ -56,7 +65,7 @@ test "a held change stays where it is, and the leaving level throws no shadow" {
     at(mut s, 10.0, 0.0)
     at(mut s, 10.0, 5.0)
     assert counts(s) == [1, 1, 0]
-    assert s.crowds[1].fades[0] == 0.25
+    assert fade_on(s, 1) == 0.25
     // the arriving ball is in the first group (seen and shading), the leaving one in the last (seen only)
     assert s.drawn == 2
     let cmd: Vec<u32> = Vec.filled(4096, 0)

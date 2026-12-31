@@ -1,0 +1,412 @@
+/// Jointed figures made from nothing: a shape of rings in four levels, moves worked out by placing hips, feet and weapon and bending the limbs to
+/// reach them, and two armies in which every figure decides for itself.
+namespace demo
+
+const HIPS: u64 = 0
+const CHEST: u64 = 1
+const HEAD: u64 = 2
+const GUN: u64 = 13
+// right arm 3 4, left arm 5 6, right leg 7 8 9, left leg 10 11 12
+const THIGH: f32 = 0.44
+const SHIN: f32 = 0.42
+const ARM: f32 = 0.30
+const FORE: f32 = 0.27
+
+const CLOTH: u32 = 0
+const FACE: u32 = 1
+const IRON: u32 = 2
+const LEATHER: u32 = 3
+const HELMET: u32 = 4
+
+/// What the figure does, clip by clip.
+const STANDS: u32 = 0
+const WALKS: u32 = 1
+const RUNS: u32 = 2
+const FIRES: u32 = 3
+const KNEELS: u32 = 4
+const FALLS_BACK: u32 = 5
+const FALLS_AHEAD: u32 = 6
+
+fn joints() -> [bob.V3; 14] {
+    [bob.v3(0.0, 0.94, 0.0), bob.v3(0.0, 1.08, 0.0), bob.v3(0.0, 1.50, 0.0)
+     bob.v3(0.20, 1.42, 0.0), bob.v3(0.20, 1.12, 0.0), bob.v3(-0.20, 1.42, 0.0), bob.v3(-0.20, 1.12, 0.0)
+     bob.v3(0.10, 0.92, 0.0), bob.v3(0.10, 0.48, 0.0), bob.v3(0.10, 0.06, 0.0), bob.v3(-0.10, 0.92, 0.0), bob.v3(-0.10, 0.48, 0.0), bob.v3(-0.10, 0.06, 0.0)
+     bob.v3(0.0, 1.25, 0.30)]
+}
+const PARENTS: [u64; 14] = [0, 0, 1, 1, 3, 1, 5, 0, 7, 8, 0, 10, 11, 1]
+
+/// The turn that takes up to `up` and ahead to as near `front` as that allows.
+fn facing(up: bob.V3, front: bob.V3) -> bob.Turn {
+    let y = up.unit()
+    let x = y.cross(front).unit()
+    let z = x.cross(y)
+    let sum = x.x + y.y + z.z
+    if sum > 0.0 {
+        let s = (sum + 1.0).sqrt() * 2.0
+        return bob.Turn { x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: s * 0.25 }
+    }
+    if x.x > y.y && x.x > z.z {
+        let s = (1.0 + x.x - y.y - z.z).sqrt() * 2.0
+        return bob.Turn { x: s * 0.25, y: (x.y + y.x) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s }
+    }
+    if y.y > z.z {
+        let s = (1.0 + y.y - x.x - z.z).sqrt() * 2.0
+        return bob.Turn { x: (x.y + y.x) / s, y: s * 0.25, z: (y.z + z.y) / s, w: (z.x - x.z) / s }
+    }
+    let s = (1.0 + z.z - x.x - y.y).sqrt() * 2.0
+    bob.Turn { x: (z.x + x.z) / s, y: (y.z + z.y) / s, z: s * 0.25, w: (x.y - y.x) / s }
+}
+
+/// Two bones from a to b that bend towards `out`: the upper one's and the lower one's place.
+fn reach(a: bob.V3, b: bob.V3, first: f32, second: f32, out: bob.V3) -> (bob.Pose, bob.Pose) {
+    let gap = b.sub(a)
+    let far = std.f32.clamp(gap.size(), 0.05, (first + second) * 0.995)
+    let along = gap.unit()
+    let side = out.sub(along.mul(out.dot(along))).unit()
+    let cos = std.f32.clamp((first * first + far * far - second * second) / (2.0 * first * far), -1.0, 1.0)
+    let knee = a.add(along.mul(first * cos)).add(side.mul(first * std.f32.sqrt(1.0 - cos * cos)))
+    let end = a.add(along.mul(far))
+    // elbows bend back and knees ahead, but both show their front to `out`'s side of the limb
+    (bob.Pose { turn: facing(a.sub(knee), side), at: a }, bob.Pose { turn: facing(knee.sub(end), side), at: knee })
+}
+
+/// One moment of a move. chest, head: turned from what they sit on. gun: held in front of the chest. feet: ankles, and how far each tips toe down.
+/// hold: 1 both hands on the weapon, 0 arms flung out.
+@derive(Copy)
+struct Moment { hips: bob.Pose, chest: bob.Turn, head: bob.Turn, gun: bob.Pose, right: bob.V3, left: bob.V3, tip: [f32; 2], hold: f32, knees: bob.V3 }
+
+const ACROSS: bob.V3 = bob.V3 { x: 1.0, y: 0.0, z: 0.0 }
+fn lean(a: f32) -> bob.Turn { bob.about(ACROSS, a) }
+fn mixed(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+fn eased(a: f32, b: f32, t: f32) -> f32 {
+    let x = std.f32.clamp((t - a) / (b - a), 0.0, 1.0)
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn carried() -> bob.Pose { bob.Pose { turn: bob.yaw(-0.75).after(lean(0.35)), at: bob.v3(0.02, 0.10, 0.27) } }
+fn aimed(kick: f32) -> bob.Pose { bob.Pose { turn: lean(0.0 - 0.10 * kick), at: bob.v3(0.115, 0.375, 0.33 - 0.045 * kick) } }
+
+/// Where a foot is in a step: z, height, tip. planted: the share of the time it is on the ground, going back as fast as the body goes ahead.
+fn step_at(u: f32, planted: f32, length: f32, lift: f32) -> [f32; 3] {
+    let t = u - std.f32.floor(u)
+    if t < planted { return [length * (0.5 - t / planted), 0.0, if t > planted * 0.7 { 0.7 * (t / planted - 0.7) / 0.3 } else { 0.0 }] }
+    let s = (t - planted) / (1.0 - planted)
+    [length * (eased(0.0, 1.0, s) - 0.5), lift * std.f32.sin(std.f32.PI * s), 0.7 * (1.0 - s * 1.4)]
+}
+
+/// u: how far along the clip, 0 to 1.
+fn moment(clip: u32, u: f32) -> Moment {
+    let turn = std.f32.TAU * u
+    let m = Moment { hips: bob.Pose { turn: bob.NO_TURN, at: bob.v3(0.0, 0.92, 0.0) }, chest: bob.NO_TURN, head: bob.NO_TURN, gun: carried(), right: bob.v3(0.13, 0.06, -0.10), left: bob.v3(-0.13, 0.06, 0.10), tip: [0.0, 0.0], hold: 1.0, knees: bob.v3(0.0, 0.0, 1.0) }
+    if clip == STANDS {
+        m.hips.at.x = 0.02 * std.f32.sin(turn)
+        m.chest = lean(0.05 + 0.02 * std.f32.sin(turn * 2.0))
+        m.head = bob.yaw(0.5 * std.f32.sin(turn))
+    }
+    if clip == WALKS || clip == RUNS {
+        let fast = clip == RUNS
+        let planted: f32 = if fast { 0.36 } else { 0.60 }
+        let length: f32 = if fast { 4.0 * 0.66 * 0.36 } else { 1.4 * 1.05 * 0.60 }
+        let r = step_at(u, planted, length, if fast { 0.30 } else { 0.11 })
+        let l = step_at(u + 0.5, planted, length, if fast { 0.30 } else { 0.11 })
+        m.right = bob.v3(0.09, 0.06 + r[1] + 0.09 * r[2], r[0])
+        m.left = bob.v3(-0.09, 0.06 + l[1] + 0.09 * l[2], l[0])
+        m.tip = [r[2], l[2]]
+        let bob_ = std.f32.cos(turn * 2.0 + 0.6)
+        m.hips.at.y = if fast { 0.86 + 0.045 * bob_ } else { 0.895 - 0.02 * bob_ }
+        m.hips.turn = bob.yaw(0.16 * std.f32.sin(turn + 1.2)).after(lean(if fast { 0.20 } else { 0.05 }))
+        m.chest = bob.yaw(-0.30 * std.f32.sin(turn + 1.2)).after(lean(if fast { 0.18 } else { 0.06 }))
+        m.head = bob.yaw(0.14 * std.f32.sin(turn + 1.2)).after(lean(if fast { -0.30 } else { -0.08 }))
+        m.gun.at.y += 0.02 * bob_
+    }
+    if clip == FIRES || clip == KNEELS {
+        let kick = if u < 0.03 { u / 0.03 } else { std.f32.exp((0.03 - u) * 14.0) }
+        m.gun = aimed(kick)
+        m.hips.turn = bob.yaw(0.35)
+        m.chest = bob.yaw(-0.35).after(lean(0.10 - 0.05 * kick))
+        m.head = bob.about(bob.v3(0.0, 0.0, 1.0), -0.16).after(lean(0.06))
+        m.right = bob.v3(0.16, 0.06, -0.26)
+        m.left = bob.v3(-0.10, 0.06, 0.24)
+        m.hips.at = bob.v3(0.0, 0.86, -0.02 * kick)
+        if clip == KNEELS {
+            m.hips.at = bob.v3(0.02, 0.50, -0.10 - 0.015 * kick)
+            m.right = bob.v3(0.14, 0.12, -0.52)
+            m.tip = [1.1, 0.0]
+            m.left = bob.v3(-0.10, 0.06, 0.28)
+        }
+    }
+    if clip == FALLS_BACK || clip == FALLS_AHEAD {
+        let back = clip == FALLS_BACK
+        let sign: f32 = if back { -1.0 } else { 1.0 }
+        let hit = eased(0.0, 0.10, u) * (1.0 - eased(0.10, 0.30, u))
+        let fall = std.f32.pow(eased(0.05, if back { 0.50 } else { 0.62 }, u) , 1.5)
+        let settle = std.f32.exp((0.5 - std.f32.max(u, 0.5)) * 12.0) * std.f32.sin((std.f32.max(u, 0.5) - 0.5) * 40.0)
+        m.hips.turn = bob.yaw(0.35 * fall).after(lean(sign * (1.50 * fall + 0.03 * settle)))
+        m.hips.at = bob.v3(0.05 * fall, mixed(0.90 - 0.15 * eased(0.0, 0.3, u) * (1.0 - fall), 0.13, fall), sign * 0.50 * fall)
+        m.chest = lean(sign * (0.35 * hit - 0.06 * fall)).after(bob.yaw(0.3 * hit))
+        m.head = lean(sign * (0.5 * hit + 0.10 * fall)).after(bob.yaw(0.9 * fall))
+        // feet slide out to where they lie, one leg drawn up
+        let out = eased(0.15, 0.75, u)
+        m.right = bob.v3(mixed(0.13, 0.26, out), mixed(0.06, 0.09, out), mixed(-0.10, sign * -0.28, out))
+        m.left = bob.v3(mixed(-0.13, -0.20, out), mixed(0.06, 0.09, out), mixed(0.10, sign * -0.12, out))
+        m.tip = [mixed(0.0, if back { -0.6 } else { 1.3 }, out), mixed(0.0, if back { -0.4 } else { 1.2 }, out)]
+        m.knees = bob.v3(0.0, 0.8 * out, mixed(1.0, 0.2, out))
+        m.hold = 1.0 - eased(0.08, 0.35, u)
+        m.gun = bob.Pose { turn: carried().turn.after(lean(0.4 * fall)), at: bob.v3(mixed(0.02, 0.44, eased(0.1, 0.5, u)), mixed(0.10, 0.16, fall), mixed(0.27, sign * -0.03 + 0.03, fall)) }
+    }
+    m
+}
+
+fn hang(p: bob.Pose, from: bob.V3, to: bob.V3) -> bob.V3 { p.at.add(p.turn.rot(to.sub(from))) }
+
+/// Every bone's place in the shape's space at one moment.
+fn placed(m: Moment) -> [bob.Pose; 14] {
+    let j = joints()
+    let o: [bob.Pose; 14] = [m.hips; 14]
+    o[CHEST] = bob.Pose { turn: m.hips.turn.after(m.chest), at: hang(m.hips, j[HIPS], j[CHEST]) }
+    o[HEAD] = bob.Pose { turn: o[CHEST].turn.after(m.head), at: hang(o[CHEST], j[CHEST], j[HEAD]) }
+    o[GUN] = o[CHEST].after(m.gun)
+    // both hands lie on the weapon, or fly out
+    for side in 0u64..2 {
+        let s: f32 = if side == 0 { 1.0 } else { -1.0 }
+        let shoulder = hang(o[CHEST], j[CHEST], j[3 + side * 2])
+        let grip = o[GUN].at.add(o[GUN].turn.rot(if side == 0 { bob.v3(0.0, -0.07, -0.12) } else { bob.v3(0.0, -0.05, 0.20) }))
+        let loose = shoulder.add(o[CHEST].turn.rot(bob.v3(0.42 * s, 0.10 + 0.12 * s, 0.10)))
+        let hand = grip.mul(m.hold).add(loose.mul(1.0 - m.hold))
+        hand.y = std.f32.max(hand.y, 0.06)
+        let (a, b) = reach(shoulder, hand, ARM, FORE, o[CHEST].turn.rot(bob.v3(0.75 * s, -0.8, -0.35)))
+        // the outside of the bend is the back of an arm
+        o[3 + side * 2] = bob.Pose { turn: facing(a.turn.rot(bob.v3(0.0, 1.0, 0.0)), a.turn.rot(bob.v3(0.0, 0.0, -1.0))), at: a.at }
+        o[4 + side * 2] = bob.Pose { turn: facing(b.turn.rot(bob.v3(0.0, 1.0, 0.0)), b.turn.rot(bob.v3(0.0, 0.0, -1.0))), at: b.at }
+        let hip = hang(m.hips, j[HIPS], j[7 + side * 3])
+        let foot = if side == 0 { m.right } else { m.left }
+        let (c, d) = reach(hip, foot, THIGH, SHIN, m.hips.turn.rot(bob.v3(0.12 * s, 0.0, 0.0)).add(m.knees))
+        o[7 + side * 3] = c
+        o[8 + side * 3] = d
+        let ankle = d.at.add(d.turn.rot(bob.v3(0.0, 0.0 - SHIN, 0.0)))
+        o[9 + side * 3] = bob.Pose { turn: bob.yaw(0.15 * s).after(lean(m.tip[side])), at: ankle }
+    }
+    o
+}
+
+fn moves() -> bob.Body {
+    let j = joints()
+    let bones: Vec<bob.Bone> = []
+    for i in 0u64..14 { bones.push(bob.Bone { parent: PARENTS[i], turn: bob.NO_TURN, at: if i == 0 { j[0] } else { j[i].sub(j[PARENTS[i]]) } }) }
+    let b = bob.Body.new(bones)
+    let seconds: [f32; 7] = [6.0, 1.05, 0.66, 1.6, 1.6, 1.3, 1.5]
+    for c in 0u32..7 {
+        let loops = c < FALLS_BACK
+        let n = (seconds[c.to_u64()] * 30.0).to_u64()
+        let out: Vec<bob.Pose> = []
+        for f in 0..n + 1 {
+            let w = placed(moment(c, if loops && f == n { 0.0 } else { f.to_f32() / n.to_f32() }))
+            for i in 0u64..14 {
+                if i == 0 { out.push(w[0]) } else {
+                    let p = w[PARENTS[i]]
+                    out.push(bob.Pose { turn: p.turn.back().after(w[i].turn), at: p.turn.back().rot(w[i].at.sub(p.at)) })
+                }
+            }
+        }
+        let _ = b.clip(seconds[c.to_u64()], loops, out)
+    }
+    b
+}
+
+fn on_ring(r: [f32; 6], k: u64, around: u64, flat: bool, part: u32, limb: u64) -> bob.Vertex {
+    let (s, q) = std.f32.sin_cos(std.f32.TAU * ((k % around).to_f32() + 0.5) / around.to_f32())
+    let p = if flat { bob.v3(r[0] + q * r[3], r[1] + s * r[4], r[2]) } else { bob.v3(r[0] + q * r[3], r[1], r[2] + s * r[4]) }
+    bob.Vertex { x: p.x, y: p.y, z: p.z, part: part.to_f32(), nx: 0.0, ny: 0.0, nz: 0.0, id: limb.to_f32() }
+}
+
+/// A skin round a row of rings: x, y, z, half width, half depth, and the last level that still has the ring. limb: the first bone of what it is part of. Closed at both ends.
+fn skin(mut o: Vec<bob.Vertex>, rings: [[f32; 6]], around: u64, level: u64, part: u32, flat: bool, limb: u64) {
+    let c: Vec<bob.Vertex> = []
+    let kept: Vec<[f32; 6]> = []
+    for r in rings { if r[5].to_u64() >= level { kept.push(r) } }
+    for i in 0..kept.len() - 1 {
+        for k in 0..around {
+            let q = [on_ring(kept[i], k, around, flat, part, limb), on_ring(kept[i], k + 1, around, flat, part, limb), on_ring(kept[i + 1], k + 1, around, flat, part, limb), on_ring(kept[i + 1], k, around, flat, part, limb)]
+            for t in [[0u64, 1, 2], [0, 2, 3]] { for v in t { c.push(q[v]) } }
+        }
+    }
+    for end in [0u64, kept.len() - 1] {
+        for k in 1..around - 1 {
+            let q = [on_ring(kept[end], 0, around, flat, part, limb), on_ring(kept[end], k, around, flat, part, limb), on_ring(kept[end], k + 1, around, flat, part, limb)]
+            let turn = if end == 0 { [0u64, 2, 1] } else { [0u64, 1, 2] }
+            for v in turn { c.push(q[v]) }
+        }
+    }
+    // outside must be clockwise: six times the volume says which way round it came out
+    let volume: f32 = 0.0
+    for t in 0..c.len() / 3 {
+        let a = bob.v3(c[t * 3].x, c[t * 3].y, c[t * 3].z)
+        volume += a.dot(bob.v3(c[t * 3 + 1].x, c[t * 3 + 1].y, c[t * 3 + 1].z).cross(bob.v3(c[t * 3 + 2].x, c[t * 3 + 2].y, c[t * 3 + 2].z)))
+    }
+    if volume < 0.0 {
+        for t in 0..c.len() / 3 {
+            let v = c[t * 3 + 1]
+            c[t * 3 + 1] = c[t * 3 + 2]
+            c[t * 3 + 2] = v
+        }
+    }
+    bob.smooth(mut c, 1.25)
+    for v in c { o.push(v) }
+}
+
+/// The figure at rest. level: 0 the finest, 3 the coarsest.
+fn shape(level: u64) -> Vec<bob.Vertex> {
+    let o: Vec<bob.Vertex> = []
+    let n = [12u64, 8, 5, 3][level]
+    let thin = [8u64, 6, 4, 3][level]
+    // the body from the skirt of the jacket to the neck
+    skin(mut o, [[0.0f32, 0.74, 0.0, 0.185, 0.150, 3.0], [0.0, 0.86, 0.0, 0.172, 0.135, 0.0], [0.0, 0.98, 0.0, 0.152, 0.115, 2.0], [0.0, 1.03, 0.0, 0.158, 0.122, 0.0], [0.0, 1.12, 0.0, 0.160, 0.118, 1.0], [0.0, 1.28, 0.01, 0.185, 0.130, 1.0], [0.0, 1.40, 0.0, 0.198, 0.122, 3.0], [0.0, 1.47, -0.01, 0.150, 0.095, 1.0], [0.0, 1.52, -0.01, 0.065, 0.060, 3.0]], n, level, CLOTH, false, HIPS)
+    if level < 3 {
+        skin(mut o, [[0.0f32, 0.965, 0.0, 0.162, 0.125, 2.0], [0.0, 1.015, 0.0, 0.162, 0.125, 2.0]], n, level, LEATHER, false, HIPS)
+        skin(mut o, [[0.0f32, 1.12, -0.18, 0.125, 0.075, 2.0], [0.0, 1.17, -0.20, 0.140, 0.090, 0.0], [0.0, 1.38, -0.19, 0.135, 0.085, 2.0], [0.0, 1.43, -0.17, 0.110, 0.065, 0.0]], thin, level, LEATHER, false, CHEST)
+    }
+    skin(mut o, [[0.0f32, 1.50, 0.0, 0.052, 0.055, 2.0], [0.0, 1.57, 0.015, 0.066, 0.080, 3.0], [0.0, 1.66, 0.01, 0.076, 0.090, 3.0], [0.0, 1.72, 0.0, 0.074, 0.088, 0.0]], thin, level, FACE, false, HEAD)
+    skin(mut o, [[0.0f32, 1.655, 0.0, 0.118, 0.140, 3.0], [0.0, 1.675, 0.0, 0.106, 0.124, 1.0], [0.0, 1.735, -0.005, 0.098, 0.112, 1.0], [0.0, 1.78, -0.005, 0.066, 0.078, 3.0], [0.0, 1.795, -0.005, 0.025, 0.030, 1.0]], n, level, HELMET, false, HEAD)
+    for s in [1.0f32, -1.0] {
+        let x = 0.20 * s
+        skin(mut o, [[x, 1.475, 0.0, 0.040, 0.045, 1.0], [x + 0.008 * s, 1.43, 0.0, 0.066, 0.068, 3.0], [x, 1.30, 0.0, 0.056, 0.060, 0.0], [x, 1.17, 0.0, 0.048, 0.050, 1.0], [x, 1.12, 0.0, 0.048, 0.050, 3.0], [x, 1.07, 0.0, 0.048, 0.050, 1.0], [x, 0.98, 0.0, 0.042, 0.044, 0.0], [x, 0.89, 0.0, 0.034, 0.036, 3.0]], thin, level, CLOTH, false, if s < 0.0 { 5 } else { 3 })
+        if level < 3 { skin(mut o, [[x, 0.90, 0.0, 0.036, 0.040, 2.0], [x, 0.85, 0.01, 0.040, 0.050, 0.0], [x, 0.78, 0.01, 0.024, 0.032, 2.0]], thin, level, LEATHER, false, if s < 0.0 { 5 } else { 3 }) }
+        let y = 0.10 * s
+        skin(mut o, [[y, 0.93, 0.0, 0.092, 0.100, 3.0], [y, 0.76, 0.0, 0.088, 0.092, 1.0], [y, 0.55, 0.0, 0.066, 0.070, 1.0], [y, 0.48, 0.004, 0.062, 0.066, 3.0], [y, 0.42, 0.0, 0.058, 0.062, 1.0], [y, 0.32, -0.01, 0.060, 0.064, 2.0]], thin, level, CLOTH, false, if s < 0.0 { 10 } else { 7 })
+        skin(mut o, [[y, 0.36, -0.01, 0.066, 0.070, 3.0], [y, 0.33, -0.01, 0.062, 0.066, 0.0], [y, 0.12, 0.0, 0.050, 0.056, 2.0], [y, 0.04, 0.0, 0.052, 0.060, 3.0]], thin, level, LEATHER, false, if s < 0.0 { 10 } else { 7 })
+        skin(mut o, [[y, 0.050, -0.085, 0.040, 0.048, 3.0], [y, 0.055, 0.03, 0.050, 0.055, 1.0], [y, 0.040, 0.13, 0.050, 0.040, 1.0], [y, 0.025, 0.19, 0.030, 0.022, 3.0]], thin, level, LEATHER, true, if s < 0.0 { 12 } else { 9 })
+    }
+    // the weapon, its middle at (0, 1.25, 0.30), pointing ahead
+    skin(mut o, [[0.0f32, 1.215, -0.02, 0.018, 0.055, 3.0], [0.0, 1.235, 0.12, 0.020, 0.035, 1.0], [0.0, 1.250, 0.20, 0.026, 0.042, 1.0], [0.0, 1.250, 0.52, 0.024, 0.034, 3.0]], 4, level, LEATHER, true, GUN)
+    skin(mut o, [[0.0f32, 1.265, 0.30, 0.014, 0.014, 3.0], [0.0, 1.265, 0.88, 0.012, 0.012, 3.0]], std.num.min(thin, 6), level, IRON, true, GUN)
+    if level < 2 { skin(mut o, [[0.0f32, 1.12, 0.34, 0.013, 0.030, 1.0], [0.0, 1.22, 0.32, 0.015, 0.034, 1.0]], 4, level, IRON, false, GUN) }
+    o
+}
+
+fn whole(b: u64) -> bob.Tie { bob.tie([b.to_u32(), 0, 0, 0], [1.0, 0.0, 0.0, 0.0]) }
+/// Follows a above the joint and b below it.
+fn both(a: u64, b: u64, above: f32, soft: f32) -> bob.Tie {
+    let up = eased(0.0 - soft, soft, above)
+    bob.tie([a.to_u32(), b.to_u32(), 0, 0], [up, 1.0 - up, 0.0, 0.0])
+}
+
+/// Which bones a corner of the shape follows; its id says which limb it is part of, by that limb's first bone. Limbs share a corner near a joint.
+fn follows(v: bob.Vertex) -> bob.Tie {
+    let limb = v.id.to_u64()
+    if limb == HEAD || limb == GUN || limb == CHEST || limb == 9 || limb == 12 { return whole(limb) }
+    if limb == 3 || limb == 5 {
+        if v.y > 1.40 { return bob.tie([limb.to_u32(), CHEST.to_u32(), 0, 0], [0.7, 0.3, 0.0, 0.0]) }
+        return both(limb, limb + 1, v.y - 1.12, 0.07)
+    }
+    if limb == 7 || limb == 10 { return if v.y < 0.37 { whole(limb + 1) } else { both(limb, limb + 1, v.y - 0.48, 0.09) } }
+    // the skirt of the jacket goes half with the thighs
+    if v.y < 0.90 { return bob.tie([0, if v.x < 0.0 { 10 } else { 7 }, 0, 0], [0.5, 0.5, 0.0, 0.0]) }
+    both(CHEST, HIPS, v.y - 1.05, 0.10)
+}
+
+const DRESS: str = r#"
+fn surface(s: Spot) -> Skin {
+    var c = s.own.rgb; var rough = 0.85; var metal = 0.0;
+    if (s.part == 1u) { c = vec3f(0.035, 0.033, 0.03); rough = 0.5; } else if (s.part == 2u) { c = vec3f(0.20, 0.19, 0.18); rough = 0.42; metal = 1.0; }
+    else if (s.part == 3u) { c = vec3f(0.055, 0.036, 0.022); rough = 0.6; } else if (s.part == 4u) { c = s.own.rgb * 0.55; rough = 0.55; }
+    let mud = smoothstep(0.75, 0.05, s.lp.y) * 0.6; return Skin(mix(c, vec3f(0.10, 0.078, 0.055), mud), s.ln, mix(rough, 0.95, mud), metal, 1.0, 0.04, vec3f(0.0));
+}
+"#
+
+/// state: what each does. until: when it decides again. speed: metres a second ahead.
+@derive(Copy)
+pub struct Soul { side: f32, clip: u32, until: f32, speed: f32, shot: f32, home: f32 }
+pub struct People { kind: u64, souls: Vec<Soul>, seed: u32, last: f32, guns: [u64; 3] }
+pub fn People.none() -> People { People { kind: 0, souls: [], seed: 11, last: 0.0, guns: [0; 3] } }
+pub fn People.dice(mut p: People) -> f32 {
+    let x = p.seed
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    p.seed = x
+    (x >> 8).to_f32() / 16_777_216.0
+}
+
+fn raise(mut s: bob.Scene, count: u64, fights: bool) -> People {
+    let p = People.none()
+    let dress = s.material(bob.Material { wgsl: DRESS.clone(), numbers: [], pictures: [], sent: false })
+    let levels: Vec<bob.Level> = []
+    for l in 0u64..4 {
+        let mesh = s.mesh(shape(l))
+        let ties: Vec<bob.Tie> = []
+        for v in s.meshes[mesh].verts { ties.push(follows(v)) }
+        s.tie(mesh, ties)
+        levels.push(bob.Level { mesh, material: dress, error: [0.0f32, 0.007, 0.018, 0.045][l] })
+    }
+    let body = s.body(moves())
+    p.kind = s.figure(levels, body, count, true)
+    if fights {
+        s.battle.on = true
+        s.battle.room = 131072
+        p.guns = [s.weapon(bob.Weapon.laser()), s.weapon(bob.Weapon.tracer()), s.weapon(bob.Weapon.rocket())]
+    }
+    for i in 0..count {
+        let side: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let x = if fights { side * (14.0 + std.f32.pow(p.dice(), 0.8) * 300.0) } else { (i % 7).to_f32() * 1.5 - 4.5 }
+        let z = if fights { (p.dice() - 0.5) * 900.0 } else { (i / 7).to_f32() * 2.0 }
+        let g = (p.dice() - 0.5) * 0.03
+        let turn = if fights { bob.yaw(0.0 - side * 1.5708 + (p.dice() - 0.5) * 0.5) } else { bob.yaw(2.6) }
+        let _ = s.place(p.kind, bob.Inst { x, y: 0.0, z, scale: 0.95 + 0.1 * p.dice(), turn, a: if side < 0.0 { 0.15 + g } else { 0.115 + g }, b: if side < 0.0 { 0.125 + g } else { 0.13 + g }, c: if side < 0.0 { 0.085 + g } else { 0.125 + g }, d: 1.0 })
+        if fights {
+            p.souls.push(Soul { side, clip: STANDS, until: 0.0, speed: 0.0, shot: 1.0e9, home: x })
+        } else { s.act_since(p.kind, i, (i % 7).to_u32(), 0.0, 1.0, 0.0) }
+    }
+    p
+}
+
+/// Everybody does what is due.
+fn live(mut p: People, mut s: bob.Scene, t: f32) {
+    let dt = std.f32.clamp(t - p.last, 0.0, 0.05)
+    let first = p.last == 0.0
+    p.last = t
+    for i in 0..p.souls.len() {
+        let q = p.souls[i]
+        if q.speed > 0.0 {
+            let ahead = s.kinds[p.kind].copies[i].turn.rot(bob.v3(0.0, 0.0, q.speed * dt))
+            s.kinds[p.kind].copies[i].x += ahead.x
+            s.kinds[p.kind].copies[i].z += ahead.z
+        }
+        if t >= q.shot {
+            // the shot leaves the muzzle of the weapon as it is held at this moment
+            let from = s.point_on(p.kind, i, GUN, bob.v3(0.0, 1.265, 0.90))
+            let far = p.dice() < 0.25
+            let to = bob.v3(if far { 0.0 - from.x } else { from.x - q.side * (18.0 + 60.0 * p.dice()) }, if p.dice() < 0.6 { 0.05 } else { 0.4 + 1.2 * p.dice() }, from.z + (p.dice() - 0.5) * 30.0)
+            let _ = s.shoot(if p.dice() < 0.015 { p.guns[2] } else if q.side < 0.0 { p.guns[0] } else { p.guns[1] }, from, to, 1.0)
+            q.shot += 1.6
+        }
+        if t >= q.until {
+            let was = q.clip
+            let r = p.dice()
+            q.shot = 1.0e9
+            q.speed = 0.0
+            let start = if first { t - p.dice() * 6.0 } else { t }
+            if was == FALLS_BACK || was == FALLS_AHEAD {
+                // somebody else comes up from behind
+                s.kinds[p.kind].copies[i].x = q.home + q.side * 30.0
+                q.clip = RUNS
+            } else if was == FIRES || was == KNEELS {
+                q.clip = if r < 0.10 { FALLS_BACK } else if r < 0.18 { FALLS_AHEAD } else if r < 0.5 { RUNS } else if r < 0.6 { WALKS } else if r < 0.8 { KNEELS } else { FIRES }
+            } else { q.clip = if r < 0.45 { FIRES } else if r < 0.85 { KNEELS } else if r < 0.92 { WALKS } else { STANDS } }
+            // near the middle nobody goes on
+            if (q.clip == RUNS || q.clip == WALKS) && std.f32.abs(s.kinds[p.kind].copies[i].x) < 12.0 { q.clip = KNEELS }
+            let shots = 2.0 + std.f32.floor(p.dice() * 5.0)
+            q.until = t + (if q.clip == RUNS || q.clip == WALKS { 2.0 + 4.0 * p.dice() } else if q.clip == STANDS { 3.0 } else if q.clip >= FALLS_BACK { 14.0 + 10.0 * p.dice() } else { shots * 1.6 })
+            if q.clip == RUNS { q.speed = 4.0 }
+            if q.clip == WALKS { q.speed = 1.4 }
+            let rate: f32 = 1.0
+            if q.clip == FIRES || q.clip == KNEELS {
+                // the first shot once the weapon is up
+                let wait = if first { 0.3 + p.dice() * 1.6 } else { 0.5 + 0.3 * p.dice() }
+                q.shot = t + wait
+                start = t + wait - 1.6
+            }
+            s.act_since(p.kind, i, q.clip, start, rate, if first { 0.0 } else if q.clip >= FALLS_BACK { 0.12 } else { 0.30 })
+        }
+        p.souls[i] = q
+    }
+}

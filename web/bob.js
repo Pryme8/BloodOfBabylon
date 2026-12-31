@@ -1,17 +1,19 @@
 // The browser half of Blood of Babylon: makes what Blood describes, then plays back the commands Blood writes each frame. It decides nothing.
-// files: names of files whose bytes `<app>_new` wants before its other arguments, each as one `[u8]`. `<app>_size(h, width, height)` is called on every change of
+// begin: the function that starts the program, if not `<app>_new`. files: names of files whose bytes it wants before its other arguments, each as one `[u8]`. A list of names among them comes
+// as one too: how many, where each begins and how long it is, then the files; see `bob.parcel`. `<app>_size(h, width, height)` is called on every change of
 // size if the program has it.
-export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', files: wanted = [] } = {}) {
+export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', files: wanted = [], begin = app + '_new' } = {}) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw Error('This browser has no WebGPU.');
   const want = ['timestamp-query', 'texture-compression-bc', 'rg11b10ufloat-renderable'].filter(f => adapter.features.has(f));
   const dev = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
   dev.addEventListener('uncapturederror', e => { console.error('GPU: ' + e.error.message); (window.gpuErrors ??= []).push(e.error.message); });
-  const loads = wanted.map(u => fetch(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }));
+  const load = u => fetch(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }), join = all => { const long = all.map(b => b.byteLength + 3 & ~3), o = new Uint8Array(4 + 8 * all.length + long.reduce((a, n) => a + n, 0)), v = new DataView(o.buffer); let at = 4 + 8 * all.length; v.setUint32(0, all.length, true); all.forEach((b, i) => { v.setUint32(4 + 8 * i, at, true); v.setUint32(8 + 8 * i, b.byteLength, true); o.set(new Uint8Array(b), at); at += long[i]; }); return o.buffer; };
+  const loads = wanted.map(u => Array.isArray(u) ? Promise.all(u.map(load)).then(join) : load(u));
   const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {}), x = instance.exports, room = n => { const p = x.blood_alloc(n, 16) >>> 0; if (!p) throw Error('out of memory'); return p; };
   x.__wasm_call_ctors?.();
   const given = (await Promise.all(loads)).flatMap(b => { const p = room(Math.max(1, b.byteLength)); new Uint8Array(x.memory.buffer, p, b.byteLength).set(new Uint8Array(b)); return [p, b.byteLength]; });
-  const h = x[app + '_new'](...given, ...args), textAt = room(262144), n = x[app + '_start'](h, textAt, 262144), S = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, textAt, n)));
+  const h = x[begin](...given, ...args), textAt = room(2097152), n = x[app + '_start'](h, textAt, 2097152), S = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, textAt, n)));
   const words = 65536, cmdAt = room(words * 4), dataAt = room(data * 4);
   const buffers = S.buffers.map(([size, use]) => dev.createBuffer({ size, usage: use.split('+').reduce((a, u) => a | GPUBufferUsage[u.toUpperCase()], GPUBufferUsage.COPY_DST) }));
   const files = await Promise.all(S.files.map(([url, format, size, layers, mips, at]) => loadFile(dev, base + url, format, size, layers, mips, at)));
@@ -23,9 +25,10 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const light = S.corners ? [{ format: glow }, { format: glow }] : [{ format: glow }];
   const four_ = { multisample: { count: 4 } }, solid = { primitive: { cullMode: 'back', frontFace: 'cw' }, depthStencil: depth() }, extra = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'float32' }] };
   const one = { srcFactor: 'one', dstFactor: 'one' }, fade = { srcFactor: 'zero', dstFactor: 'one-minus-src' }, plus = format => ({ format, blend: { color: one, alpha: one } }), strip = { primitive: { topology: 'triangle-strip' } };
-  const make = { shade: m => ({ vertex: { module: m, buffers: verts }, ...solid }), film: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format }] } }),
+  const bones = [{ arrayStride: 8, attributes: [{ shaderLocation: 6, offset: 0, format: 'uint8x4' }, { shaderLocation: 7, offset: 4, format: 'unorm8x4' }] }, { arrayStride: 16, stepMode: 'instance', attributes: [four(8)] }];
+  const make = { bodies: m => ({ vertex: { module: m, buffers: [...verts, null, ...bones] }, ...solid }), shade: m => ({ vertex: { module: m, buffers: verts }, ...solid }), film: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format }] } }),
     sky: m => ({ vertex: { module: m }, fragment: { module: m, targets: light }, depthStencil: { ...depth(), depthWriteEnabled: false, depthCompare: 'less-equal' }, ...four_ }),
-    lit: (m, i) => ({ vertex: { module: m, buffers: S.levelled[i - 3] ? [...verts, extra] : verts }, fragment: { module: m, targets: light }, ...solid, ...four_ }),
+    lit: (m, i) => ({ vertex: { module: m, buffers: S.levelled[i - 3] === 2 ? [...verts, extra, ...bones] : S.levelled[i - 3] ? [...verts, extra] : verts }, fragment: { module: m, targets: light }, ...solid, ...four_ }),
     corner: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rg16float' }] } }), air: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rgba16float' }, { format: 'rgba16float' }] } }), blend: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rgba16float' }] } }), lamps: m => ({ vertex: { module: m }, fragment: { module: m, targets: [plus('rgba16float'), plus('rgba16float')] }, ...strip }), glow: m => ({ vertex: { module: m }, fragment: { module: m, targets: [{ format: glow }] } }), rise: m => ({ vertex: { module: m }, fragment: { module: m, targets: [plus(glow)] } }),
     add: m => ({ vertex: { module: m }, fragment: { module: m, targets: [plus(glow), ...(S.corners ? [{ format: glow, writeMask: 0 }] : [])] }, ...strip, depthStencil: depth({ depthWriteEnabled: false }), ...four_ }), puff: m => ({ vertex: { module: m }, fragment: { module: m, targets: [plus('rgba16float'), { format: 'r8unorm', blend: { color: fade, alpha: fade } }, plus(glow)] }, ...strip }), cells: m => ({ vertex: { module: m, buffers: verts }, fragment: { module: m, targets: [{ format: 'r8unorm', writeMask: 0 }] } }) };
   const pipes = await Promise.all(shaders.map((module, i) => S.roles[i] === 'compute' ? dev.createComputePipelineAsync({ layout: 'auto', compute: { module } }) : dev.createRenderPipelineAsync({ layout: 'auto', ...make[S.roles[i]](module, i) })));
