@@ -398,7 +398,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     put4(mut data, mut at, s.air.sky, thick)
     put4(mut data, mut at, s.air.ground, 0.00008 * s.sun.reach / deep)
     put4(mut data, mut at, s.air.low, if s.weather.on && s.weather.close && s.weather.flying { 1.0 } else { 0.0 })
-    put4(mut data, mut at, s.air.high, 0.0)
+    put4(mut data, mut at, s.air.high, if s.weather.on && s.weather.lamp { 1.0 } else { 0.0 })
     let f = cam.ahead.unit()
     let r = v3(0.0, 1.0, 0.0).cross(f).unit()
     let h = std.f32.tan(cam.fov * 0.5)
@@ -416,7 +416,7 @@ pub fn Scene.frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut data:
     let flash = flash_now(w, time)
     put4(mut data, mut at, v3(if w.on && w.warm > WARM { w.frame.to_f32() / TURN.to_f32() } else { 0.0 }, time - w.struck, w.seed), w.kind.to_f32())
     put4(mut data, mut at, w.bolt.sub(cam.eye.mul(0.001)), flash)
-    put4(mut data, mut at, w.bolt_to.sub(cam.eye.mul(0.001)), 0.0)
+    put4(mut data, mut at, w.bolt_to.sub(cam.eye.mul(0.001)), w.dry)
     // one box of cells a frame, the widest first. It moves in steps of four cells, the distance between points, so points stay where they are
     let turn = 4 - (s.turns % 5)
     let gap = s.bounce * 4.0 * (1u32 << turn.to_u32()).to_f32()

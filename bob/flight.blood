@@ -47,8 +47,9 @@ fn thin(k: i32, d: vec3f, q: f32) -> vec4f {
         let n1 = b1.x + 0.5; let n2 = b2.x + 0.5; let n3 = grain_at(w3 / vec2f(3.7, 1.25), 0.08).b; let n4 = mix(grain_at(w3 / vec2f(1.9, 0.47) + b1 * 0.25, 0.81).a, 0.5, smoothstep(14.0, 30.0, q)); let n5 = mix(grain_at((w3 + b2 * 0.08) / vec2f(0.93, 0.21), 0.44).b, 0.5, smoothstep(10.0, 18.0, q));
         let hair = n1 * 0.30 + n2 * 0.27 + n3 * 0.21 + n4 * 0.13 + n5 * 0.09; let thick_ = mask + (hair - 0.5) * 1.25 - (0.70 - 0.30 * a);
         hide = 0.62 * (1.0 - exp(-3.4 * pow(max(thick_, 0.0), 1.6))) * min(a * 4.0, 1.0); deep = 0.15 + 0.5 * hide; }
+    if (u.gap.z > 0.0) { hide *= smoothstep(u.gap.z * 0.8, u.gap.z * 1.5, length(here - u.gap.xy)); }
     if (hide <= 0.0) { return vec4f(0.0); }
-    let pearl = vec3f(0.5) + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + hide * 1.8 + m * 5.0)); let shine = mix(vec3f(1.0), 0.45 + 1.1 * pearl, u.more.x * smoothstep(0.55, 0.93, m) * 0.5);
+    let pearl = vec3f(0.5) + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + hide * 1.8 + m * 5.0)); let shine = mix(vec3f(1.0), 0.45 + 1.1 * pearl, u.more.x * u.pale.w * smoothstep(0.55, 0.93, m) * 0.5);
     let lit = u.light.rgb * (dot(glow, exp(-deep * vec4f(1.0, 0.42, 0.17, 0.07))) * shine + ring * vec3f(3.4, 2.8, 2.5)) + top * (0.35 + 0.45 * exp(-deep * 0.3)); return vec4f(mix(sky, lit, exp(-q * (0.008 + 0.005 * u.light.w))), hide);
 }
 fn sheet_at(k: i32, d: vec3f, t: f32) { let c = thin(k, d, t); put(c.rgb, c.a * min(t / 0.8, 1.0), t); }
@@ -57,9 +58,9 @@ fn cloud_light(p: vec3f, s: f32, t: f32) -> vec3f {
     // the hollows between lobes see less of the sky
     let bump = textureSampleLevel(noise, tile, seen_q / 4.0, 0.0).r * 0.6 + textureSampleLevel(noise, tile, seen_q.zyx / 1.6 + vec3f(0.31, 0.0, 0.17), 0.0).g * 0.4; let hollow = smoothstep(0.25, 0.85, bump);
     // thin cloud near the sun splits its light like mother-of-pearl
-    let pearl = vec3f(0.5) + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + s * 2.2 + m * 5.0)); let shine = mix(vec3f(1.0), 0.45 + 1.1 * pearl, u.more.x * smoothstep(0.55, 0.93, m) * exp(-q.x * 0.5) * 0.8);
+    let pearl = vec3f(0.5) + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + s * 2.2 + m * 5.0)); let shine = mix(vec3f(1.0), 0.45 + 1.1 * pearl, u.more.x * u.pale.w * smoothstep(0.55, 0.93, m) * exp(-q.x * 0.5) * 0.8);
     let c = u.light.rgb * mix(dull, 1.0, smoothstep(3.0, 5.0, p.y)) * sun * shine * (0.45 + 0.75 * hollow) + top * (0.12 + 0.68 * exp(-q.y * 0.10)) * mix(0.5, 1.0, high) * (0.25 + 0.95 * hollow) + under * (0.4 + 0.7 * hollow) * (1.0 - high) * exp(-max(p.y - 1.0, 0.0) * 0.8);
-    return mix(sky, c + flash_in(p), exp(-t * (0.012 + 0.011 * u.light.w)));
+    return mix(sky, c + flash_in(p) + beam_on(p, hollow), exp(-t * (0.012 + 0.011 * u.light.w)));
 }
 fn high(d: vec3f, grain: f32, stop: f32) {
     // a grey sheet overhead takes light from what is under it
@@ -70,7 +71,7 @@ fn high(d: vec3f, grain: f32, stop: f32) {
     for (var i = 0; i < MOST; i++) {
         if (t > end || a < 0.01) { break; }
         for (var k = 0; k < 5; k++) { if ((drawn & (1u << u32(k))) == 0u && reach[k] > 0.0 && t >= reach[k]) { drawn |= 1u << u32(k); sheet_at(k, d, reach[k]); } }
-        let p = spot_on(d, t); var wide = SKIP + t * 0.014; SPUN let all_ = water4(p); let e = all_.r; if (e < 0.05) { RAINY1 t += wide; continue; }
+        let p = spot_on(d, t); var wide = SKIP + t * 0.014; SPUN if (u.bank.x > 0.0 && p.y > 1.1 && p.y < 3.0) { wide *= 0.45; } let all_ = water4(p); let e = all_.r; if (e < 0.05) { RAINY1 t += wide; continue; }
         var s = body(p, e, 1.0 - smoothstep(PLAIN.x, PLAIN.y, t)); if (t < PLAIN.x * 0.78 && s > -0.05) { s -= 0.10 * (1.0 - t / (PLAIN.x * 0.78)) * (1.0 - textureSampleLevel(noise, tile, seen_q.yzx / 0.7, 0.0).g); FINER } if (s <= 0.0) { RAINY2 t += wide * 0.6; continue; }
         let ds = min(CLOSE, wide); put(cloud_light(p, s, t), 1.0 - exp(-u.shape.z * smoothstep(0.0, 0.16, s) * ds), t); t += ds;
     }
@@ -163,10 +164,10 @@ struct Past { eye: vec4f, side: vec4f, up: vec4f, ahead: vec4f }
 const FLOWN: str = r#"
 @group(0) @binding(5) var air_: texture_2d<f32>; @group(0) @binding(6) var far_: texture_2d<f32>;
 fn toss(v: vec2f) -> vec2f { let q = fract(v.xyx * vec3f(0.1031, 0.1030, 0.0973)); let w = q + dot(q, q.yzx + 33.33); return fract((w.xx + w.yz) * w.zy); }
-// drops falling past, in shells round the camera from 2 to 26 metres
+// drops falling past, in shells round the camera from 2 to 26 metres. flash_to.w: none nearer than this
 fn streaks(p: vec2f, z: f32) -> f32 {
     let size = vec2f(textureDimensions(deep)); let q = p / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0); let w = F.ahead.xyz + F.side.xyz * q.x + F.up.xyz * q.y; let flat_ = max(length(w.xz), 0.05); let turn = atan2(w.z, w.x); let time = F.eye.w; var o = 0.0; let pixel = 2.0 * length(F.up.xyz) / size.y;
-    for (var k = 0; k < 5; k++) { let r = 2.0 * pow(1.9, f32(k)); if (r / flat_ > z) { break; } let round_ = floor(6.2831853 * r / 0.11); let long_ = 1.1 + 0.2 * f32(k); let y = F.eye.y + w.y / flat_ * r; let u_ = (turn / 6.2831853 + 0.5) * round_ + y * 0.55; let c = floor(u_); let h = toss(vec2f(c - floor(c / round_) * round_, f32(k) * 17.0)); let v = (y + time * (8.0 + 2.0 * h.x)) / long_ + h.y * 9.0; let e = toss(vec2f(c + 0.5, floor(v) + 31.0 * f32(k)));
+    for (var k = 0; k < 5; k++) { let r = 2.0 * pow(1.9, f32(k)); if (r / flat_ > z) { break; } if (r < F.flash_to.w) { continue; } let round_ = floor(6.2831853 * r / 0.11); let long_ = 1.1 + 0.2 * f32(k); let y = F.eye.y + w.y / flat_ * r; let u_ = (turn / 6.2831853 + 0.5) * round_ + y * 0.55; let c = floor(u_); let h = toss(vec2f(c - floor(c / round_) * round_, f32(k) * 17.0)); let v = (y + time * (8.0 + 2.0 * h.x)) / long_ + h.y * 9.0; let e = toss(vec2f(c + 0.5, floor(v) + 31.0 * f32(k)));
         let thin_ = max(0.0035, pixel * r * 0.55); let across = (u_ - c - 0.2 - 0.6 * e.x) * 0.11 / thin_; let l = fract(v); o += step(0.45, e.y) * exp(-across * across) * smoothstep(0.0, 0.1, l) * smoothstep(0.42, 0.3, l) * 0.0035 / thin_; }
     return min(o, 1.0);
 }
