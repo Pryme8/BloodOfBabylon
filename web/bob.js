@@ -13,10 +13,10 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {}), x = instance.exports, room = n => { const p = x.blood_alloc(n, 16) >>> 0; if (!p) throw Error('out of memory'); return p; };
   x.__wasm_call_ctors?.();
   const given = (await Promise.all(loads)).flatMap(b => { const p = room(Math.max(1, b.byteLength)); new Uint8Array(x.memory.buffer, p, b.byteLength).set(new Uint8Array(b)); return [p, b.byteLength]; });
-  const h = x[begin](...given, ...args), textAt = room(2097152), n = x[app + '_start'](h, textAt, 2097152), S = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, textAt, n)));
+  const h = x[begin](...given, ...args), S = sceneText(x, room, h, app + '_start');
   const words = 65536, cmdAt = room(words * 4), dataAt = room(data * 4);
   const buffers = S.buffers.map(([size, use]) => dev.createBuffer({ size, usage: use.split('+').reduce((a, u) => a | GPUBufferUsage[u.toUpperCase()], GPUBufferUsage.COPY_DST) }));
-  const files = await Promise.all(S.files.map(([url, format, size, layers, mips, at]) => loadFile(dev, base + url, format, size, layers, mips, at)));
+  const shared = new Map(), files = await Promise.all(S.files.map(f => { const k = f.join(); if (!shared.has(k)) shared.set(k, loadFile(dev, base + f[0], ...f.slice(1))); return shared.get(k); }));   // materials that ask for the same pictures get the same copy
   const glow = want.includes('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float'; for (const s of S.screens) s[0] = s[0] === 'rgba16float' ? glow : s[0] === 'with-alpha' ? 'rgba16float' : s[0];   // half the size where the card can draw to it
   const shaders = S.shaders.map(code => dev.createShaderModule({ code }));
   const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device: dev, format, alphaMode: 'opaque' });
@@ -82,6 +82,13 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
 }
 /// fetch, but a small server that is asked for a hundred files at once turns some away: ask again.
 export async function patient(url) { for (let k = 0; ; k++) try { return await fetch(url); } catch (e) { if (k > 5) throw e; await new Promise(r => setTimeout(r, 150 * 2 ** k)); } }
+/// What the scene is made of, as Blood writes it. `<app>_start` returns how long the text is even when it does not fit, so a longer one gets a second go with room enough.
+export function sceneText(x, room, h, start, space = 4194304) {
+  let at = room(space), n = x[start](h, at, space);
+  if (n > space) { space = n; at = room(space); n = x[start](h, at, space); if (n > space) throw Error(`the scene's text grew from ${space} to ${n} bytes while it was read`); }
+  const text = new TextDecoder().decode(new Uint8Array(x.memory.buffer, at, n));
+  try { return JSON.parse(text); } catch (e) { throw Error(`the scene's text, ${n} bytes from ${start}, is broken: ${e.message}`); }
+}
 async function loadFile(dev, url, format, size, layers, mips, at) {
   const all = new Uint8Array(await (loadFile[url] ??= patient(url).then(r => { if (!r.ok) throw Error(url + ' ' + r.status); return r.arrayBuffer(); })));
   const t = dev.createTexture({ size: [size, size, layers], mipLevelCount: mips, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
