@@ -237,7 +237,7 @@ pub fn effect_lists(a: Start, open: str, bubbles: bool) -> Vec<str> {
 }
 
 /// o: where the lists begin. open: what a program that knows the open air is given. air: the first picture of the air.
-priv fn effect_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, close: bool, air: u64, bubbles: bool) {
+priv fn effect_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, close: bool, air: u64, bubbles: bool, last: str) {
     let p = a.pipe
     let b = a.buffer
     let s = a.screen
@@ -256,7 +256,7 @@ priv fn effect_groups(mut o: std.bytes.Bytes, a: Start, open: str, soft: bool, c
     o.push_str(",[${p + 9},0,[[\"screen\",${s + 5}],[\"edge\",0]]]")
     for i in 0u32..5 { o.push_str(",[${p + 10},0,[[\"screen\",${s + 6 + i}],[\"edge\",0]]]") }
     for i in 0u32..5 { o.push_str(",[${p + 11},0,[[\"screen\",${s + 7 + i}],[\"edge\",0]]]") }
-    o.push_str(",[${p + 12},0,[[\"screen\",${s + 5}],[\"screen\",${s + 6}],[\"edge\",0],[\"buffer\",$b,20]]]")
+    o.push_str(",[${p + 12},0,[[\"screen\",${s + 5}],[\"screen\",${s + 6}],[\"edge\",0],[\"buffer\",$b,20]$last]]")
     if close { for k in 0u64..2 { o.push_str(",[${p + 13},0,[$under,[\"screen\",${air + 2 + k},5],[\"screen\",${air + 1},6],$smoke]]") } }
     if bubbles { o.push_str(",[${p + 13 + (if close { 1u32 } else { 0 })},0,[[\"buffer\",0],[\"buffer\",${b + 7},2]]]") }
 }
@@ -530,3 +530,10 @@ priv const GLARED: str = r#"
 @group(0) @binding(0) var seen: texture_2d<f32>; @group(0) @binding(1) var glare: texture_2d<f32>; @group(0) @binding(2) var edge_: sampler;
 fn picture(p: vec2f) -> vec3f { let x = textureLoad(seen, vec2i(p), 0).rgb + textureSampleLevel(glare, edge_, p / vec2f(textureDimensions(seen)), 0.0).rgb * U.wind.w; let top = max(x.r, max(x.g, x.b)); return mix(x, vec3f(top), 0.45 * smoothstep(6.0, 60.0, top)); }
 "#
+
+/// For a graphics card that lost everything: what was under way is not kept here, and so is over.
+pub fn Effects.unsend(mut e: Effects) {
+    e.sent = 0
+    e.head = [0, 0]
+    e.still = false
+}

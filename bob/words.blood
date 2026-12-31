@@ -1408,3 +1408,11 @@ priv const WRITTEN_TWO: str = r#"
 struct Two { @location(0) all: vec4f, @location(1) soft: vec4f }
 @fragment fn fs(i: Out) -> Two { let c = seen(i); if (c.a < 0.004) { discard; } return Two(c, vec4f(0.0, 0.0, 0.0, c.a)); }
 "#
+
+/// For a graphics card that lost everything.
+pub fn Words.unsend(mut w: Words) {
+    w.sent = false
+    w.seen = [0.0, 0.0]
+    w.changed = 2
+    for i in 0..w.list.len() { w.list[i].stale = 2 }
+}

@@ -3,8 +3,11 @@ namespace bob
 
 /// contrast: above 1 darker darks and brighter lights. colour: 0 black and white, 1 as it is, more for more. dim: how much darker the corners of the picture are,
 /// 0 to 1. Choose before start(); how bright all of it is, `air.exposure`, may change at any time.
+/// own: a material whose WGSL has the last word on every pixel, `fn finish(uv: vec2f) -> vec3f`, instead of a surface: heat, water on the lens, a red flash, big pixels.
+/// uv goes from 0 to 1, right and down. `light_at(uv)` is the picture there, before it is graded, and `light_round(uv)` the same between four pixels, at four times
+/// the price. Its numbers and pictures are bound and changed as those of any material. It is no pass more, and what is written over the picture stays as it is.
 @derive(Copy)
-pub struct Film { pub contrast: f32 = 1.0, pub colour: f32 = 1.0, pub dim: f32 = 0.0 }
+pub struct Film { pub contrast: f32 = 1.0, pub colour: f32 = 1.0, pub dim: f32 = 0.0, pub own: Option<u64> = .None }
 
 priv const TONED: str = "let c = saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));"
 
@@ -15,4 +18,37 @@ pub fn Film.graded(f: Film, code: str) -> str {
     if f.contrast != 1.0 { o.push(" c = saturate(0.18 * pow(c / 0.18, vec3f(${f.contrast})));") }
     if f.dim != 0.0 { o.push(" let mid = p.xy / vec2f(textureDimensions(seen)) - 0.5; c *= 1.0 - ${f.dim} * smoothstep(0.08, 0.55, dot(mid, mid) * 1.1);") }
     std.text.replace(code, TONED, o)
+}
+
+priv const LOOKED: str = r#"
+fn light_at(uv: vec2f) -> vec3f { let n = vec2f(textureDimensions(seen)); return CALL(clamp(uv * n, vec2f(0.5), n - 0.5)); }
+fn light_round(uv: vec2f) -> vec3f {
+    let n = vec2f(textureDimensions(seen)); let q = uv * n - 0.5; let f = fract(q); let a = (floor(q) + 0.5) / n; let d = 1.0 / n;
+    return mix(mix(light_at(a), light_at(a + vec2f(d.x, 0.0)), f.x), mix(light_at(a + vec2f(0.0, d.y)), light_at(a + d), f.x), f.y);
+}
+"#
+
+/// Any program with its picture graded and, if it is the last one, finished by the material `film.own`.
+pub fn Scene.finished(s: Scene, code: str) -> str {
+    let o = s.film.graded(code)
+    let i = if s.film.own is .Some(v) { v } else { return o }
+    let call = if code.contains("max(flown(p.xy) * 0.95") { "flown" } else if code.contains("max(picture(p.xy) * 0.95") { "picture" } else { return o }
+    let own = s.materials[i].wgsl
+    let pictured = s.materials[i].pictures.len() > 0
+    let named = std.text.replace("$own${read_all(own, pictured)}", "@group(1) @binding(", "@group(0) @binding(5")
+    let sampler = if pictured { "@group(0) @binding(49) var smooth_: sampler;\n" } else { "" }
+    o = std.text.replace(o, "max($call(p.xy) * 0.95", "max(finish(p.xy / vec2f(textureDimensions(seen))) * 0.95")
+    o = std.text.replace(o, "-> @location(0) vec4f {\n    let x =", "-> @location(0) vec4f {\n    read_all(); let x =")
+    "$o$sampler${std.text.replace(LOOKED, "CALL", call)}$named"
+}
+/// What that material brings, for the group of each such program.
+pub fn Scene.finish_list(s: Scene) -> str {
+    let i = if s.film.own is .Some(v) { v } else { return "" }
+    let o = if s.materials[i].pictures.len() > 0 { ",[\"smooth\",0,49]" } else { "" }
+    let file: u64 = 0
+    for k in 0..i { file += s.materials[k].pictures.len() }
+    let many = s.materials[i].numbers.len()
+    for k in 0..many { o.push(",[\"buffer\",${s.number_buffer(i, k)},${50 + k}]") }
+    for k in 0..s.materials[i].pictures.len() { o.push(",[\"file\",${file + k},${50 + many + k}]") }
+    o
 }

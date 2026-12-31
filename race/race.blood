@@ -71,6 +71,14 @@ pub fn Race.drive(mut r: Race, t: f32) {
 pub fn race_new(count: u32) -> u64 { std.hot.box_new(Race.new(count.to_u64())) }
 
 /// Writes the description and returns its length, or the length it needs if there is no room.
+/// The graphics card was lost and there is another: everything is to be sent anew.
+@export("race_again")
+pub fn race_again(h: u64) {
+    let r = std.hot.box_take<Race>(h)
+    r.scene.again()
+    std.hot.box_put(h, move r)
+}
+
 @export("race_start")
 pub fn race_start(h: u64, mut text: [u8]) -> u32 {
     std.hot.with_box<Race, u32>(h, { r =>

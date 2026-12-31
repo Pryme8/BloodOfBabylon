@@ -249,6 +249,13 @@ pub fn demo_model(file: [u8], name: [u8], light: [u8], light_name: [u8], count: 
             scene.lights.list[n - 2].only = 1
         }
     }
+    scene.calm = more & 262144 != 0
+    if more & 131072 != 0 {
+        // the whole picture as through running water, its edges reddened
+        let heights = bob.Picture.image("../build/models/heights.png", 0, 0, false)
+        let wgsl = "@group(1) @binding(0) var<storage, read> dials: array<f32>;\n@group(1) @binding(1) var bumps: texture_2d_array<f32>;\nfn finish(uv: vec2f) -> vec3f { let b = textureSampleLevel(bumps, smooth_, uv + vec2f(0.0, dials[0] * 0.1), 0, 0.0).r; let q = uv + vec2f(sin(uv.y * 40.0 + dials[0] * 3.0), b - 0.5) * 0.006; let m = uv - 0.5; return light_round(q) * mix(vec3f(1.0), vec3f(1.4, 0.2, 0.1), smoothstep(0.1, 0.5, dot(m, m)) * dials[1]); }"
+        scene.film.own = .Some(scene.material(bob.Material { wgsl, numbers: [[0.0, 1.0]], pictures: [heights], sent: false }))
+    }
     scene.effects.on = more & 2 != 0
     scene.effects.bubbles = more & 6 == 6
     scene.weather.on = more & 8 != 0
@@ -338,6 +345,14 @@ pub fn demo_actor(file: [u8], name: [u8], light: [u8], light_name: [u8], part: [
     }
     let r = Demo { scene, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night }
     std.hot.box_new(move r)
+}
+
+/// The graphics card was lost and there is another: everything is to be sent anew.
+@export("demo_again")
+pub fn demo_again(h: u64) {
+    let r = std.hot.box_take<Demo>(h)
+    r.scene.again()
+    std.hot.box_put(h, move r)
 }
 
 @export("demo_start")
@@ -446,6 +461,10 @@ pub fn demo_frame(h: u64, t: f32, wide: f32, mut cmd: [u32], mut data: [f32]) ->
     live(mut r.people, mut r.scene, t)
     r.siege.step(mut r.scene, t)
     r.night.step(mut r.scene, t)
+    if r.scene.film.own is .Some(m) {
+        r.scene.materials[m].numbers[0][0] = t
+        r.scene.materials[m].sent = false
+    }
     if r.flight >= 0.0 {
         let since = if t > 1.0 { (t - 1.0) - std.f32.floor((t - 1.0) / (bob.FLIGHT + 4.0)) * (bob.FLIGHT + 4.0) } else { 0.0 }
         r.scene.fly_out(bob.v3(0.0, 2.0, -20.0), bob.v3(0.0, 0.05, 1.0), since)

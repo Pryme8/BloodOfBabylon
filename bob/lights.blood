@@ -269,3 +269,9 @@ fn shaped(k: Light, p: vec3f, n: vec3f, e: vec3f, body: vec3f, f0: vec3f, r: f32
     return k.colour.rgb * o;
 }
 "#
+
+/// For a graphics card that lost everything.
+pub fn Lights.unsend(mut l: Lights) {
+    l.sent = false
+    l.dark = Dark.new()
+}

@@ -1,20 +1,33 @@
 // The browser half of Blood of Babylon: makes what Blood describes, then plays back the commands Blood writes each frame. It decides nothing.
-// begin: the function that starts the program, if not `<app>_new`. files: names of files whose bytes it wants before its other arguments, each as one `[u8]`; { font: 'bold system-ui' } for a font, see font.js. A list of names among them comes
+// begin: the function that starts the program, if not `<app>_new`. files: names of files whose bytes it wants before its other arguments, each as one `[u8]`; { font: 'bold system-ui' } for a font, see font.js; { sky: 'dusk' } for the six pictures of a sky box, see sky.js. A list of names among them comes
 // as one too: how many, where each begins and how long it is, then the files; see `bob.parcel`. `<app>_size(h, width, height)` is called on every change of
-// size if the program has it.
+// size if the program has it, `<app>_again(h)` when the graphics card was lost and everything is to be sent once more; after that `again()` of what play returns, if the page set it, for
+// pictures the page paints itself.
 export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', files: wanted = [], begin = app + '_new' } = {}) {
+  const load = u => u.sky ? import('./sky.js').then(m => m.sky(u, base)).then(f => loadFile[base + f.file] = f.bytes) : u.font || u.icons ? import('./font.js').then(m => m.font(u, base)).then(f => loadFile[base + f.file] = f.bytes) : patient(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(b => opened(b, base + u)), join = all => { const long = all.map(b => b.byteLength + 3 & ~3), o = new Uint8Array(4 + 8 * all.length + long.reduce((a, n) => a + n, 0)), v = new DataView(o.buffer); let at = 4 + 8 * all.length; v.setUint32(0, all.length, true); all.forEach((b, i) => { v.setUint32(4 + 8 * i, at, true); v.setUint32(8 + 8 * i, b.byteLength, true); o.set(new Uint8Array(b), at); at += long[i]; }); return o.buffer; };
+  const loads = wanted.map(u => Array.isArray(u) ? Promise.all(u.map(load)).then(join) : load(u));
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {}), x = instance.exports, room = n => { const p = x.blood_alloc(n, 16) >>> 0; if (!p) throw Error('out of memory'); return p; };
+  x.__wasm_call_ctors?.();
+  const given = (await Promise.all(loads)).flatMap(b => { const p = room(Math.max(1, b.byteLength)); new Uint8Array(x.memory.buffer, p, b.byteLength).set(new Uint8Array(b)); return [p, b.byteLength]; });
+  const h = x[begin](...given, ...args), words = 65536, cmdAt = room(words * 4), dataAt = room(data * 4);
+  let live = await onCard();
+  // the card can be taken away, by a new driver or a laptop going to sleep: the program still knows everything, so it is all made again and the game goes on. A program without `<app>_again` begins from the start
+  const game = { x, h, paint: (name, source) => live.paint(name, source), get dev() { return live.dev; }, get stats() { return live.stats; }, memory: () => x.memory.buffer.byteLength, again: null, frame: t => game.lost ? live.stats : live.frame(t), lost: false };
+  const watch = () => live.dev.lost.then(e => { if (e.reason !== 'destroyed') game.restart(); });
+  game.restart = async () => {
+    if (game.lost) return; game.lost = true; if (!x[app + '_again']) return location.reload();
+    for (let k = 0; ; k++) try { x[app + '_again'](h); live = await onCard(); break; } catch (e) { if (k > 9) return location.reload(); console.warn('no graphics card yet: ' + e.message); await new Promise(r => setTimeout(r, 300 * (k + 1))); }
+    game.lost = false; watch(); game.again?.();
+  };
+  watch(); return game;
+  /// Everything that is on the graphics card, and what plays the commands.
+  async function onCard() {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw Error('This browser has no WebGPU.');
   const want = ['timestamp-query', 'texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', 'rg11b10ufloat-renderable'].filter(f => adapter.features.has(f));
   const dev = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
   dev.addEventListener('uncapturederror', e => { console.error('GPU: ' + e.error.message); (window.gpuErrors ??= []).push(e.error.message); });
-  const load = u => u.font || u.icons ? import('./font.js').then(m => m.font(u, base)).then(f => loadFile[base + f.file] = f.bytes) : patient(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(b => opened(b, base + u)), join = all => { const long = all.map(b => b.byteLength + 3 & ~3), o = new Uint8Array(4 + 8 * all.length + long.reduce((a, n) => a + n, 0)), v = new DataView(o.buffer); let at = 4 + 8 * all.length; v.setUint32(0, all.length, true); all.forEach((b, i) => { v.setUint32(4 + 8 * i, at, true); v.setUint32(8 + 8 * i, b.byteLength, true); o.set(new Uint8Array(b), at); at += long[i]; }); return o.buffer; };
-  const loads = wanted.map(u => Array.isArray(u) ? Promise.all(u.map(load)).then(join) : load(u));
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {}), x = instance.exports, room = n => { const p = x.blood_alloc(n, 16) >>> 0; if (!p) throw Error('out of memory'); return p; };
-  x.__wasm_call_ctors?.();
-  const given = (await Promise.all(loads)).flatMap(b => { const p = room(Math.max(1, b.byteLength)); new Uint8Array(x.memory.buffer, p, b.byteLength).set(new Uint8Array(b)); return [p, b.byteLength]; });
-  const h = x[begin](...given, ...args), S = sceneText(x, room, h, app + '_start');
-  const words = 65536, cmdAt = room(words * 4), dataAt = room(data * 4);
+  const S = sceneText(x, room, h, app + '_start');
   const buffers = S.buffers.map(([size, use]) => dev.createBuffer({ size, usage: use.split('+').reduce((a, u) => a | GPUBufferUsage[u.toUpperCase()], GPUBufferUsage.COPY_DST) }));
   const shared = new Map(), files = await Promise.all(S.files.map(f => { const k = f.join(); if (!shared.has(k)) shared.set(k, loadFile(dev, base + f[0], ...f.slice(1))); return shared.get(k); }));   // materials that ask for the same pictures get the same copy
   const around = S.around && await loadAround(dev, base + S.around[0], ...S.around.slice(1));
@@ -112,7 +125,8 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   resize();
   // `Picture.live`: the page draws it, from a canvas, an image or a film
   const paint = (name, source) => { const t = dev.live?.[base + name]; if (!t) throw Error('no picture called ' + name); dev.queue.copyExternalImageToTexture({ source }, { texture: t }, [Math.min(t.width, source.displayWidth ?? source.videoWidth ?? source.width), Math.min(t.height, source.displayHeight ?? source.videoHeight ?? source.height)]); };
-  return { frame, stats, paint, dev, x, h, memory: () => x.memory.buffer.byteLength };
+  return { frame, stats, paint, dev };
+  }
 }
 /// What a model file is to Blood: itself, or made plain first by unpack.js.
 async function opened(b, url) {
@@ -185,7 +199,7 @@ async function shrunk(dev, t, format, mips) {
 }
 /// The surroundings: six pictures a size, colours for the eye divided by their fourth number, made into one cube of numbers that may be brighter than white.
 async function loadAround(dev, url, wide, mips, places) {
-  const all = new Uint8Array(await patient(url).then(r => { if (!r.ok) throw Error(url + ' ' + r.status); return r.arrayBuffer(); }));
+  const all = new Uint8Array(loadFile[url] ?? await patient(url).then(r => { if (!r.ok) throw Error(url + ' ' + r.status); return r.arrayBuffer(); }));
   if (!places.length) return blurAround(dev, all, wide, mips);
   const pictures = await Promise.all(places.map(([at, long]) => createImageBitmap(new Blob([all.subarray(at, at + long)]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })));
   const cube = dev.createTexture({ size: [wide, wide, 6], mipLevelCount: mips, format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });

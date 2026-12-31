@@ -36,3 +36,31 @@ test "a line through a figure finds the bone it hits, wherever that has gone" {
     if s.first_body([k], v3(10.0, -1.9, 0.0), ahead, 99.0) is .Some(h) { assert h.bone == 0 } else { assert false }
     assert s.first_body([k], v3(10.0, 1.9, 0.0), ahead, 99.0) is .None
 }
+
+test "a material of one's own has the last word on the picture, once, with its numbers and pictures" {
+    let s = Scene.new()
+    let _ = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), s.material(plain()), 1, .Still, true)
+    let before = s.start().to_str() ?? ""
+    assert !before.contains("finish(") && !before.contains(",50]")
+    let wgsl = "@group(1) @binding(0) var<storage, read> dials: array<f32>;\n@group(1) @binding(1) var bumps: texture_2d_array<f32>;\nfn finish(uv: vec2f) -> vec3f { return light_at(uv) * dials[0]; }"
+    let m = s.material(Material { wgsl, numbers: [[1.0]], pictures: [Picture.image("a.png", 0, 0, false)], sent: false })
+    s.film.own = .Some(m)
+    let o = s.start().to_str() ?? ""
+    assert o.split("max(finish(").len() == 2 && o.contains("@binding(51) var bumps") && !o.contains("@group(1) @binding(0) var<storage, read> dials")
+    assert o.contains("[\"smooth\",0,49],[\"buffer\",${s.number_buffer(m, 0)},50],[\"file\",0,51]")
+}
+
+test "after the card was lost everything is sent once more, and then no more" {
+    let s = Scene.new()
+    let k = s.crowd(s.mesh(ball(1.0, 12)), s.material(plain()), 4, .Still, true)
+    s.crowds[k].list.push(Inst { x: 0.0, y: 0.0, z: 5.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 })
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(65536, 0.0)
+    let text = s.start()
+    let long: [u32; 4] = [0; 4]
+    for i in 0u64..4 {
+        if i == 2 { s.again() }
+        long[i] = s.frame(i.to_f32() / 60.0, 1.6, mut cmd, mut data).d.to_u32()
+    }
+    assert long[0] == long[2] && long[1] < long[0] && (s.start().to_str() ?? "") == (text.to_str() ?? "-")
+}

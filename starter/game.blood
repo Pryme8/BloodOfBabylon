@@ -230,6 +230,14 @@ pub fn game_new(hero: [u8], name: [u8], moves: [u8], fonts: [u8]) -> u64 {
     std.hot.box_new(move g)
 }
 
+/// The graphics card was lost and there is another: everything is to be sent anew.
+@export("game_again")
+pub fn game_again(h: u64) {
+    let g = std.hot.box_take<Game>(h)
+    g.scene.again()
+    std.hot.box_put(h, move g)
+}
+
 @export("game_start")
 pub fn game_start(h: u64, mut text: [u8]) -> u32 {
     std.hot.with_box<Game, u32>(h, { g =>

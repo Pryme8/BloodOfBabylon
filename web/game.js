@@ -18,8 +18,6 @@ export async function run(canvas, wasm, app, args = [], { sharp = 2, lock = fals
   const fit = () => { const k = Math.min(devicePixelRatio || 1, sharp); canvas.width = Math.max(1, Math.round(canvas.clientWidth * k)); canvas.height = Math.max(1, Math.round(canvas.clientHeight * k)); };
   fit(); new ResizeObserver(fit).observe(canvas);
   const game = await play(canvas, wasm, app, args, more), { x, h } = game, down = new Set(), fingers = new Map(); let mouse = 0, aim = [0, 0], look = [0, 0], tapped = 0, was = 0;
-  // the graphics card can be taken away, by a new driver or a laptop going to sleep: begin again
-  game.dev.lost.then(e => { if (e.reason !== 'destroyed') location.reload(); });
   addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; let taken = x[app + '_key']?.(h, 0, e.keyCode) ?? 0; if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) taken |= x[app + '_key']?.(h, 2, e.key.codePointAt(0)) ?? 0; if (taken) return e.preventDefault(); if (KEYS[e.code] || WAYS[e.code]) e.preventDefault(); if (!e.repeat) { down.add(e.code); tapped |= KEYS[e.code] ?? 0; } });
   addEventListener('keyup', e => { down.delete(e.code); x[app + '_key']?.(h, 1, e.keyCode); }); if (x[app + '_point']) canvas.addEventListener('wheel', e => { e.preventDefault(); tell(e, e.buttons & 3, -e.deltaY / 100); }, { passive: false }); addEventListener('blur', () => { down.clear(); mouse = 0; fingers.clear(); });
   const at = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2]; };

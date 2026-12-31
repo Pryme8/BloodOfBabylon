@@ -660,9 +660,21 @@ priv fn weather_groups(mut o: std.bytes.Bytes, p: u64, b: u64, v: u64) {
 }
 
 /// From 34 of the weather's groups: the air for each state of the clouds, then smoothing and last picture for each of the two pictures kept.
-priv fn close_groups(mut o: std.bytes.Bytes, p: u64, b: u64, v: u64, screen: u64, soft: bool) {
+priv fn close_groups(mut o: std.bytes.Bytes, p: u64, b: u64, v: u64, screen: u64, soft: bool, last: str) {
     for c in 0u64..2 { o.push_str(",[$p,0,[[\"buffer\",0],[\"screen\",2],[\"buffer\",$b],[\"wrap\",0],[\"volume\",${v + 5 + c}],[\"volume\",${v + 6 - c}],[\"volume\",${v + 9}],[\"tile\",0],[\"volume\",${v + 7 + c}],[\"volume\",${v + 8 - c}],[\"volume\",${v + 13}],[\"edge\",0]]]") }
     for k in 0u64..2 { o.push_str(",[${p + 1},0,[[\"buffer\",0],[\"buffer\",${b + 2}],[\"screen\",$screen],[\"screen\",${screen + 1}],[\"screen\",${screen + 3 - k}],[\"edge\",0]]]") }
     let under = if soft { "[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" }
-    for k in 0u64..2 { o.push_str(",[${p + 2},0,[[\"buffer\",0],[\"screen\",2],$under,[\"screen\",${screen + 2 + k},5],[\"screen\",${screen + 1},6]]]") }
+    for k in 0u64..2 { o.push_str(",[${p + 2},0,[[\"buffer\",0],[\"screen\",2],$under,[\"screen\",${screen + 2 + k},5],[\"screen\",${screen + 1},6]$last]]") }
+}
+
+/// For a graphics card that lost everything: the clouds begin anew.
+pub fn Weather.unsend(mut w: Weather) {
+    let fresh = Weather.new()
+    w.warm = 0
+    w.frame = 0
+    w.cur = fresh.cur
+    w.next = fresh.next
+    w.dt = fresh.dt
+    w.strike = 0
+    w.had = false
 }

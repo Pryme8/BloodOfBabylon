@@ -109,3 +109,6 @@ fn behind_(p: vec3f, n: vec3f, e: vec3f, r: f32, size: f32, clip: vec4f) -> vec3
     if (murk.w > 0.0) { c *= pow(max(murk.rgb, vec3f(1e-3)), vec3f(through.z / murk.w)); } return c;
 }
 "#
+
+/// For a graphics card that lost everything.
+pub fn Echo.unsend(mut e: Echo) { e.seen = false }

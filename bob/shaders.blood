@@ -185,3 +185,6 @@ fn least(a: vec3f, b: vec3f) -> vec3f { return select(b, a, dot(a, a) < dot(b, b
 pub fn plain() -> Material {
     Material { wgsl: r#"fn surface(s: Spot) -> Skin { return Skin(s.own.rgb, s.ln, s.own.a, 0.0, 1.0, 0.04, vec3f(0.0)); }"#, numbers: [], pictures: [], sent: false }
 }
+
+/// How far the normal turns from this pixel to the next is roughness the pixel cannot show (Kaplanyan and others, 2016; Tokuyoshi and Kaplanyan, 2019).
+priv const CALMED: str = "let nx = dpdx(n); let ny = dpdy(n); let a2 = saturate(pow(max(k.rough, 0.05), 4.0) + min(0.5 * (dot(nx, nx) + dot(ny, ny)), 0.18)); let r = sqrt(sqrt(a2));"

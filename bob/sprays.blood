@@ -302,3 +302,9 @@ pub fn glimmer() -> Spray { Spray { life: 2.2, speed: 0.5, cone: 3.15, radius: 0
 pub fn snow() -> Spray { Spray { life: 7.0, speed: 0.4, cone: 3.15, radius: 14.0, fall: v3(0.0, -1.1, 0.0), drag: 0.9, stir: 0.22, floor: 0.02, size: 0.05, size_end: 0.05, colour: v3(0.85, 0.88, 0.95), colour_end: v3(0.85, 0.88, 0.95), cover: 0.9, cover_end: 0.5, lit: 0.8, rate: 900.0, rise: 0.15 } }
 /// Drops and splashes.
 pub fn drops() -> Spray { Spray { life: 1.1, speed: 4.5, cone: 0.35, fall: v3(0.0, -9.8, 0.0), drag: 0.1, floor: 0.01, size: 0.05, size_end: 0.04, colour: v3(0.55, 0.68, 0.80), colour_end: v3(0.62, 0.74, 0.85), cover: 0.7, cover_end: 0.35, lit: 0.8, stretch: 0.025, rate: 350.0 } }
+
+/// For a graphics card that lost everything.
+pub fn Sprays.unsend(mut p: Sprays) {
+    p.sent = false
+    for i in 0..p.list.len() { p.list[i].fresh = true }
+}

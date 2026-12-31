@@ -294,12 +294,26 @@ scene.words.set_fill(bar, health)
 
 `scene.film = bob.Film { contrast: 1.1, colour: 1.1, dim: 0.3 }` grades the picture; what is left alone costs nothing. `Camera.flat` sees without depth, for maps and isometric games. `Camera.ground` says where on the ground a click lands, `Camera.shown` where in the picture a place is.
 
+**An effect of your own over the whole picture:** give `film.own` a material whose WGSL has `fn finish(uv: vec2f) -> vec3f` instead of a surface. `light_at(uv)` is the picture there, `light_round(uv)` the same between pixels. Its numbers and pictures work as for any material, so a flash of red is one number changed. It joins the last pass and adds none; text and buttons stay as they are. See `?model=...&more=131072`.
+
+```
+let hurt = scene.material(bob.Material { wgsl: r#"@group(1) @binding(0) var<storage, read> dials: array<f32>;
+    fn finish(uv: vec2f) -> vec3f { return mix(light_at(uv), vec3f(0.8, 0.0, 0.0), dials[0] * distance(uv, vec2f(0.5))); }"#, numbers: [[0.0]], pictures: [], sent: false })
+scene.film.own = .Some(hurt)                                      // before start()
+scene.materials[hurt].numbers[0][0] = 1.0                         // any time
+scene.materials[hurt].sent = false
+```
+
+`scene.calm = true` before start() keeps the shine of bumpy surfaces and far edges from glittering.
+
 ## Light from a picture
 
 ```blood
 scene.around = bob.Around.read(file, "street.env")?           // or an .hdr panorama; before start()
 scene.around.turn = 1.2                                       // also `bright`, and `blur` for the sky alone
 ```
+
+**Six pictures of a sky box** work too: ask play() for `{ sky: 'sky/dusk' }` among its `files`, for `sky/dusk_px.jpg`, `_nx`, `_py`, `_ny`, `_pz` and `_nz`, and give `Around.read` those bytes and the name `sky/0`. `web/sky.js` has the other ways to ask. Such pictures know nothing brighter than white: `bright` and `glow` help.
 
 `Around` (`bob/around.blood`) lights a scene from a picture of its surroundings: Babylon's `.env` files or `.hdr` panoramas. Surfaces are lit by it from every side and mirror it as sharply as they are smooth, the sky shows it, haze and smoke take
 its colour, and bounced light starts from it. Its numbers are written into the shaders. With a carbon wheel across the view the graphics card takes 0.13 ms with it and without it; its timer has steps of 0.07 ms. A panorama is blurred on the graphics card
@@ -502,3 +516,7 @@ and use `who=thin`, `who=meshes`, `who=lite` or `who=litecull`.
 
 ## License
 Copyright 2026 Pryme8. [Apache 2.0](LICENSE), the same as Babylon.js.
+
+## When the graphics card is lost
+
+A new driver or a laptop going to sleep can take the card away. Export `<app>_again(h)`, which calls `scene.again()`, as the starter does, and `web/bob.js` makes everything anew on the next card, in about a tenth of a second, while the game keeps its state. Bolts and bursts under way are gone and clouds begin anew. Without that export the page loads again. Pictures the page paints itself it must paint once more: set `game.again`.

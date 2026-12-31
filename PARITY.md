@@ -36,10 +36,10 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Exposure / Contrast | ✅ | ✅ | `air.exposure`, `film.contrast` |
 | Canvas Resize Handling | ✅ | ✅ |  |
 | Draw Call Counting | ✅ | ⚡ | `drawn`, `triangles` and the count of commands |
-| EffectRenderer / EffectWrapper | ✅ | — |  |
-| Fullscreen Effect Passes | ✅ | — |  |
+| EffectRenderer / EffectWrapper | ✅ | ⚡ | `film.own`: one effect, in the last pass, no chain of them |
+| Fullscreen Effect Passes | ✅ | ⚡ | `film.own`, as part of the last pass |
 | Effect RenderTarget Output | ✅ | — |  |
-| Effect Texture Bindings | ✅ | — |  |
+| Effect Texture Bindings | ✅ | ✅ | pictures and numbers of `film.own` |
 | Frame-Graph RTT Material Override | ✅ | — |  |
 
 ## Materials
@@ -55,7 +55,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Emissive Textures | ✅ | ✅ |  |
 | Occlusion (AO) Maps | ✅ | ✅ | also from a second set of places |
 | Metallic Reflectance Map | ✅ | ✅ | `tone` |
-| Specular Anti-Aliasing | ✅ | — |  |
+| Specular Anti-Aliasing | ✅ | ✅ | `scene.calm` |
 | Alpha Blend / Alpha Test | ✅ | ✅ | `Cover.Glass`, sorted copy by copy; `Cover.Cut`, smooth at the edges |
 | Double-Sided Rendering | ✅ | ✅ | `both` in `sheer_material` |
 | Opacity Textures | ✅ | ✅ | the alpha of a glTF colour picture, or `cover` |
@@ -154,7 +154,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | BRDF Lookup Table | ✅ | 🚫 | a short formula instead, which saves a look into a picture |
 | Spherical Harmonics | ✅ | ✅ | second order from a picture; first from the simulated sky and for bounced light |
 | DDS Cube Skybox | ✅ | — |  |
-| Cubemap Skybox | ✅ | ⚡ | from .env and .hdr, no six loose pictures |
+| Cubemap Skybox | ✅ | ✅ | `.env`, `.hdr`, or six pictures by `web/sky.js` |
 | HDR Skybox | ✅ | ✅ | the same cube |
 | Ground + Skybox Background | ✅ | — |  |
 | Fog (Linear / Exp / Exp²) | ✅ | ⚡ | exponential, thinner with height |
@@ -185,7 +185,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | .babylon Format | ✅ | 🚫 |  |
 | Environment .env | ✅ | ✅ |  |
 | HDR Panorama .hdr | ✅ | ✅ |  |
-| Skybox Cube Textures | ✅ | — |  |
+| Skybox Cube Textures | ✅ | ✅ | the same |
 | 2D Texture Loading | ✅ | ✅ | `Picture.image`, whatever the browser reads, smaller copies made on arrival |
 | OBJ / MTL | — | — |  |
 | STL | — | — |  |
@@ -300,7 +300,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Fluid Rendering | — | — |  |
 | Bones IK | — | — |  |
 | Navigation Mesh | ⚡ | ✅ | `Paths`, `Flow`, `Herd`: paths, fields for crowds, walkers that keep apart, gates that shut, jumps and ladders |
-| Device Lost Recovery | ✅ | — |  |
+| Device Lost Recovery | ✅ | ✅ | `scene.again`; the game keeps its state |
 | OffscreenCanvas / Worker Rendering | ✅ | — |  |
 | Text Rendering | ✅ | ✅ | `scene.words`: distance fields, any fonts, tags in the text, one draw |
 | Gizmos | ✅ | — |  |
