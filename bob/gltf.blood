@@ -44,7 +44,10 @@ priv fn copied(b: [u8]) -> Vec<u8> {
 }
 
 /// keep: leave the file's own axes alone.
-pub fn Gltf.read(file: [u8], keep: bool) -> Gltf fails { std.json.Bad } {
+pub fn Gltf.read(file: [u8], keep: bool) -> Gltf fails { std.json.Bad } { read_as(file, keep, false)? }
+/// As read, but every loose mesh is a bone of its own and not carried by what it hangs on: a file of separate pieces.
+pub fn Gltf.apart(file: [u8], keep: bool) -> Gltf fails { std.json.Bad } { read_as(file, keep, true)? }
+priv fn read_as(file: [u8], keep: bool, apart: bool) -> Gltf fails { std.json.Bad } {
     let long = word(file, 12).to_u64()
     let doc = std.json.decode_bytes<GltfFile>(file[20..20 + long])?
     let g = Gltf { file: move doc, bytes: copied(file), data: 28 + long, keep, bones: [], names: [], nodes: [], bone_of: [] }
@@ -55,7 +58,7 @@ pub fn Gltf.read(file: [u8], keep: bool) -> Gltf fails { std.json.Bad } {
     let up: Vec<u64> = Vec.filled(n, NO_BONE)
     for i in 0..n { for c in g.file.nodes[i].children { up[c] = i } }
     for i in 0..n {
-        if g.file.nodes[i].mesh is .Some(_) && g.file.nodes[i].skin is .None { wanted[if up[i] != NO_BONE { up[i] } else { i }] = true }
+        if g.file.nodes[i].mesh is .Some(_) && g.file.nodes[i].skin is .None { wanted[if up[i] != NO_BONE && !apart { up[i] } else { i }] = true }
         // a file of moves alone has neither
         if g.file.skins.len() == 0 && g.file.meshes.len() == 0 { wanted[i] = true }
     }
@@ -133,6 +136,28 @@ pub fn Gltf.middle(g: Gltf, name: str) -> Option<V3> {
         let sum = v3(0.0, 0.0, 0.0)
         for k in 0..n { sum = sum.add(g.sized(i, g.place(g.number(list, 3, k, 0), g.number(list, 3, k, 1), g.number(list, 3, k, 2)))) }
         return .Some(own.at.add(own.turn.rot(sum.mul(1.0 / n.to_f32()))))
+    }
+    .None
+}
+
+/// The box round the loose mesh a node of this name carries, lowest and highest corner, in the space of the figure at rest.
+pub fn Gltf.box(g: Gltf, name: str) -> Option<[V3; 2]> {
+    let rest = g.body()
+    for i in 0..g.file.nodes.len() {
+        if g.file.nodes[i].name != name { continue }
+        let m = if g.file.nodes[i].mesh is .Some(v) { v } else { continue }
+        let own = Pose { turn: NO_TURN, at: v3(0.0, 0.0, 0.0) }
+        for b in 0..g.nodes.len() { if g.nodes[b] == i { own = rest.rest[b] } else if Gltf.holds(g, g.nodes[b], i) { own = rest.rest[b].after(g.rest_of(i)) } }
+        let o = [v3(1.0e9, 1.0e9, 1.0e9), v3(-1.0e9, -1.0e9, -1.0e9)]
+        for q in g.file.meshes[m].primitives {
+            let list = q.attributes.POSITION
+            for k in 0..g.file.accessors[list].count {
+                let p = own.at.add(own.turn.rot(g.sized(i, g.place(g.number(list, 3, k, 0), g.number(list, 3, k, 1), g.number(list, 3, k, 2)))))
+                o[0] = v3(std.f32.min(o[0].x, p.x), std.f32.min(o[0].y, p.y), std.f32.min(o[0].z, p.z))
+                o[1] = v3(std.f32.max(o[1].x, p.x), std.f32.max(o[1].y, p.y), std.f32.max(o[1].z, p.z))
+            }
+        }
+        return .Some(o)
     }
     .None
 }

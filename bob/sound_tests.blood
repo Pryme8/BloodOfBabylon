@@ -1,0 +1,80 @@
+namespace bob
+
+const HZ: f32 = 48000.0
+priv fn click() -> Mixer {
+    let m = Mixer.new(HZ)
+    let c: Vec<f32> = Vec.filled(4800, 0.0)
+    for i in 0u64..2400 { c[i] = 0.5 * std.f32.sin(i.to_f32() * 0.02) }
+    let _ = m.add(c)
+    m
+}
+/// Renders that many seconds in the blocks a browser asks for. Both ears after one another.
+priv fn run(mut m: Mixer, seconds: f32) -> [Vec<f32>; 2] {
+    let l: Vec<f32> = []
+    let r: Vec<f32> = []
+    let out: Vec<f32> = Vec.filled(256, 0.0)
+    for _ in 0..(seconds * HZ / 128.0).to_u64() {
+        m.render(mut out)
+        for i in 0u64..128 {
+            l.push(out[i])
+            r.push(out[128 + i])
+        }
+    }
+    [l, r]
+}
+priv fn first(v: Vec<f32>) -> f32 {
+    for i in 0..v.len() { if v[i].abs() > 0.002 { return i.to_f32() / HZ } }
+    -1.0
+}
+priv fn most(v: Vec<f32>, from: f32, to: f32) -> f32 {
+    let b: f32 = 0.0
+    for i in (from * HZ).to_u64()..std.num.min(v.len(), (to * HZ).to_u64()) { b = std.f32.max(b, v[i].abs()) }
+    b
+}
+
+test "a sound from afar comes late, softer, and first to the nearer ear" {
+    let m = click()
+    let e = Ear.new()
+    e.follow(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0))
+    let _ = e.say(0, v3(343.0, 0.0, 0.0), 1.0, 40.0, 1.0, 0.0, 0.0)
+    m.tell(e.rows)
+    let q = run(mut m, 1.3)
+    let r = first(q[1])
+    let l = first(q[0])
+    assert r > 1.0 && r < 1.02 && l > r
+    let near = click()
+    e.rows.clear()
+    let _ = e.say(0, v3(20.0, 0.0, 0.0), 1.0, 40.0, 1.0, 0.0, 0.0)
+    near.tell(e.rows)
+    let p = run(mut near, 1.3)
+    assert most(p[1], 0.0, 1.3) > most(q[1], 0.0, 1.3) * 3.0
+    assert most(p[1], 0.0, 1.3) > most(p[0], 0.0, 1.3) * 1.5
+}
+
+test "it never goes past full, however much is asked of it, and drops the softest" {
+    let m = click()
+    let rows: Vec<f32> = []
+    for i in 0u64..200 { for v in [0.0f32, 0.0, 0.05, 0.1 + 0.01 * i.to_f32(), 0.0, 18000.0, 1.0, 0.0, 0.2, 0.0] { rows.push(v) } }
+    m.tell(rows)
+    assert m.voices.len() == VOICES && m.dropped == 104
+    let q = run(mut m, 2.0)
+    assert most(q[0], 0.0, 2.0) <= 1.0 && most(q[0], 0.0, 0.2) > 0.7
+    assert m.voices.len() == 0
+}
+
+test "a standing sound goes on past its end, bows to a hush and can be let go" {
+    let m = Mixer.new(HZ)
+    let c: Vec<f32> = Vec.filled(4802, 0.0)
+    for i in 0..c.len() { c[i] = 0.4 * std.f32.sin(i.to_f32() * 2.0 * std.f32.PI / 48.0) }
+    let _ = m.add(c)
+    m.tell([1.0, 5.0, 0.0, 1.0, 0.0, 18000.0, 1.0, 0.05, 0.0, 0.0])
+    let a = run(mut m, 1.0)
+    let loud = most(a[0], 0.5, 1.0)
+    assert loud > 0.2
+    m.tell([2.0, 0.0, 0.0, 0.1, 0.05, 0.5, 0.2, 0.0, 0.0, 0.0])
+    let b = run(mut m, 2.0)
+    assert most(b[0], 0.3, 0.45) < loud * 0.2 && most(b[0], 1.6, 2.0) > loud * 0.8
+    m.tell([1.0, 5.0, 0.0, 0.0, 0.0, 18000.0, 1.0, 0.05, 0.0, 0.0])
+    let _ = run(mut m, 1.0)
+    assert m.voices.len() == 0
+}

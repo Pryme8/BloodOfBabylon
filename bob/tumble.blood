@@ -1,0 +1,82 @@
+/// Loose heavy things: boxes that fly, strike the ground at y = 0 with whichever corners come first, roll and come to rest on a side. They do not feel each
+/// other. For a wreck's plates, a fallen arm, a thrown barrel; walls have rubble.blood.
+namespace bob
+
+/// half: from its middle to each side. knock: how hard it struck the ground since you last set it to 0, metres a second. still: seconds it has hardly moved.
+@derive(Copy)
+pub struct Block { at: V3, turn: Turn, speed: V3, spin: V3, half: V3, knock: f32, still: f32, rests: bool }
+
+pub fn Block.new(at: V3, turn: Turn, half: V3, speed: V3, spin: V3) -> Block { Block { at, turn, speed, spin, half, knock: 0.0, still: 0.0, rests: false } }
+
+/// What a push r from the middle along p does to the spin of a full box of weight 1.
+priv fn Block.swing(b: Block, p: V3) -> V3 {
+    let h = b.half
+    let q = b.turn.back().rot(p)
+    b.turn.rot(v3(3.0 * q.x / (h.y * h.y + h.z * h.z), 3.0 * q.y / (h.x * h.x + h.z * h.z), 3.0 * q.z / (h.x * h.x + h.y * h.y)))
+}
+priv fn Block.push(mut b: Block, r: V3, p: V3) {
+    b.speed = b.speed.add(p)
+    b.spin = b.spin.add(b.swing(r.cross(p)))
+}
+
+/// One picture further. Heavy things hardly bounce: spring is how much of a blow comes back, grip how the ground holds.
+pub fn Block.step(mut b: Block, dt: f32, spring: f32, grip: f32) {
+    if b.rests || dt <= 0.0 { return }
+    let n = std.num.max(1u64, std.num.min(12, std.f32.ceil(dt * 160.0).to_u64()))
+    let d = dt / n.to_f32()
+    for _ in 0..n { b.part(d, spring, grip) }
+    let small = std.num.min(b.half.x, std.num.min(b.half.y, b.half.z))
+    let low = b.lowest()
+    if low < 0.02 + small * 0.05 && b.speed.size() < 0.35 && b.spin.size() * b.half.size() < 0.45 { b.still += dt } else { b.still = 0.0 }
+    if b.still > 0.4 {
+        b.rests = true
+        b.speed = v3(0.0, 0.0, 0.0)
+        b.spin = v3(0.0, 0.0, 0.0)
+    }
+}
+priv fn Block.part(mut b: Block, d: f32, spring: f32, grip: f32) {
+    b.speed.y -= 9.81 * d
+    b.at = b.at.add(b.speed.mul(d))
+    let a = b.spin.size()
+    if a > 1.0e-5 {
+        b.turn = about(b.spin.mul(1.0 / a), a * d).after(b.turn)
+        let q = b.turn
+        let l = 1.0 / (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt()
+        b.turn = Turn { x: q.x * l, y: q.y * l, z: q.z * l, w: q.w * l }
+    }
+    let deep: f32 = 0.0
+    for i in 0u32..8 {
+        let r = b.corner(i)
+        let y = b.at.y + r.y
+        if y >= 0.0 { continue }
+        deep = std.f32.max(deep, 0.0 - y)
+        let v = b.speed.add(b.spin.cross(r))
+        if v.y >= 0.0 { continue }
+        b.knock = std.f32.max(b.knock, 0.0 - v.y)
+        let up = v3(0.0, 1.0, 0.0)
+        let stiff = 1.0 + b.swing(r.cross(up)).cross(r).y
+        let j = (0.0 - v.y) * (1.0 + (if v.y < -1.5 { spring } else { 0.0 })) / stiff
+        b.push(r, up.mul(j))
+        let w = b.speed.add(b.spin.cross(r))
+        let side = v3(w.x, 0.0, w.z)
+        let fast = side.size()
+        if fast < 1.0e-4 { continue }
+        let way = side.mul(1.0 / fast)
+        let hold = fast / (1.0 + b.swing(r.cross(way)).cross(r).dot(way))
+        b.push(r, way.mul(0.0 - std.f32.min(hold, grip * j)))
+    }
+    if deep > 0.0 {
+        b.at.y += deep * 0.4
+        b.spin = b.spin.mul(1.0 - std.f32.min(0.5, d * 1.5))
+    }
+}
+/// Corner i, from the middle, as it is turned now.
+pub fn Block.corner(b: Block, i: u32) -> V3 {
+    b.turn.rot(v3(if i & 1 == 0 { b.half.x } else { 0.0 - b.half.x }, if i & 2 == 0 { b.half.y } else { 0.0 - b.half.y }, if i & 4 == 0 { b.half.z } else { 0.0 - b.half.z }))
+}
+/// The height of its lowest corner.
+pub fn Block.lowest(b: Block) -> f32 {
+    let l: f32 = 1.0e9
+    for i in 0u32..8 { l = std.f32.min(l, b.at.y + b.corner(i).y) }
+    l
+}

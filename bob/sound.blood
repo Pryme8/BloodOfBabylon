@@ -1,0 +1,287 @@
+/// Sound: a mixer that runs by itself on the browser's sound thread (web/sound.js) and is told what to play in rows of numbers. Every sound is one channel
+/// with a place given as gain, side and dullness; each ear gets it at its own moment and with its own brightness. `Ear` turns a place in the world into such
+/// a row: farther is later (343 metres a second), softer and duller.
+namespace bob
+
+/// at, long: where in `samples` it lies.
+@derive(Copy)
+struct Take { at: u64, long: u64 }
+
+/// place: how far it has been read. wait: samples until it starts. step: how much is read for each sample given out. left, right: gains, on their way to
+/// to_left, to_right. late: samples by which the left ear, or if negative the right one, hears it later. dull: how much of each new sample passes. channel: which
+/// standing sound it is, or NONE. until: where it is cut dead.
+@derive(Copy)
+struct Voice { take: u32, place: f64, wait: f32, step: f32, left: f32, right: f32, to_left: f32, to_right: f32, glide: f32, late: f32, dull: f32, one: [f32; 2], two: [f32; 2], echo: f32, channel: u32, until: f64 }
+
+/// Pushes what stands (or the bass) down for a while.
+@derive(Copy)
+struct Hush { bass: bool, wait: f32, to: f32, down: f32, hold: f32, back: f32 }
+
+const VOICES: u64 = 96
+const LINES: u64 = 6
+/// Numbers in a row.
+pub const SAY: u64 = 10
+/// The first number of a row says what the others are:
+/// 0 plays once: take, seconds to wait, gain, side -1 to 1, cut in Hz, speed, seconds to leave out at its start, echo, seconds of it to play or 0 for all.
+/// 1 sets standing sound: channel, take, gain, side, cut, speed, seconds to get there, echo, 0.
+/// 2 hushes: 0 what stands or 1 the bass, seconds to wait, down to, in, for, back in, 0, 0, 0.
+pub struct Mixer {
+    rate: f32, samples: Vec<f32>, takes: Vec<Take>, voices: Vec<Voice>, hushes: Vec<Hush>, bed: [f32; 2], low: [f32; 2], held: [Hush; 2], ring: Vec<f32>, lines: [u64; 6], heads: [u64; 6], tame: [f32; 6]
+    ahead: Vec<f32>, spot: u64, peak: f32, ease: f32, playing: u64, dropped: u64
+}
+const NO_HUSH: Hush = Hush { bass: false, wait: 0.0, to: 1.0, down: 0.1, hold: 0.0, back: 1.0 }
+const PEEK: u64 = 192
+
+pub fn Mixer.new(rate: f32) -> Mixer {
+    // echoes off walls between forty and a hundred and fifty metres away
+    let lines: [u64; 6] = [0; 6]
+    let total: u64 = 0
+    let far = [0.237f32, 0.331, 0.419, 0.547, 0.691, 0.853]
+    for i in 0..LINES {
+        lines[i] = (far[i] * rate).to_u64()
+        total += lines[i]
+    }
+    Mixer { rate, samples: [], takes: [], voices: [], hushes: [], bed: [1.0, 1.0], low: [0.0, 0.0], held: [NO_HUSH, Hush { bass: true, ..NO_HUSH }], ring: Vec.filled(total, 0.0), lines, heads: [0; 6], tame: [0.0; 6], ahead: Vec.filled(PEEK * 2, 0.0), spot: 0, peak: 0.0, ease: 1.0, playing: 0, dropped: 0 }
+}
+/// Adds a sound of one channel and returns its number.
+pub fn Mixer.add(mut m: Mixer, samples: [f32]) -> u64 {
+    m.takes.push(Take { at: m.samples.len(), long: samples.len() })
+    for s in samples { m.samples.push(s) }
+    m.takes.len() - 1
+}
+/// side -1 to 1 as gains of the two ears; nothing is ever quite gone from the other one.
+priv fn ears(side: f32, gain: f32) -> [f32; 2] {
+    let a = (std.f32.clamp(side, -1.0, 1.0) * 0.86 + 1.0) * 0.25 * std.f32.PI
+    [std.f32.cos(a) * gain * 1.414, std.f32.sin(a) * gain * 1.414]
+}
+priv fn Mixer.dull(m: Mixer, cut: f32) -> f32 { 1.0 - std.f32.exp(0.0 - 2.0 * std.f32.PI * std.f32.clamp(cut, 20.0, m.rate * 0.45) / m.rate) }
+
+/// Takes rows of SAY numbers.
+pub fn Mixer.tell(mut m: Mixer, rows: [f32]) {
+    for r in 0..rows.len() / SAY {
+        let q = r * SAY
+        let what = rows[q]
+        if what == 2.0 {
+            m.hushes.push(Hush { bass: rows[q + 1] > 0.5, wait: rows[q + 2] * m.rate, to: rows[q + 3], down: rows[q + 4], hold: rows[q + 5] * m.rate, back: rows[q + 6] })
+            continue
+        }
+        let take = rows[q + (if what == 1.0 { 2u64 } else { 1 })].to_u32()
+        if take.to_u64() >= m.takes.len() || m.takes[take.to_u64()].long < 8 { continue }
+        let e = ears(rows[q + 4], rows[q + 3])
+        let late = std.f32.clamp(rows[q + 4], -1.0, 1.0) * 0.00062 * m.rate
+        let dull = m.dull(rows[q + 5])
+        let step = std.f32.clamp(rows[q + 6], 0.05, 8.0)
+        if what == 1.0 {
+            let channel = rows[q + 1].to_u32()
+            let glide = 1.0 - std.f32.exp(-1.0 / (std.f32.max(0.01, rows[q + 7]) * m.rate * 0.4))
+            let known = false
+            for v in 0..m.voices.len() {
+                if m.voices[v].channel != channel { continue }
+                known = true
+                m.voices[v] = Voice { step, to_left: e[0], to_right: e[1], glide, late, dull, echo: rows[q + 8], ..m.voices[v] }
+            }
+            if !known && rows[q + 3] > 0.0 {
+                // not all from their first sample, or two of a kind would beat
+                let place = ((channel * 7919 % 97).to_f32() / 97.0 * m.takes[take.to_u64()].long.to_f32()).to_f64()
+                m.voices.push(Voice { take, place, wait: 0.0, step, left: 0.0, right: 0.0, to_left: e[0], to_right: e[1], glide, late, dull, one: [0.0; 2], two: [0.0; 2], echo: rows[q + 8], channel, until: 1.0e15 })
+            }
+            continue
+        }
+        if rows[q + 3] < 0.0005 { continue }
+        if m.voices.len() >= VOICES {
+            // the softest one gives way, if it is softer than this
+            let worst: u64 = 0
+            let soft: f32 = 1.0e9
+            for v in 0..m.voices.len() {
+                let g = m.voices[v].left + m.voices[v].right
+                if m.voices[v].channel == NONE && g < soft {
+                    soft = g
+                    worst = v
+                }
+            }
+            m.dropped += 1
+            if soft >= e[0] + e[1] { continue }
+            m.voices[worst] = m.voices[m.voices.len() - 1]
+            m.voices.truncate(m.voices.len() - 1)
+        }
+        let until = if rows[q + 9] > 0.0 { ((std.f32.max(0.0, rows[q + 7]) + rows[q + 9]) * m.rate).to_f64() } else { 1.0e15 }
+        m.voices.push(Voice { take, place: (std.f32.max(0.0, rows[q + 7]) * m.rate).to_f64(), wait: std.f32.max(0.0, rows[q + 2]) * m.rate, step, left: e[0], right: e[1], to_left: e[0], to_right: e[1], glide: 0.0, late, dull, one: [0.0; 2], two: [0.0; 2], echo: rows[q + 8], channel: NONE, until })
+    }
+}
+
+/// Fills out: first all of the left ear, then all of the right.
+pub fn Mixer.render(mut m: Mixer, mut out: [f32]) {
+    let n = out.len() / 2
+    for i in 0..n * 2 { out[i] = 0.0 }
+    // sums: standing sounds left and right, the others left and right, and what goes to the echo
+    let stand: Vec<f32> = Vec.filled(n * 2, 0.0)
+    let once: Vec<f32> = Vec.filled(n * 2, 0.0)
+    let send: Vec<f32> = Vec.filled(n, 0.0)
+    m.playing = 0
+    let kept: u64 = 0
+    for k in 0..m.voices.len() {
+        let v = m.voices[k]
+        let t = m.takes[v.take.to_u64()]
+        let live = true
+        let loops = v.channel != NONE
+        let begin: u64 = 0
+        if v.wait > 0.0 {
+            begin = std.num.min(n, v.wait.to_u64())
+            v.wait -= n.to_f32()
+            if begin >= n {
+                m.voices[kept] = v
+                kept += 1
+                continue
+            }
+            v.wait = 0.0
+        }
+        m.playing += 1
+        let long = if v.until < t.long.to_f64() { v.until } else { t.long.to_f64() }
+        let far = v.late.abs() * v.step
+        let near_dull = v.dull
+        // the ear that is turned away hears less of the top
+        let away = std.f32.min(1.0, v.dull * (1.0 - 0.45 * std.f32.min(1.0, v.late.abs() / (0.00062 * m.rate))))
+        let left_far = v.late > 0.0
+        for i in begin..n {
+            let p = v.place
+            if p >= long - 2.0 {
+                if !loops {
+                    if p - far.to_f64() >= long - 2.0 {
+                        live = false
+                        break
+                    }
+                } else { p -= long - 2.0 }
+                if loops { v.place = p }
+            }
+            let a = m.read(t, p, loops)
+            let b = m.read(t, p - far.to_f64(), loops)
+            let l = if left_far { b } else { a }
+            let r = if left_far { a } else { b }
+            let dl = if left_far { away } else { near_dull }
+            let dr = if left_far { near_dull } else { away }
+            v.one[0] += (l - v.one[0]) * dl
+            v.two[0] += (v.one[0] - v.two[0]) * dl
+            v.one[1] += (r - v.one[1]) * dr
+            v.two[1] += (v.one[1] - v.two[1]) * dr
+            v.left += (v.to_left - v.left) * v.glide
+            v.right += (v.to_right - v.right) * v.glide
+            let x = v.two[0] * v.left
+            let y = v.two[1] * v.right
+            if loops {
+                stand[i] += x
+                stand[n + i] += y
+            } else {
+                once[i] += x
+                once[n + i] += y
+            }
+            send[i] += (x + y) * v.echo
+            v.place += v.step.to_f64()
+        }
+        // a standing sound that has faded away is let go
+        if loops && v.to_left + v.to_right <= 0.0 && v.left + v.right < 0.0002 { live = false }
+        if live {
+            m.voices[kept] = v
+            kept += 1
+        }
+    }
+    m.voices.truncate(kept)
+    let left: u64 = 0
+    for k in 0..m.hushes.len() {
+        let h = m.hushes[k]
+        h.wait -= n.to_f32()
+        if h.wait <= 0.0 { m.held[if h.bass { 1 } else { 0 }] = h } else {
+            m.hushes[left] = h
+            left += 1
+        }
+    }
+    m.hushes.truncate(left)
+    let rate: [f32; 2] = [0.0; 2]
+    let goal: [f32; 2] = [1.0; 2]
+    for k in 0u64..2 {
+        let on = m.held[k].hold > 0.0
+        goal[k] = if on { m.held[k].to } else { 1.0 }
+        rate[k] = 1.0 - std.f32.exp(-1.0 / (m.rate * std.f32.max(0.002, if on { m.held[k].down } else { m.held[k].back }) * 0.4))
+        m.held[k].hold -= n.to_f32()
+    }
+    let bass = m.dull(130.0)
+    let calm = m.dull(1500.0)
+    let fall = std.f32.exp(-1.0 / (0.16 * m.rate))
+    for i in 0..n {
+        m.bed[0] += (goal[0] - m.bed[0]) * rate[0]
+        m.bed[1] += (goal[1] - m.bed[1]) * rate[1]
+        // six walls hand each echo on to the next, duller each time
+        let start: u64 = 0
+        let wet: [f32; 2] = [0.0; 2]
+        let got: [f32; 6] = [0.0; 6]
+        let sum: f32 = 0.0
+        for k in 0..LINES {
+            let s = m.ring[start + m.heads[k]]
+            m.tame[k] += (s - m.tame[k]) * calm
+            got[k] = m.tame[k]
+            sum += got[k]
+            wet[k % 2] += got[k]
+            start += m.lines[k]
+        }
+        start = 0
+        for k in 0..LINES {
+            m.ring[start + m.heads[k]] = send[i] * 0.5 + (got[k] - sum * 0.3333) * 0.62
+            m.heads[k] = if m.heads[k] + 1 == m.lines[k] { 0 } else { m.heads[k] + 1 }
+            start += m.lines[k]
+        }
+        let x = [stand[i] * m.bed[0] + once[i] + wet[0] + wet[1] * 0.3, stand[n + i] * m.bed[0] + once[n + i] + wet[1] + wet[0] * 0.3]
+        for k in 0u64..2 {
+            m.low[k] += (x[k] - m.low[k]) * bass
+            x[k] -= m.low[k] * (1.0 - m.bed[1])
+        }
+        // never louder than full: it looks a few thousandths ahead and gives way before the blow, not after
+        m.peak = std.f32.max(std.f32.max(x[0].abs(), x[1].abs()), m.peak * fall)
+        let to = if m.peak > 0.92 { 0.92 / m.peak } else { 1.0 }
+        m.ease += (to - m.ease) * (if to < m.ease { 0.035 } else { 0.0015 })
+        let j = m.spot * 2
+        out[i] = std.f32.clamp(m.ahead[j] * m.ease, -1.0, 1.0)
+        out[n + i] = std.f32.clamp(m.ahead[j + 1] * m.ease, -1.0, 1.0)
+        m.ahead[j] = x[0]
+        m.ahead[j + 1] = x[1]
+        m.spot = (m.spot + 1) % PEEK
+    }
+}
+priv fn Mixer.read(m: Mixer, t: Take, place: f64, loops: bool) -> f32 {
+    let p = place
+    if p < 0.0 { if loops { p += t.long.to_f64() - 2.0 } else { return 0.0 } }
+    let i = p.to_u64()
+    if i + 1 >= t.long { return 0.0 }
+    let f = (p - i.to_f64()).to_f32()
+    let a = m.samples[t.at + i]
+    a + (m.samples[t.at + i + 1] - a) * f
+}
+
+/// Where the listener is. rows: what to hand to Mixer.tell since you last cleared it.
+pub struct Ear { at: V3, right: V3, rows: Vec<f32> }
+pub fn Ear.new() -> Ear { Ear { at: v3(0.0, 0.0, 0.0), right: v3(1.0, 0.0, 0.0), rows: [] } }
+pub fn Ear.follow(mut e: Ear, eye: V3, ahead: V3) {
+    e.at = eye
+    e.right = v3(0.0, 1.0, 0.0).cross(ahead).unit()
+}
+/// Gain, side and cut of a sound of that size at a place. size: metres within which it is as loud as it was made. clear: 1 for air on a still day, less through smoke.
+pub fn Ear.hears(e: Ear, from: V3, size: f32, clear: f32) -> (f32, f32, f32, f32) {
+    let d = from.sub(e.at)
+    let far = d.size()
+    let side = if far < 0.01 { 0.0 } else { d.dot(e.right) / (far + size * 0.25 + 1.0) }
+    // twice as far, half as loud; and the air takes the top first
+    (size / (size + far), side, 19000.0 * clear / (1.0 + far / 130.0), far)
+}
+/// A sound from a place in the world. ago: seconds since it was made (less than 0: not yet). Returns how loud it will arrive.
+pub fn Ear.say(mut e: Ear, take: u64, from: V3, gain: f32, size: f32, speed: f32, ago: f32, echo: f32) -> f32 {
+    let (near, side, cut, far) = e.hears(from, size, 1.0)
+    let loud = gain * near
+    if loud > 0.0008 { e.row([0.0, take.to_f32(), std.f32.max(0.0, far / 343.0 - ago), loud, side, cut, speed, 0.0, echo, 0.0]) }
+    loud
+}
+pub fn Ear.row(mut e: Ear, r: [f32; 10]) { for v in r { e.rows.push(v) } }
+/// A standing sound at a place: call it as often as things move.
+pub fn Ear.stand(mut e: Ear, channel: u32, take: u64, from: V3, gain: f32, size: f32, speed: f32, echo: f32) {
+    let (near, side, cut, _) = e.hears(from, size, 1.0)
+    e.row([1.0, channel.to_f32(), take.to_f32(), gain * near, side, cut, speed, 0.25, echo, 0.0])
+}
+/// Pushes the standing sounds (bass: only the low notes, of everything) down to a share of themselves, after `wait` seconds, for `hold` seconds.
+pub fn Ear.hush(mut e: Ear, bass: bool, wait: f32, to: f32, down: f32, hold: f32, back: f32) { e.row([2.0, if bass { 1.0 } else { 0.0 }, wait, to, down, hold, back, 0.0, 0.0, 0.0]) }

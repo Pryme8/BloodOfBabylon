@@ -1,0 +1,29 @@
+namespace bob
+
+test "a block falls as fast as things fall, and ends flat on a side" {
+    for k in 0u64..12 {
+        let f = k.to_f32()
+        let b = Block.new(v3(0.0, 12.0, 0.0), about(v3(1.0, 0.3 * f, 0.7).unit(), 0.4 + 0.5 * f), v3(1.0, 0.4, 2.2), v3(3.0, 2.0, 0.5 * f), v3(1.0, 0.2 * f, -0.6))
+        let landed: f32 = 0.0
+        let t: f32 = 0.0
+        while !b.rests && t < 20.0 {
+            b.step(1.0 / 60.0, 0.15, 0.6)
+            t += 1.0 / 60.0
+            if landed == 0.0 && b.knock > 0.0 { landed = t }
+        }
+        assert b.rests && t < 9.0
+        // twelve metres up at two a second: between one second and two
+        assert landed > 1.2 && landed < 1.9 && b.knock > 8.0
+        // on the ground, neither in it nor above it, with one side down
+        assert b.lowest().abs() < 0.12
+        let low: u64 = 0
+        for i in 0u32..8 { if b.at.y + b.corner(i).y < 0.2 { low += 1 } }
+        assert low == 4
+    }
+}
+
+test "a block at rest costs nothing and stays" {
+    let b = Block.new(v3(0.0, 0.5, 0.0), NO_TURN, v3(1.0, 0.5, 1.0), v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0))
+    for _ in 0u64..120 { b.step(1.0 / 60.0, 0.15, 0.6) }
+    assert b.rests && b.at.x.abs() < 0.01 && (b.at.y - 0.5).abs() < 0.05
+}

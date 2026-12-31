@@ -197,6 +197,28 @@ A wall is drawn whole, as ever, until something hurts it. Then it is swapped for
 
 See `?battle=walls`.
 
+
+## Loose heavy things
+
+`Block` (`bob/tumble.blood`) is a box that flies, strikes the ground corner first, rolls and comes to rest on a side; at rest it costs nothing. `block.step(dt, spring, grip)`, then draw anything with `block.at` and `block.turn`; `block.knock` says how hard it struck, for dust and noise. Blocks do not feel each other, and the ground is flat at y = 0. `Gltf.apart` reads a file of separate pieces, each a bone of its own, so a whole wreck's worth of them is one figure.
+
+## Sound
+
+`Mixer` (`bob/sound.blood`) mixes in Blood, on the browser's sound thread, in a second copy of your program: a slow picture never makes the sound stutter. `Ear` turns places into sound.
+
+```
+ear.follow(s.camera.eye, s.camera.ahead)
+let _ = ear.say(thunder, place, 1.0, 60.0, 1.0, 0.0, 0.1)   // which, where, how loud, within how many metres at full, speed, seconds ago, echo
+ear.stand(1, engine, place, 0.4, 20.0, 1.0, 0.0)            // one that goes on; call it as things move
+ear.hush(false, 0.0, 0.3, 0.1, 2.0, 3.0)                    // what stands bows down for two seconds
+```
+
+- **Distance** is time as well as loudness: 343 metres a second, softer, and the high notes go first. Each ear gets it at its own moment.
+- **96 at once.** When more are asked for, the softest gives way. It looks four thousandths of a second ahead, so the sum never goes past full.
+- **`web/sound.js`** loads recordings, or lets the program make its own, and hands the rows over: `ears = await listen(wasm, app, list)`, then `ears.tell(rows)` each frame. Call it from a click, or the browser stays silent.
+
+**Cost:** about 0.15 ms for each 2.7 ms of sound with a full mix, on its own thread, on our one test machine. **Limits:** walls do not block sound, there is one echo for the whole world, and moving things do not change pitch by themselves. No demo of its own yet.
+
 ## Levels of detail
 A kind is a list of shapes, finest first, each with how far it strays from the finest in metres. You put copies down once; every frame each copy uses the
 coarsest shape whose error looks smaller than a pixel from where the camera is. A copy that changes is drawn in both shapes for a third of a second, and

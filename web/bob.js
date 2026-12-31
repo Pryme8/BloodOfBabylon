@@ -8,7 +8,7 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   const want = ['timestamp-query', 'texture-compression-bc', 'rg11b10ufloat-renderable'].filter(f => adapter.features.has(f));
   const dev = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
   dev.addEventListener('uncapturederror', e => { console.error('GPU: ' + e.error.message); (window.gpuErrors ??= []).push(e.error.message); });
-  const load = u => fetch(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }), join = all => { const long = all.map(b => b.byteLength + 3 & ~3), o = new Uint8Array(4 + 8 * all.length + long.reduce((a, n) => a + n, 0)), v = new DataView(o.buffer); let at = 4 + 8 * all.length; v.setUint32(0, all.length, true); all.forEach((b, i) => { v.setUint32(4 + 8 * i, at, true); v.setUint32(8 + 8 * i, b.byteLength, true); o.set(new Uint8Array(b), at); at += long[i]; }); return o.buffer; };
+  const load = u => patient(base + u).then(r => { if (!r.ok) throw Error(u + ' ' + r.status); return r.arrayBuffer(); }), join = all => { const long = all.map(b => b.byteLength + 3 & ~3), o = new Uint8Array(4 + 8 * all.length + long.reduce((a, n) => a + n, 0)), v = new DataView(o.buffer); let at = 4 + 8 * all.length; v.setUint32(0, all.length, true); all.forEach((b, i) => { v.setUint32(4 + 8 * i, at, true); v.setUint32(8 + 8 * i, b.byteLength, true); o.set(new Uint8Array(b), at); at += long[i]; }); return o.buffer; };
   const loads = wanted.map(u => Array.isArray(u) ? Promise.all(u.map(load)).then(join) : load(u));
   const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {}), x = instance.exports, room = n => { const p = x.blood_alloc(n, 16) >>> 0; if (!p) throw Error('out of memory'); return p; };
   x.__wasm_call_ctors?.();
@@ -80,8 +80,10 @@ export async function play(canvas, wasmUrl, app, args, { data = 4e6, base = '', 
   };
   resize(); return { frame, stats, dev, x, h, memory: () => x.memory.buffer.byteLength };
 }
+/// fetch, but a small server that is asked for a hundred files at once turns some away: ask again.
+export async function patient(url) { for (let k = 0; ; k++) try { return await fetch(url); } catch (e) { if (k > 5) throw e; await new Promise(r => setTimeout(r, 150 * 2 ** k)); } }
 async function loadFile(dev, url, format, size, layers, mips, at) {
-  const all = new Uint8Array(await (loadFile[url] ??= fetch(url).then(r => { if (!r.ok) throw Error(url + ' ' + r.status); return r.arrayBuffer(); })));
+  const all = new Uint8Array(await (loadFile[url] ??= patient(url).then(r => { if (!r.ok) throw Error(url + ' ' + r.status); return r.arrayBuffer(); })));
   const t = dev.createTexture({ size: [size, size, layers], mipLevelCount: mips, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   for (let m = 0; m < mips; m++) { const w = size >> m, row = w * 4; dev.queue.writeTexture({ texture: t, mipLevel: m }, all, { offset: at, bytesPerRow: row, rowsPerImage: w / 4 }, [w, w, layers]); at += row * (w / 4) * layers; }
   return t.createView({ dimension: '2d-array' });

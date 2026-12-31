@@ -62,3 +62,13 @@ test "a move that loops stays in place and tells its speed, one that does not tr
     s.act_since(k, 0, once, -5.0, 1.0, 0.0)
     assert close_to(s.point_on(k, 0, high, v3(0.0, 2.0, 0.0)), v3(0.0, 1.0, -3.0))
 }
+
+test "read apart, a loose mesh is a bone of its own, with its own box" {
+    let g = Gltf.apart(small(), true)?
+    let loose = g.bone("loose") ?? 99
+    let high = g.bone("high") ?? 99
+    assert loose < 99 && g.bones[loose].parent == high
+    assert g.ties([corner_at(v3(0.0, 1.5, 0.0))])[0].bones == loose.to_u32()
+    let b = g.box("loose") ?? [v3(9.0, 9.0, 9.0); 2]
+    assert close_to(b[0], v3(0.0, 1.5, 0.0)) && close_to(b[1], v3(0.5, 1.5, 0.5))
+}
