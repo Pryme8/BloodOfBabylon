@@ -24,7 +24,8 @@ pub struct Program {
     pub made: std::collections::HashMap<String, Vec<u8>>,
     trap: Option<unsafe extern "C" fn() -> i32>,
     pub cmd: Vec<u32>,
-    pub data: Vec<f32>,
+    /// how many numbers a frame may send
+    pub room: usize,
 }
 
 /// What a program is begun with: the bytes of a file, or a number.
@@ -54,7 +55,7 @@ impl Program {
                 point: may!(format!("{app}_input")).and_then(|_: *const c_void| may!(format!("{app}_point"))), touch: may!(format!("{app}_touch")), key: may!(format!("{app}_key")), heard: may!(format!("{app}_heard")),
                 sound: match (may!(format!("{app}_sound_new")), may!(format!("{app}_sound_tell")), may!(format!("{app}_sound_render"))) { (Some(new), Some(tell), Some(render)) => Some(crate::sound::Calls { new, tell, render, add: may!(format!("{app}_sound_add")), make: may!(format!("{app}_sound_make")) }), _ => None },
                 made: Default::default(),
-                cmd: vec![0; 65536], data: vec![0.0; room], _library: std::mem::ManuallyDrop::new(library),
+                cmd: vec![0; 65536], room, _library: std::mem::ManuallyDrop::new(library),
             };
             p.check("the beginning")?;
             Ok(p)
@@ -74,8 +75,8 @@ impl Program {
     }
     pub fn step(&self, t: f32) { unsafe { (self.move_)(self.h, t) } }
     /// One list of commands; how many words it has.
-    pub fn list(&mut self, t: f32, wide: f32) -> Result<usize, String> {
-        let n = unsafe { (self.frame)(self.h, t, wide, self.cmd.as_mut_ptr(), self.cmd.len(), self.data.as_mut_ptr(), self.data.len()) } as usize;
+    pub fn list(&mut self, t: f32, wide: f32, data: &mut [f32]) -> Result<usize, String> {
+        let n = unsafe { (self.frame)(self.h, t, wide, self.cmd.as_mut_ptr(), self.cmd.len(), data.as_mut_ptr(), data.len()) } as usize;
         if n == 0 { self.check("a frame")?; }
         Ok(n)
     }

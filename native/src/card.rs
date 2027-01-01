@@ -27,11 +27,29 @@ pub struct Card {
     size: (u32, u32),
     timing: Option<Timing>,
     pub times: [f64; 12],
+    /// milliseconds in all: writing buffers, recording, closing the list, handing it over, looking after what is done
+    pub parts: [f64; 5],
+    hands: rayon::ThreadPool,
+    /// what the game writes its numbers in, and which it wrote in last
+    pages: Vec<Read>,
+    /// when each page was last handed over
+    gone: Vec<Option<SubmissionIndex>>,
+    turn: Vec<u64>,
+    frames: u64,
+    /// milliseconds the last frame waited for the card
+    pub waited: f64,
+    page: usize,
+    /// numbers a list may have: every buffer filled once, and some to spare
+    most: usize,
 }
 enum Pipe { Draw(RenderPipeline), Work(ComputePipeline) }
 struct Set { screens: Vec<Texture>, views: Vec<TextureView>, groups: Vec<Option<BindGroup>>, levels: std::collections::HashMap<(u32, u32, u32), TextureView> }
 struct Timing { set: QuerySet, buf: Buffer, reads: Vec<Read>, period: f64 }
+/// state: 0 lies idle, 1 the card has it, 2 it is ours to read or to write in
 struct Read { buf: Buffer, state: std::sync::Arc<std::sync::atomic::AtomicU8> }
+/// Memory the card copies out of by itself. Numbers are written in it once and for all: handed to wgpu they would be copied once more, into a buffer made for that.
+pub struct Page<'a>(BufferViewMut<'a>);
+impl Page<'_> { pub fn numbers(&mut self) -> &mut [f32] { let b = &mut self.0[..]; unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr() as *mut f32, b.len() / 4) } } }
 
 /// The scene's text, read once.
 struct Shape {
@@ -115,6 +133,7 @@ impl Card {
             let usage = q[1].as_str().unwrap_or("").split('+').fold(BufferUsages::COPY_DST, |u, n| u | match n { "uniform" => BufferUsages::UNIFORM, "storage" => BufferUsages::STORAGE, "vertex" => BufferUsages::VERTEX, "index" => BufferUsages::INDEX, "indirect" => BufferUsages::INDIRECT, o => panic!("no use called {o}") });
             dev.create_buffer(&BufferDescriptor { label: None, size: (num(&q[0]) as u64).max(4).next_multiple_of(4), usage, mapped_at_creation: false })
         }).collect();
+        let most = list(&s.text["buffers"]).iter().map(|q| num(&q[0]) as usize / 4).sum::<usize>() * 5 / 4 + (1 << 20);
         let nothing = dev.create_buffer(&BufferDescriptor { label: None, size: 16, usage: BufferUsages::VERTEX, mapped_at_creation: false });
         let files = files::load_all(&dev, &queue, list(&s.text["files"]), base, &p.made)?;
         let around = match &s.text["around"] {
@@ -159,9 +178,28 @@ impl Card {
         let timing = have.contains(Features::TIMESTAMP_QUERY).then(|| Timing {
             set: dev.create_query_set(&QuerySetDescriptor { label: None, ty: QueryType::Timestamp, count: 24 }), buf: dev.create_buffer(&BufferDescriptor { label: None, size: 24 * 256, usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC, mapped_at_creation: false }), reads: vec![], period: queue.get_timestamp_period() as f64,
         });
-        Ok(Card { dev, queue, s, buffers, files, around, format, lost, sides: Default::default(), fitted: None, volumes, volume_views, samplers, pipes, empty, nothing, set: None, size: (0, 0), timing, times: [0.0; 12] })
+        Ok(Card { dev, queue, s, buffers, files, around, format, lost, sides: Default::default(), fitted: None, volumes, volume_views, samplers, pipes, empty, nothing, set: None, size: (0, 0), timing, times: [0.0; 12], parts: [0.0; 5], hands: rayon::ThreadPoolBuilder::new().num_threads(HANDS - 1).build().map_err(|e| e.to_string())?, pages: vec![], gone: vec![], turn: vec![], frames: 0, waited: 0.0, page: 0, most })
     }
 
+    /// Room for the numbers of one list, which is played next. None if the card is gone.
+    pub fn page(&mut self, room: usize) -> Option<Page<'_>> {
+        use std::sync::atomic::Ordering::Acquire;
+        let _ = self.dev.poll(Maintain::Poll);
+        if self.lost.load(Acquire) { return None; }
+        let free = |q: &Vec<Read>| q.iter().position(|r| r.state.load(Acquire) == 2);
+        let mut k = free(&self.pages);
+        // as many as the card falls behind, and then it is waited for
+        if k.is_none() && self.pages.len() >= 6 {
+            // for the oldest alone: waiting for all would leave the card with nothing to do
+            let old = (0..self.pages.len()).min_by_key(|&i| self.turn[i]).unwrap();
+            let z = std::time::Instant::now();
+            if let Some(q) = self.gone[old].take() { let _ = self.dev.poll(Maintain::WaitForSubmissionIndex(q)); }
+            self.waited += z.elapsed().as_secs_f64() * 1e3;
+            k = free(&self.pages);
+        }
+        self.page = k.unwrap_or_else(|| { self.pages.push(Read { buf: self.dev.create_buffer(&BufferDescriptor { label: None, size: room.min(self.most) as u64 * 4, usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC, mapped_at_creation: true }), state: std::sync::Arc::new(2.into()) }); self.gone.push(None); self.turn.push(0); self.pages.len() - 1 });
+        Some(Page(self.pages[self.page].buf.slice(..).get_mapped_range_mut()))
+    }
     /// The pictures a frame of this size is drawn by way of. What does not follow the size stays, and what was drawn into it.
     pub fn fit(&mut self, w: u32, h: u32) {
         if self.size == (w, h) { return; }
@@ -209,7 +247,7 @@ impl Card {
     /// Films go on: what there is new of them goes to the card.
     pub fn films(&self) { for (f, t) in &self.files.films { if let Some(b) = f.take() { crate::around::write(&self.queue, t, 0, &b, f.size.0 * 4, f.size.0, f.size.1); } } }
     /// One list of commands for a picture from another camera. It has pictures of its own, as large as itself; the shadows and the picture of the frame before are those of the main camera.
-    pub fn aside(&mut self, view: u32, c: &[u32], data: &[f32]) {
+    pub fn aside(&mut self, view: u32, c: &[u32]) {
         let Some(name) = self.s.text["views"][view as usize].as_str().map(str::to_string) else { return };
         let Some(to) = self.files.live.get(&name).cloned() else { return };
         let (mut set, t) = self.sides.remove(&name).unwrap_or_else(|| {
@@ -219,7 +257,7 @@ impl Card {
             (set, t)
         });
         let from = t.create_view(&Default::default());
-        self.run(&mut set, c, data, &from, false);
+        self.run(&mut set, c, &from, false);
         self.sides.insert(name, (set, t));
         // colours are for the eye in both
         let (dev, format) = (&self.dev, TextureFormat::Rgba8Unorm);
@@ -230,28 +268,113 @@ impl Card {
     }
 
     /// Plays one list of commands into a picture.
-    pub fn play(&mut self, c: &[u32], data: &[f32], target: &TextureView) {
+    pub fn play(&mut self, c: &[u32], target: &TextureView) {
         let mut set = self.set.take().expect("fit() comes first");
-        self.run(&mut set, c, data, target, true);
+        self.run(&mut set, c, target, true);
         self.set = Some(set);
     }
-    fn run(&mut self, set: &mut Set, c: &[u32], data: &[f32], target: &TextureView, main: bool) {
-        // views the list asks for, made once
-        let mut i = 0;
+    fn run(&mut self, set: &mut Set, c: &[u32], target: &TextureView, main: bool) {
+        let begun = std::time::Instant::now();
+        // what is sent goes before all the rest whatever its place in the list; views the list asks for are made once; where each pass ends, and about how long it takes to write down
+        let (mut i, mut sends, mut ends, mut all, mut cost) = (0, vec![], vec![], 0, 0);
         while i < c.len() {
             let op = c[i];
+            let a = &c[i + 1..];
             let mut want = |t: u32, layer: u32, mip: u32| { set.levels.entry((t, layer, mip)).or_insert_with(|| level(&set.screens[t as usize], layer, mip)); };
-            match op { 14 => want(0, c[i + 1], 0), 17 => want(c[i + 1], c[i + 2], 0), 16 => for k in 0..c[i + 3] as usize { let q = &c[i + 4 + k * 4..]; want(q[0], q[1], q[2]); }, _ => {} }
-            i += 1 + long(op, &c[i + 1..]);
+            match op {
+                1 => { sends.push([a[0], a[1], a[2], a[3]]); cost += 1 }
+                14 => want(0, a[0], 0), 17 => want(a[0], a[1], 0), 16 => for k in 0..a[2] as usize { let q = &a[3 + k * 4..]; want(q[0], q[1], q[2]); },
+                _ => {}
+            }
+            cost += match op { 7 => 5, 3 | 5 | 6 | 9 | 11 | 15 | 18 => 1, _ => 0 };
+            i += 1 + long(op, a);
+            if op == 7 { all += std::mem::take(&mut cost); ends.push((i, all)); }
         }
-        let (set, s) = (&*set, &self.s);
-        let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) };
+        if let Some(q) = ends.last_mut() { q.0 = c.len(); } else { ends.push((c.len(), 1)); all = 1; }
+        let pen = Pen { dev: &self.dev, queue: &self.queue, s: &self.s, buffers: &self.buffers, pipes: &self.pipes, empty: &self.empty, nothing: &self.nothing, volumes: &self.volumes, set: &*set, target, times: self.timing.as_ref().filter(|_| main).map(|t| &t.set) };
+        // passes know nothing of each other: runs of them about as long as each other are written down at the same time
+        let hands = if tells() { 1 } else { (all / WORTH).clamp(1, HANDS) };
+        let mut runs = vec![];
+        let (mut from, mut done) = (0, 0);
+        for (k, &(end, sum)) in ends.iter().enumerate() {
+            let left = hands - runs.len();
+            // it ends here if that is nearer to a fair share than after the next pass
+            let fair = done + (all - done) / left;
+            if k + 1 == ends.len() || left > 1 && (sum >= fair || ends[k + 1].1 - fair.min(ends[k + 1].1) > fair - sum) { runs.push(&c[from..end]); (from, done) = (end, sum); }
+        }
+        let mut wrote = 0.0;
+        let page = &self.pages[self.page];
+        let mut first = self.dev.create_command_encoder(&Default::default());
+        let mut send = || { let z = std::time::Instant::now(); for q in &sends { if q[3] > 0 { first.copy_buffer_to_buffer(&page.buf, q[2] as u64 * 4, &self.buffers[q[0] as usize], q[1] as u64, q[3] as u64 * 4); } } page.buf.unmap(); wrote = z.elapsed().as_secs_f64(); };
+        let mut lists: Vec<Option<(CommandEncoder, u32)>> = runs.iter().map(|_| None).collect();
+        if let ([one], [run]) = (&mut lists[..], &runs[..]) { send(); *one = Some(pen.record(run)); } else {
+            self.hands.in_place_scope(|scope| {
+                let mut each = lists.iter_mut().zip(&runs);
+                let mine = each.next();
+                for (to, run) in each { let pen = &pen; scope.spawn(move |_| *to = Some(pen.record(run))); }
+                send();
+                if let Some((to, run)) = mine { *to = Some(pen.record(run)); }
+            });
+        }
+        let recorded = begun.elapsed().as_secs_f64();
+        let taken = lists.iter().flatten().fold(0, |t, q| t | q.1);
+        let mut lists: Vec<CommandEncoder> = lists.into_iter().flatten().map(|q| q.0).collect();
+        let enc = lists.last_mut().unwrap();
+        let mut reading = None;
+        if let (Some(t), true) = (&mut self.timing, main) {
+            use std::sync::atomic::Ordering::*;
+            // the times of a frame a few back, if they have come
+            for r in &t.reads {
+                if r.state.load(Acquire) == 2 {
+                    { let m = r.buf.slice(..).get_mapped_range(); let q: Vec<u64> = m.chunks_exact(256).map(|b| u64::from_le_bytes(b[..8].try_into().unwrap())).collect(); for k in 0..12 { let ms = q[k * 2 + 1].wrapping_sub(q[k * 2]) as f64 * t.period / 1e6; self.times[k] = if ms < 1e4 { ms } else { 0.0 }; } self.times[7] = q[5].wrapping_sub(q[0]) as f64 * t.period / 1e6; }
+                    r.buf.unmap();
+                    r.state.store(0, Release);
+                }
+            }
+            let k = t.reads.iter().position(|r| r.state.load(Acquire) == 0).or_else(|| (t.reads.len() < 5).then(|| { t.reads.push(Read { buf: self.dev.create_buffer(&BufferDescriptor { label: None, size: 24 * 256, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false }), state: Default::default() }); t.reads.len() - 1 }));
+            if let Some(k) = k {
+                // a time nobody took would be waited for without end
+                for q in 0..24 { if taken >> q & 1 == 1 { enc.resolve_query_set(&t.set, q..q + 1, &t.buf, q as u64 * 256); } }
+                enc.copy_buffer_to_buffer(&t.buf, 0, &t.reads[k].buf, 0, 24 * 256);
+                t.reads[k].state.store(1, Release);
+                reading = Some(k);
+            }
+        }
+        let z = std::time::Instant::now();
+        let whole: Vec<CommandBuffer> = [first].into_iter().chain(lists).map(|q| q.finish()).collect();
+        let closed = z.elapsed().as_secs_f64();
+        let index = self.queue.submit(whole);
+        let handed = z.elapsed().as_secs_f64();
+        self.frames += 1;
+        (self.gone[self.page], self.turn[self.page]) = (Some(index), self.frames);
+        let state = page.state.clone();
+        state.store(1, std::sync::atomic::Ordering::Release);
+        page.buf.slice(..).map_async(MapMode::Write, move |r| state.store(if r.is_ok() { 2 } else { 0 }, std::sync::atomic::Ordering::Release));
+        if let (Some(k), Some(t)) = (reading, &self.timing) {
+            let state = t.reads[k].state.clone();
+            t.reads[k].buf.slice(..).map_async(MapMode::Read, move |r| state.store(if r.is_ok() { 2 } else { 0 }, std::sync::atomic::Ordering::Release));
+        }
+        let _ = self.dev.poll(Maintain::Poll);
+        for (k, v) in [wrote, recorded - wrote, closed, handed - closed, z.elapsed().as_secs_f64() - handed].into_iter().enumerate() { self.parts[k] += v * 1e3; }
+    }
+}
+
+/// So many passes at once at most, and how much there must be for each more: waking another thread takes as long as writing down a few draws.
+const NONE: u32 = u32::MAX;
+const HANDS: usize = 4;
+const WORTH: usize = 200;
+/// What writing down commands needs; many threads may have it at once.
+struct Pen<'a> { dev: &'a Device, queue: &'a Queue, s: &'a Shape, buffers: &'a [Buffer], pipes: &'a [Pipe], empty: &'a [Vec<u32>], nothing: &'a Buffer, volumes: &'a [Texture], set: &'a Set, target: &'a TextureView, times: Option<&'a QuerySet> }
+impl Pen<'_> {
+    /// Some of a frame's passes; also which times they take.
+    fn record(&self, c: &[u32]) -> (CommandEncoder, u32) {
+        let (set, s, target) = (self.set, self.s, self.target);
         let mut enc = self.dev.create_command_encoder(&Default::default());
         let clear = |view, resolve, store: bool| Some(RenderPassColorAttachment { view, resolve_target: resolve, ops: Operations { load: LoadOp::Clear(Color::BLACK), store: if store { StoreOp::Store } else { StoreOp::Discard } } });
         let mut draw: Option<RenderPass<'static>> = None;
         let mut work: Option<ComputePass<'static>> = None;
-        let (mut ordered, mut bound, mut last) = (false, 0u32, 0);
-        let time = self.timing.as_ref().filter(|_| main).map(|t| &t.set);
+        let mut last = 0;
+        let time = self.times;
         let taken = std::cell::Cell::new(0u32);
         let stamps = |a: Option<u32>, b: Option<u32>| { for q in [a, b].into_iter().flatten() { taken.set(taken.get() | 1 << q); } time.filter(|_| a.is_some() || b.is_some()).map(|query_set| RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: a, end_of_pass_write_index: b }) };
         let mut i = 0;
@@ -259,11 +382,10 @@ impl Card {
             let op = c[i];
             let a = &c[i + 1..];
             i += 1 + long(op, a);
-            macro_rules! pass { ($colors:expr, $depth:expr, $times:expr) => { { draw = Some(enc.begin_render_pass(&RenderPassDescriptor { label: None, color_attachments: $colors, depth_stencil_attachment: $depth, timestamp_writes: $times, occlusion_query_set: None }).forget_lifetime()); bound = 0; } } }
+            macro_rules! pass { ($colors:expr, $depth:expr, $times:expr) => { { draw = Some(enc.begin_render_pass(&RenderPassDescriptor { label: None, color_attachments: $colors, depth_stencil_attachment: $depth, timestamp_writes: $times, occlusion_query_set: None }).forget_lifetime()); } } }
             let depth = |view, load, store: bool| Some(RenderPassDepthStencilAttachment { view, depth_ops: Some(Operations { load, store: if store { StoreOp::Store } else { StoreOp::Discard } }), stencil_ops: None });
             match op {
-                19 => {}
-                1 => self.queue.write_buffer(&self.buffers[a[0] as usize], a[1] as u64, &bytes[a[2] as usize * 4..(a[2] + a[3]) as usize * 4]),
+                19 | 1 => {}
                 2 => {
                     let p = a[0];
                     let times = stamps(if p < 9 { Some(if p == 8 { 14 } else { p * 2 }) } else { None }, if p != 8 { Some(if p > 8 { 15 } else { p * 2 + 1 }) } else { None });
@@ -288,20 +410,17 @@ impl Card {
                     if s.corners { colors.push(on(&v[4], Some(&v[5]))); }
                     pass!(&colors, depth(&v[2], LoadOp::Load, true), None)
                 }
-                3 => { last = a[0]; match &self.pipes[a[0] as usize] {
-                    Pipe::Draw(p) => { let d = draw.as_mut().unwrap(); d.set_pipeline(p); for k in &self.empty[a[0] as usize] { if bound >> k & 1 == 0 { d.set_vertex_buffer(*k, self.nothing.slice(..)); } } }
-                    Pipe::Work(p) => work.as_mut().unwrap().set_pipeline(p),
-                } }
-                4 => { let g = set.groups[a[1] as usize].as_ref(); if let Some(d) = draw.as_mut() { d.set_bind_group(a[0], g, &[]) } else { work.as_mut().unwrap().set_bind_group(a[0], g, &[]) } }
-                5 => { bound |= 1 << a[0]; draw.as_mut().unwrap().set_vertex_buffer(a[0], self.buffers[a[1] as usize].slice(a[2] as u64..)) }
-                6 => { let d = draw.as_mut().unwrap(); if ordered { d.draw_indexed(0..a[0], 0, a[2]..a[2] + a[1]) } else { d.draw(0..a[0], a[2]..a[2] + a[1]) } }
-                8 => { draw.as_mut().unwrap().set_index_buffer(self.buffers[a[0] as usize].slice(..), IndexFormat::Uint32); ordered = true }
-                9 => draw.as_mut().unwrap().draw(0..a[0], 0..1),
-                18 => draw.as_mut().unwrap().draw(0..a[0], a[2]..a[2] + a[1]),
-                15 => draw.as_mut().unwrap().draw_indirect(&self.buffers[a[0] as usize], a[1] as u64),
+                3 if work.is_some() => { last = a[0]; if let Pipe::Work(p) = &self.pipes[a[0] as usize] { work.as_mut().unwrap().set_pipeline(p) } }
+                4 if work.is_some() => work.as_mut().unwrap().set_bind_group(a[0], set.groups[a[1] as usize].as_ref(), &[]),
+                // all there is in a pass, up to its end
+                3 | 4 | 5 | 6 | 8 | 9 | 15 | 18 => {
+                    let from = i - 1 - long(op, a);
+                    while c[i] != 7 { if c[i] == 3 { last = c[i + 1]; } i += 1 + long(c[i], &c[i + 1..]); }
+                    self.draws(draw.as_mut().unwrap(), &c[from..i]);
+                }
                 10 => {
                     let p = a[0];
-                    if main && p != 7 { taken.set(taken.get() | 1 << (p * 2) | if p < 7 { 2 << (p * 2) } else { 0 }); }
+                    if self.times.is_some() && p != 7 { taken.set(taken.get() | 1 << (p * 2) | if p < 7 { 2 << (p * 2) } else { 0 }); }
                     let times = time.filter(|_| p != 7).map(|query_set| ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: Some(p * 2), end_of_pass_write_index: (p < 7).then_some(p * 2 + 1) });
                     work = Some(enc.begin_compute_pass(&ComputePassDescriptor { label: None, timestamp_writes: times }).forget_lifetime());
                 }
@@ -315,7 +434,7 @@ impl Card {
                     pass!(&colors, None, stamps(a[0].checked_sub(1), a[1].checked_sub(1)))
                 }
                 7 => {
-                    draw = None; work = None; ordered = false;
+                    draw = None; work = None;
                     if tells() {
                         eprint!("pass before word {i}, last program {last}: ");
                         self.queue.submit([std::mem::replace(&mut enc, self.dev.create_command_encoder(&Default::default())).finish()]);
@@ -328,33 +447,28 @@ impl Card {
             }
         }
         drop((draw, work));
-        let taken = taken.get();
-        let mut reading = None;
-        if let (Some(t), true) = (&mut self.timing, main) {
-            use std::sync::atomic::Ordering::*;
-            // the times of a frame a few back, if they have come
-            for r in &t.reads {
-                if r.state.load(Acquire) == 2 {
-                    { let m = r.buf.slice(..).get_mapped_range(); let q: Vec<u64> = m.chunks_exact(256).map(|b| u64::from_le_bytes(b[..8].try_into().unwrap())).collect(); for k in 0..12 { let ms = q[k * 2 + 1].wrapping_sub(q[k * 2]) as f64 * t.period / 1e6; self.times[k] = if ms < 1e4 { ms } else { 0.0 }; } self.times[7] = q[5].wrapping_sub(q[0]) as f64 * t.period / 1e6; }
-                    r.buf.unmap();
-                    r.state.store(0, Release);
-                }
-            }
-            let k = t.reads.iter().position(|r| r.state.load(Acquire) == 0).or_else(|| (t.reads.len() < 5).then(|| { t.reads.push(Read { buf: self.dev.create_buffer(&BufferDescriptor { label: None, size: 24 * 256, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false }), state: Default::default() }); t.reads.len() - 1 }));
-            if let Some(k) = k {
-                // a time nobody took would be waited for without end
-                for q in 0..24 { if taken >> q & 1 == 1 { enc.resolve_query_set(&t.set, q..q + 1, &t.buf, q as u64 * 256); } }
-                enc.copy_buffer_to_buffer(&t.buf, 0, &t.reads[k].buf, 0, 24 * 256);
-                t.reads[k].state.store(1, Release);
-                reading = Some(k);
+        (enc, taken.get())
+    }
+    /// What one pass draws. wgpu looks at everything that is set, whether or not it was so before: what was is left out.
+    fn draws(&self, d: &mut RenderPass<'static>, c: &[u32]) {
+        let (mut i, mut ordered, mut bound) = (0, NONE, 0u32);
+        let (mut groups, mut streams) = ([NONE; 4], [[NONE; 2]; 8]);
+        while i < c.len() {
+            let op = c[i];
+            let a = &c[i + 1..];
+            i += 1 + long(op, a);
+            match op {
+                3 => if let Pipe::Draw(p) = &self.pipes[a[0] as usize] { d.set_pipeline(p); for k in &self.empty[a[0] as usize] { if bound >> k & 1 == 0 { bound |= 1 << k; d.set_vertex_buffer(*k, self.nothing.slice(..)); } } },
+                4 => if std::mem::replace(&mut groups[a[0] as usize], a[1]) != a[1] { d.set_bind_group(a[0], self.set.groups[a[1] as usize].as_ref(), &[]) },
+                5 => if std::mem::replace(&mut streams[a[0] as usize], [a[1], a[2]]) != [a[1], a[2]] { bound |= 1 << a[0]; d.set_vertex_buffer(a[0], self.buffers[a[1] as usize].slice(a[2] as u64..)) },
+                6 => if ordered != NONE { d.draw_indexed(0..a[0], 0, a[2]..a[2] + a[1]) } else { d.draw(0..a[0], a[2]..a[2] + a[1]) },
+                8 => if std::mem::replace(&mut ordered, a[0]) != a[0] { d.set_index_buffer(self.buffers[a[0] as usize].slice(..), IndexFormat::Uint32) },
+                9 => d.draw(0..a[0], 0..1),
+                18 => d.draw(0..a[0], a[2]..a[2] + a[1]),
+                15 => d.draw_indirect(&self.buffers[a[0] as usize], a[1] as u64),
+                o => panic!("command {o} in the middle of a pass"),
             }
         }
-        self.queue.submit([enc.finish()]);
-        if let (Some(k), Some(t)) = (reading, &self.timing) {
-            let state = t.reads[k].state.clone();
-            t.reads[k].buf.slice(..).map_async(MapMode::Read, move |r| state.store(if r.is_ok() { 2 } else { 0 }, std::sync::atomic::Ordering::Release));
-        }
-        let _ = self.dev.poll(Maintain::Poll);
     }
 }
 

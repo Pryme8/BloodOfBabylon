@@ -41,10 +41,10 @@ fn adapter(i: &Instance, s: Option<&Surface>) -> Result<Adapter, String> {
 fn frame(p: &mut Program, c: &mut Card, t: f32, wide: f32) -> Result<Option<usize>, String> {
     c.films();
     loop {
-        let n = p.list(t, wide)?;
+        let n = { let mut to = c.page(p.room).ok_or("the graphics card is gone")?; p.list(t, wide, to.numbers())? };
         match p.cmd[0] {
             // pictures from other cameras come first, each a whole list of its own
-            19 => c.aside(p.cmd[1], &p.cmd[..n], &p.data),
+            19 => c.aside(p.cmd[1], &p.cmd[..n]),
             21 => return if p.again() { Ok(None) } else { Err("the game wants everything anew but has no `again`".into()) },
             _ => return Ok(Some(n)),
         }
@@ -71,17 +71,19 @@ fn unseen(p: &mut Program, w: &Wish) -> Result<(), String> {
     let mut t = picture(&c);
     let mut view = t.create_view(&Default::default());
     let (warm, n) = (60, w.bench.max(60));
-    let (mut blood, mut play, mut gpu, mut from) = (vec![], vec![], vec![], Instant::now());
+    let (mut game, mut blood, mut play, mut gpu, mut from) = (vec![], vec![], vec![], vec![], Instant::now());
     for i in 0..warm + n {
-        if i == warm { let _ = c.dev.poll(Maintain::Wait); from = Instant::now(); }
+        if i == warm { let _ = c.dev.poll(Maintain::Wait); from = Instant::now(); c.parts = [0.0; 5]; }
         let time = w.time + (i as f32 - (warm + n) as f32) / 60.0;
+        c.waited = 0.0;
         let z = Instant::now();
         p.step(time);
+        let moved = z.elapsed().as_secs_f64() * 1e3;
         if i == warm / 2 { called(p, &c); }
         let Some(long) = frame(p, &mut c, time, wide as f32 / high as f32)? else { c = Card::new(&a, p, &w.base, format)?; c.fit(wide, high); p.resized(wide, high); t = picture(&c); view = t.create_view(&Default::default()); continue };
         let y = Instant::now();
-        c.play(&p.cmd[..long], &p.data, &view);
-        if i >= warm { blood.push((y - z).as_secs_f64() * 1e3); play.push(y.elapsed().as_secs_f64() * 1e3); gpu.push(c.times[7]); }
+        c.play(&p.cmd[..long], &view);
+        if i >= warm { game.push(moved); blood.push((y - z).as_secs_f64() * 1e3 - c.waited); play.push(y.elapsed().as_secs_f64() * 1e3); gpu.push(c.times[7]); }
     }
     let _ = c.dev.poll(Maintain::Wait);
     let wall = from.elapsed().as_secs_f64() * 1e3 / n as f64;
@@ -89,7 +91,9 @@ fn unseen(p: &mut Program, w: &Wish) -> Result<(), String> {
     gpu.retain(|v| *v > 0.0);
     if blood.is_empty() { return Ok(()); }
     if gpu.is_empty() { gpu.push(0.0); }
-    println!("{} on {:?}: ready in {:.0} ms; a frame {:.3} ms, blood {:.3}, play {:.3}, card {:.3}", a.get_info().name, a.get_info().backend, ready.as_secs_f64() * 1e3, wall, mid(&mut blood), mid(&mut play), mid(&mut gpu));
+    println!("{} on {:?}: ready in {:.0} ms; a frame {:.3} ms, blood {:.3} (the game {:.3}), play {:.3}, card {:.3}", a.get_info().name, a.get_info().backend, ready.as_secs_f64() * 1e3, wall, mid(&mut blood), mid(&mut game), mid(&mut play), mid(&mut gpu));
+    let q = c.parts.map(|v| v / n as f64);
+    println!("of play: writing {:.3}, recording {:.3}, closing {:.3}, handing over {:.3}, clearing up {:.3}", q[0], q[1], q[2], q[3], q[4]);
     if let Some(path) = &w.shot {
         let row = (wide * 4).next_multiple_of(256);
         let b = c.dev.create_buffer(&BufferDescriptor { label: None, size: (row * high) as u64, usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ, mapped_at_creation: false });
@@ -150,6 +154,8 @@ impl App {
         let gone = self.shown.as_ref().map(|s| s.card.lost.clone());
         let lost = || gone.as_ref().is_some_and(|g| g.load(std::sync::atomic::Ordering::Relaxed));
         let done = if lost() { Ok(Ok(())) } else { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.one())) };
+        // word that the card is gone comes only when it is asked for
+        if let (Err(_), Some(q)) = (&done, &self.shown) { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| q.card.dev.poll(Maintain::Wait))); }
         if lost() { return if self.p.again() { self.again() } else { Err("the graphics card is gone and the game has no `again`".into()) }; }
         done.unwrap_or_else(|e| std::panic::resume_unwind(e))
     }
@@ -206,7 +212,7 @@ impl App {
         };
         if let Some(e) = &self.ears { let mut room = [0.0; 640]; e.tell(self.p.heard(&mut room)); }
         if s.card.lost.load(std::sync::atomic::Ordering::Relaxed) { return Ok(()); }
-        s.card.play(&self.p.cmd[..n], &self.p.data, &to.texture.create_view(&Default::default()));
+        s.card.play(&self.p.cmd[..n], &to.texture.create_view(&Default::default()));
         s.window.pre_present_notify();
         to.present();
         self.count += 1;

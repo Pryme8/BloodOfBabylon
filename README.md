@@ -569,9 +569,13 @@ A game can be begun by hand as well: `bob build/demo.dll demo --number 12 --numb
 
 | 1280×720, RTX 5080, ms a frame | page | Windows |
 | --- | --- | --- |
-| 100,000 moving things | 6.5 | 1.3 |
-| nine lamps with shadows | 0.89 | 0.46 |
-| 300 lights | 0.35 | 0.27 |
-| simulated sky over a city | 1.5 | 1.4 |
+| 100,000 moving things | 6.5 | 1.05 |
+| nine lamps with shadows | 0.89 | 0.45 |
+| 300 lights | 0.35 | 0.22 |
+| simulated sky over a city | 1.5 | 1.1 |
+
+The game writes its numbers straight into memory the graphics card copies from, and a frame with hundreds of draws is written down by several threads at once, a pass or more to each. Of the
+1.05 ms for 100,000 things, Blood takes 0.9 and the player 0.11. Blood's share is not spread over threads: tried with 4 to 24, it got slower, for each copy takes 6 nanoseconds and most of that
+is waiting for memory.
 
 **Not there:** gamepads that do not speak XInput, letting the page paint a `Picture.live` (there is no page), AVIF pictures, and `web/sky.js` and fonts from addresses on the net.
