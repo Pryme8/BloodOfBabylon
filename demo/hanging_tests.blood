@@ -1,7 +1,7 @@
 namespace demo
 
 /// Runs the yard and says how it went, frame by frame: nobody under the floor, no wild speeds, joints whole, and how much of the time the fallen rest.
-fn yard(men: u64, frames: u64) {
+fn yard(men: u64, frames: u64) needs { std.tasks.Tasks } {
     let s = bob.Scene.new()
     let n = hanging(mut s, s.material(bob.plain()), men)
     let slack: f32 = 0.0
@@ -67,5 +67,5 @@ fn yard(men: u64, frames: u64) {
     assert lies > 0 && good * 2 > lies
 }
 
-test "a dozen soldiers fall onto one another, lie still before long, whole and on the ground" { yard(12, 1200) }
-test "four dozen do too" { yard(48, 900) }
+test "a dozen soldiers fall onto one another, lie still before long, whole and on the ground" { provide { std.tasks.PoolTasks } { yard(12, 1200) } }
+test "four dozen do too" { provide { std.tasks.PoolTasks } { yard(48, 900) } }

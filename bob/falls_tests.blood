@@ -63,3 +63,22 @@ test "a figure lets go, comes to lie, is hidden and falls again without new join
     for _ in 0u64..120 { w.step(1.0 / 60.0) }
     assert w.place(d.limbs[0]).at.y > 0.0 && w.count == bodies && w.joints.len() == joints
 }
+
+test "a world steps to the same place on however many threads are worth it" {
+    assert workers_for(100, 24) == 1 && workers_for(2000, 24) == 4 && workers_for(90000, 24) == 8 && workers_for(90000, 6) == 3 && workers_for(90000, 1) == 1
+    let (a, b) = (bloodbox.World.new(), bloodbox.World.new())
+    let _ = a.add(bloodbox.Solid.fixed(bloodbox.v3(0.0, -1.0, 0.0), .Box, bloodbox.v3(50.0, 1.0, 50.0)))
+    let _ = b.add(bloodbox.Solid.fixed(bloodbox.v3(0.0, -1.0, 0.0), .Box, bloodbox.v3(50.0, 1.0, 50.0)))
+    for i in 0u64..900 {
+        let at = bloodbox.v3((i % 10).to_f32() * 1.05, 0.5 + (i / 100).to_f32() * 1.1, (i / 10 % 10).to_f32() * 1.05)
+        let _ = a.add(bloodbox.Solid.loose(at, .Box, bloodbox.v3(0.5, 0.5, 0.5), 5.0))
+        let _ = b.add(bloodbox.Solid.loose(at, .Box, bloodbox.v3(0.5, 0.5, 0.5), 5.0))
+    }
+    let most: u64 = 0
+    for _ in 0u64..90 {
+        a.step(1.0 / 60.0)
+        provide { std.tasks.PoolTasks } { step_world(mut b, 1.0 / 60.0) }
+        most = std.num.max(most, b.awake.len() + b.active.len())
+    }
+    assert most > 1800 && a.sum() == b.sum()
+}

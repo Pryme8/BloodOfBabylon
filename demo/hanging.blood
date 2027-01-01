@@ -154,7 +154,7 @@ fn Hanging.run(h: Hanging, mut s: bob.Scene, i: u64, since: f32) {
     s.kinds[h.kind].copies[i].turn = bob.yaw(std.f32.PI)
 }
 
-pub fn Hanging.step(mut h: Hanging, mut s: bob.Scene, t: f32) {
+pub fn Hanging.step(mut h: Hanging, mut s: bob.Scene, t: f32) needs { std.tasks.Tasks } {
     if !h.on { return }
     h.owed += std.f32.clamp(t - h.last, 0.0, 0.05)
     h.last = t
@@ -213,7 +213,7 @@ pub fn Hanging.step(mut h: Hanging, mut s: bob.Scene, t: f32) {
     }
     let steps: u32 = 0
     while h.owed >= BEAT && steps < 3 {
-        h.world.step(BEAT)
+        bob.step_world(mut h.world, BEAT)
         h.owed -= BEAT
         steps += 1
     }

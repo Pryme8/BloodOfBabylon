@@ -17,6 +17,13 @@ pub fn body_place(w: bloodbox.World, b: u32) -> Place requires b.to_u64() < w.ma
     Place { at: from_box(p.at), turn: from_box_turn(p.turn) }
 }
 
+/// Goes on by dt seconds on as many threads as are worth it: one while little moves, as waiting for each other would cost more than it saves, and up to eight, never more than half of what the
+/// computer has, when much does. Comes to the same numbers either way; in a browser it is always one. The exported function of a game brings the threads, and what is between says it needs them:
+///   provide { std.tasks.PoolTasks } { game.step(dt) }      fn Game.step(mut g: Game, dt: f32) needs { std.tasks.Tasks }
+pub fn step_world(mut w: bloodbox.World, dt: f32) needs { std.tasks.Tasks } { w.step_on(dt, workers_for(w.awake.len() + w.active.len(), std.tasks.Tasks.width())) }
+/// busy: bodies awake and contacts between them. Measured: below 1,800 one thread was the quickest.
+fn workers_for(busy: u64, width: u64) -> u64 { if busy < 1800 { 1 } else { std.num.max(std.num.min(busy / 500, std.num.min(width / 2, 8)), 1) } }
+
 /// Makes the ground solid: its heights as triangles, split as Land.soil splits them, and each deck as a slab or a sloping one. Flat ground is a floor a
 /// kilometre across. Returns the bodies, none of which ever moves.
 pub fn Land.solid(l: Land, mut w: bloodbox.World, grip: f32) -> Vec<u32> {

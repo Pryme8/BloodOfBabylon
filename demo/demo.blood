@@ -470,7 +470,7 @@ pub fn demo_frame(h: u64, t: f32, wide: f32, mut cmd: [u32], mut data: [f32]) ->
     fight(mut r.field, mut r.scene, t)
     live(mut r.people, mut r.scene, t)
     r.siege.step(mut r.scene, t)
-    r.night.step(mut r.scene, t)
+    provide { std.tasks.PoolTasks } { r.night.step(mut r.scene, t) }
     if r.scene.film.own is .Some(m) {
         r.scene.materials[m].numbers[0][0] = t
         r.scene.materials[m].sent = false

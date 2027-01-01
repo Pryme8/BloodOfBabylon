@@ -563,13 +563,13 @@ let w = bloodbox.World.new()
 let _ = land.solid(mut w, 0.7)
 let doll = Doll.new(mut w, mut scene, kinds, copy, clip, limbs, speed)
 // each frame
-w.step(1.0 / 60.0)
+step_world(mut w, 1.0 / 60.0)
 doll.show(w, mut scene)
 ```
 
 `doll.park(mut w)` when it stands up again, `doll.fall(mut w, mut scene, speed)` the next time. See `demo/hanging.blood` and `?lights=hanging`: a ball on a chain, a door, a wheel, a bridge, and soldiers who fall on each other.
 
-A game that uses bob names the scheduler in its `package.blood`, as Bloodbox can share a step out among threads: `caps: [.Scheduler]`, and the same in its `Dep { name: "bob", .. }`. In a browser all runs on one thread, with `w.step`.
+A game that uses bob names the scheduler in its `package.blood`, as Bloodbox can share a step out among threads: `caps: [.Scheduler]`, and the same in its `Dep { name: "bob", .. }`. `step_world` takes one thread while little moves and up to eight when much does, and comes to the same numbers either way; in a browser it is always one. The function a game exports brings the threads, `provide { std.tasks.PoolTasks } { .. }`, and each function between that and `step_world` says `needs { std.tasks.Tasks }`.
 
 ## License
 Copyright 2026 Pryme8. [Apache 2.0](LICENSE), the same as Babylon.js.
