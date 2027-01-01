@@ -533,6 +533,8 @@ blood build starter --release --target wasm32-unknown-unknown --emit cdylib -o s
 python web/serve.py                # http://localhost:8791/starter/index.html, ?stats for what a frame costs
 python web/pack.py starter         # build/starter.zip with index.html on top, ready for a games site
 ```
+`bash npm/stage.sh` lays out an npm package, `blood-of-babylon`, whose one command makes a new folder with the engine and this game in it, and node in place of Python.
+
 `?hero=your.glb&moves=moves.glb` plays a character of yours. Players need a browser with WebGPU.
 
 ## Run it

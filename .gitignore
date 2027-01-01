@@ -8,3 +8,4 @@ native/target/
 *.lib
 /demo/prepared/
 /starter/prepared/
+!/npm/package.json
