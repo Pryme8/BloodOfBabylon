@@ -33,7 +33,7 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
     if kind == 27 {
-        let n = toys(mut s)
+        let n = toys(mut s, count == 1)
         return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
     }
     let floor = s.mesh(bob.block(4000.0, 0.2, 4000.0))
@@ -289,6 +289,7 @@ pub fn demo_walk_yard(file: [u8], count: u32) -> u64 {
 pub fn demo_touch(h: u64, x: f32, y: f32, held: u32, wheel: f32, wide: f32) -> u32 {
     let r = std.hot.box_take<Demo>(h)
     let taken = r.scene.point(x, y, held, wheel)
+    if !taken { taken = r.night.toys.touch(mut r.scene, x, y, wide, held & 1 != 0) }
     if !taken { r.night.walk.touch(r.scene, x, y, wide, held) }
     std.hot.box_put(h, move r)
     if taken { 1 } else { 0 }

@@ -340,6 +340,25 @@ What people wrote beside the shapes in a modelling program is read with `Tags`: 
 `demo/?lights=toys` shows two such tanks, the second a copy of the first, and beside them wax, jade and leaves: `bob.flesh(0.35)` lets light 35 cm into a thing. On ground made of
 `bob.fading(near, far)` shadows fall as on any other, but it fades into the sky and has no edge.
 
+## Outlines, debug lines, handles
+
+![One of each kind of thing with an outline: figures, wire, glass, a leaf](pictures/outlines.jpg)
+
+```blood
+s.marks.room = 16                                        // before start(); how many at once
+s.lines.room = 600
+...
+s.unmark()                                               // every frame: what the pointer is on
+if s.first(eye, way, 200.0) is .Some(f) { s.mark(f.crowd, f.copy, bob.v3(1.0, 0.7, 0.1)) }
+s.line(a, b, red)                                        // lines last one frame; also arrow, ring, ball_lines, box_lines, axes
+if g.touch(s.camera, x, y, wide, held) { tree.move_to(knot, g.at) }
+g.draw(mut s)                                            // `let g = bob.Gizmo.new(place, .Move)`, or .Turn, or .Size
+```
+An outline follows bones, holes and levels of detail, is as wide far off as close by, and shows faintly through what stands before it (`Mark.through`, 0 for not at all). Lines are one draw, over
+the finished picture. `demo/?lights=toys`: what the pointer is on lights up, and a click on a tank gives it handles.
+
+**Cost:** two outlines and 28 lines: 0.006 ms on the graphics card at 1280 x 720, 0.05 ms at 3840 x 2160. Without `room` nothing, not even a shader.
+
 ## Glass, cut-outs and both sides of a face
 
 ```blood

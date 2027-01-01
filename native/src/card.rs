@@ -53,7 +53,7 @@ impl Page<'_> { pub fn numbers(&mut self) -> &mut [f32] { let b = &mut self.0[..
 
 /// The scene's text, read once.
 struct Shape {
-    text: Value, corners: bool, bends: bool, air: usize, effects: usize, echo: usize, wall: usize, roles: Vec<String>, sheer: Vec<u64>, levelled: Vec<u64>, holes: Vec<u64>,
+    text: Value, marks: bool, corners: bool, bends: bool, air: usize, effects: usize, echo: usize, wall: usize, roles: Vec<String>, sheer: Vec<u64>, levelled: Vec<u64>, holes: Vec<u64>,
     screens: Vec<Screen>, glow: TextureFormat,
 }
 struct Screen { format: TextureFormat, size: i64, count: u32, layers: u32, mips: u32 }
@@ -73,6 +73,7 @@ pub fn format_of(name: &str) -> TextureFormat {
 
 const ZERO_ONE: BlendComponent = BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add };
 const ONE: BlendComponent = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add };
+const MOST: BlendComponent = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Max };
 const OVER: BlendComponent = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
 const FADE: BlendComponent = BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::OneMinusSrc, operation: BlendOperation::Add };
 
@@ -98,12 +99,12 @@ impl Shape {
         }).collect();
         let n = |k: &str| num(&text[k]) as usize;
         Shape {
-            corners: text["corners"].as_bool().unwrap_or(false), bends: text["bends"].as_bool().unwrap_or(false), air: n("air"), effects: n("effects"), echo: n("echo"), wall: n("wall"),
+            marks: text["marks"].as_bool().unwrap_or(false), corners: text["corners"].as_bool().unwrap_or(false), bends: text["bends"].as_bool().unwrap_or(false), air: n("air"), effects: n("effects"), echo: n("echo"), wall: n("wall"),
             roles: list(&text["roles"]).iter().map(|r| r.as_str().unwrap_or("").to_string()).collect(), sheer: nums(&text["sheer"]), levelled: nums(&text["levelled"]), holes: nums(&text["holes"]), screens, glow, text,
         }
     }
     /// Is the depth picture read after the main pass?
-    fn deep(&self) -> bool { self.corners || self.air > 0 || self.effects > 0 || self.echo > 0 }
+    fn deep(&self) -> bool { self.corners || self.air > 0 || self.effects > 0 || self.echo > 0 || self.marks }
     fn streams(&self, from: &[Stream], k: usize) -> Vec<Stream> {
         let bits = self.sheer[k];
         if bits < 8 { return from.to_vec(); }
@@ -576,6 +577,12 @@ fn pipe(dev: &Device, s: &Shape, i: usize, code: &str, format: TextureFormat) ->
             depth = Some((true, CompareFunction::Less))
         }
         "cells" => { streams = s.streams(&BASE, i - first("cells")); targets = Some(vec![hidden(TextureFormat::R8Unorm)]) }
+        "marks" => {
+            let k = i - first("marks");
+            streams = s.streams(&if s.levelled[k] == 2 { vec![CORNERS, COPIES, None, TIES, MOVES] } else { BASE.to_vec() }, k);
+            targets = Some(vec![blend(TextureFormat::Rgba8Unorm, MOST, MOST)]);
+            cull = both(k)
+        }
         "corner" => targets = Some(vec![plain(TextureFormat::Rg16Float)]),
         "air" => targets = Some(vec![plain(half), plain(half)]),
         "blend" => targets = Some(vec![plain(half)]),
@@ -599,7 +606,7 @@ fn pipe(dev: &Device, s: &Shape, i: usize, code: &str, format: TextureFormat) ->
     let layouts: Vec<VertexBufferLayout> = streams.iter().enumerate().map(|(k, q)| q.map_or(VertexBufferLayout { array_stride: 0, step_mode: VertexStepMode::Vertex, attributes: if k < 5 { NONE[k] } else { LATE[k - 5] } }, |(array_stride, step_mode, attributes)| VertexBufferLayout { array_stride, step_mode, attributes })).collect();
     let p = dev.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(role), layout: Some(&layout), vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers: &layouts },
-        primitive: PrimitiveState { topology: if strip { PrimitiveTopology::TriangleStrip } else { PrimitiveTopology::TriangleList }, front_face: if cull.is_some() || role == "lit" || role == "holes" { FrontFace::Cw } else { FrontFace::Ccw }, cull_mode: cull, ..Default::default() },
+        primitive: PrimitiveState { topology: if strip { PrimitiveTopology::TriangleStrip } else { PrimitiveTopology::TriangleList }, front_face: if cull.is_some() || role == "lit" || role == "holes" || role == "marks" { FrontFace::Cw } else { FrontFace::Ccw }, cull_mode: cull, ..Default::default() },
         depth_stencil: depth.map(|(depth_write_enabled, depth_compare)| DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled, depth_compare, stencil: Default::default(), bias: Default::default() }),
         multisample: MultisampleState { count: if four { 4 } else { 1 }, ..Default::default() },
         fragment: targets.as_ref().map(|targets| FragmentState { module: &module, entry_point: None, compilation_options: Default::default(), targets }), multiview: None, cache: None,

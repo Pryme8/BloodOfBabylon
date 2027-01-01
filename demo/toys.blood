@@ -1,13 +1,15 @@
 /// Things that hang on things, and light that comes through them: two toy tanks, the second a copy of the first, wax, jade and leaves, on ground that fades into the sky.
 namespace demo
 
-pub struct Toys { pub on: bool, pub tree: bob.Tree = bob.Tree.new(), pub tanks: [u64; 2] = [0; 2], pub turrets: [u64; 2] = [0; 2] }
+/// gizmo: the handles of what was clicked on, if it is a tank. was: whether the button was down.
+pub struct Toys { pub on: bool, pub gizmo: bob.Gizmo = bob.Gizmo.new(bob.HERE, .Move), pub chosen: u64 = 9, pub was: bool = false, pub under: Option<bob.Found> = .None, pub tree: bob.Tree = bob.Tree.new(), pub tanks: [u64; 2] = [0; 2], pub always: [u64; 2] = [0; 2], pub turrets: [u64; 2] = [0; 2] }
 
 priv fn stand_one(mut s: bob.Scene, corners: Vec<bob.Vertex>, material: u64, x: f32, y: f32, z: f32, c: [f32; 3]) {
     let k = s.crowd(s.mesh(corners), material, 1, .Still, true)
     s.crowds[k].list.push(bob.Inst { x, y, z, scale: 1.0, turn: bob.NO_TURN, a: c[0], b: c[1], c: c[2], d: 0.35 })
 }
-pub fn toys(mut s: bob.Scene) -> Night {
+/// bare: no outlines and no lines, to see what they cost.
+pub fn toys(mut s: bob.Scene, bare: bool) -> Night {
     let steel = s.material(bob.plain())
     let ground = s.sheer_material(bob.fading(3.0, 60.0), .Glass, false)
     let wax = s.material(bob.flesh(0.35))
@@ -36,6 +38,7 @@ pub fn toys(mut s: bob.Scene) -> Night {
 
     stand_one(mut s, bob.ball(0.7, 48), wax, -3.4, 0.7, 2.0, [0.9, 0.35, 0.15])
     stand_one(mut s, bob.tube(0.35, 0.35, 1.6, 32), wax, -1.9, 0.8, 2.6, [0.9, 0.75, 0.5])
+    let always = [s.crowds.len() - 1, s.crowds.len()]
     stand_one(mut s, bob.torus(0.6, 0.22, 40, 20), wax, 3.2, 0.25, 1.6, [0.15, 0.6, 0.3])
     let leaves = s.crowd(s.mesh(bob.disc(0.0, 0.3, 7)), leaf, 40, .Still, true)
     for i in 0u64..40 {
@@ -44,22 +47,56 @@ pub fn toys(mut s: bob.Scene) -> Night {
         let lean = bob.Turn { x: 0.5 * z, y: 0.0, z: 0.0 - 0.5 * x, w: 0.866 }
         s.crowds[leaves].list.push(bob.Inst { x: 1.4 + x * 0.14 * k.sqrt(), y: 1.2 + 0.05 * k, z: 3.2 + z * 0.14 * k.sqrt(), scale: 1.0, turn: lean, a: 0.25, b: 0.55, c: 0.06, d: 0.5 })
     }
+    s.marks.room = if bare { 0 } else { 8 }
+    s.lines.room = if bare { 0 } else { 600 }
     s.sun.from = bob.v3(0.35, 0.45, 0.82).unit()
     s.sun.reach = 16.0
     s.corners = 0.6
     let o = bob.Orbit.new(bob.v3(0.0, 0.8, 1.0), 9.0)
     o.tilt = 0.22
-    Night { on: true, orbit: o, last: 0.0, swings: false, toys: Toys { on: true, tree: move t, tanks: [tank, twin], turrets: [turret, other] } }
+    Night { on: true, orbit: o, last: 0.0, swings: false, toys: Toys { on: true, tree: move t, tanks: [tank, twin], always, turrets: [turret, other] } }
 }
 
 pub fn Toys.step(mut y: Toys, mut s: bob.Scene, t: f32) {
     if !y.on { return }
     for i in 0u64..2 {
         let a = t * 0.3 + i.to_f32() * std.f32.PI
+        if y.chosen == i { continue }
         let (x, z) = std.f32.sin_cos(a)
         y.tree.move_to(y.tanks[i], bob.Place { at: bob.v3(x * 2.6, 0.45, z * 2.6 - 1.0), turn: bob.yaw(a + std.f32.PI * 0.5) })
         let was = y.tree.place(y.turrets[i])
         y.tree.move_to(y.turrets[i], bob.Place { turn: bob.yaw(t * (0.7 + i.to_f32())), ..was })
     }
+    // one that is held by its handles stands where they say
+    if y.chosen < 2 { y.tree.move_to(y.tanks[y.chosen], y.gizmo.at) }
     y.tree.step(mut s)
+    s.unmark()
+    for c in y.always { let _ = s.mark(c, 0, bob.v3(0.2, 0.9, 1.0)) }
+    if y.under is .Some(f) { let _ = s.mark(f.crowd, f.copy, bob.v3(1.0, 0.7, 0.1)) }
+    for i in 0u64..2 {
+        let at = y.tree.world(y.tanks[i])
+        s.box_lines(at, bob.v3(0.9, 0.35, 1.3), bob.v3(0.1, 0.8, 1.0))
+        let gun = y.tree.world(y.turrets[i])
+        s.arrow(gun.at, gun.at.add(gun.turn.rot(bob.v3(0.0, 0.2, 3.0))), bob.v3(1.0, 0.3, 0.1))
+    }
+    if y.chosen < 2 { y.gizmo.draw(mut s) }
+}
+/// Outlines what the pointer is on; a click on a hull gives it handles: the first to move it, the second to turn it.
+pub fn Toys.touch(mut y: Toys, mut s: bob.Scene, x: f32, px: f32, wide: f32, held: bool) -> bool {
+    if !y.on { return false }
+    let pressed = held && !y.was
+    y.was = held
+    if y.chosen < 2 && y.gizmo.touch(s.camera, x, px, wide, held) {
+        y.under = .None
+        return true
+    }
+    y.under = s.first(s.camera.eye, s.camera.through(x, px, wide), 200.0)
+    if !pressed { return false }
+    y.chosen = 9
+    if y.under is .Some(f) { for i in 0u64..2 { if y.tree.shows(y.tanks[i], f.crowd, f.copy) {
+        y.chosen = i
+        y.gizmo = bob.Gizmo.new(y.tree.world(y.tanks[i]), if i == 0 { .Move } else { .Turn })
+        return true
+    } } }
+    false
 }

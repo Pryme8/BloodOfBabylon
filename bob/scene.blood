@@ -89,7 +89,7 @@ pub struct Air { pub sky: V3, pub ground: V3, pub low: V3, pub high: V3, pub thi
 /// bends: glass of models shows what is behind it bent, asked for before start(). glimpses: how many times a frame at most it may look again, for glass behind glass; more than there were at start() are not to be had.
 /// sheer: how each material is drawn, see cover.blood. panes: the glass drawn in the last frame.
 /// corners: how far, in metres, a corner or overhang darkens what is near it. 0 leaves that out and costs nothing; choose before start().
-pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub effects: Effects, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around, pub sprays: Sprays, pub film: Film, pub words: Words, pub views: Vec<View>, priv glance: Option<u32>, priv borrows: bool, pub echo: Echo, pub bends: bool, pub glimpses: u32, pub calm: bool, pub shade: Shade, pub asks: bool }
+pub struct Scene { pub camera: Camera, pub sun: Sun, pub air: Air, pub meshes: Vec<Mesh>, pub materials: Vec<Material>, pub crowds: Vec<Crowd>, pub looks: Vec<Look>, pub drawn: u64, pub waiting: u64, priv groups: Vec<Vec<u32>>, pub corners: f32, pub kinds: Vec<Kind>, pub detail: Detail, pub hold: Option<Hold>, pub tall: f32, pub time: f32, pub fading: u64, pub triangles: u64, pub bounce: f32, priv boxes: [V3; 5], priv turns: u64, pub near: Vec<u32>, pub marks: Marks, pub lines: Lines, pub shadows: f32, priv squares: [V3; 4], priv sun_was: V3, pub shots: u64, pub weather: Weather, pub effects: Effects, pub lights: Lights, pub bodies: Vec<Body>, pub tied: Vec<Tied>, pub sheer: Vec<Sheer>, pub panes: Panes, pub around: Around, pub sprays: Sprays, pub film: Film, pub words: Words, pub views: Vec<View>, priv glance: Option<u32>, priv borrows: bool, pub echo: Echo, pub bends: bool, pub glimpses: u32, pub calm: bool, pub shade: Shade, pub asks: bool }
 
 /// The sun's shadows, chosen before start(). pixels: across each of its squares; 1024 costs less and is softer, 4096 is sharper. light: how much of the sun reaches
 /// into them all the same, 0 for none, up to 1; an old stage trick, not how light behaves.
@@ -107,7 +107,7 @@ pub fn Scene.new() -> Scene {
         sun: Sun { from: v3(-0.62, 0.55, -0.56).unit(), colour: v3(2.6, 2.15, 1.7), reach: 60.0 }
         air: Air { sky: v3(0.20, 0.23, 0.28), ground: v3(0.09, 0.075, 0.06), low: v3(0.20, 0.165, 0.125), high: v3(0.105, 0.098, 0.092), thick: 0.004, exposure: 1.0 }
         meshes: [], materials: [], crowds: [], looks: [], drawn: 0, waiting: 0, groups: [[], [], [], [], [], [], [], []], corners: 0.0
-        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), effects: Effects.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none(), sprays: Sprays.new(), film: Film {}, words: Words.new(), views: [], glance: .None, borrows: false, echo: Echo.new(), bends: false, calm: false, shade: Shade {}, asks: false, glimpses: 2
+        kinds: [], detail: Detail { pixels: 1.0, seconds: 0.35, slack: 0.12 }, hold: .None, tall: 1080.0, time: 0.0, fading: 0, triangles: 0, bounce: 0.0, boxes: [v3(0.0, 0.0, 0.0); 5], turns: 0, near: [], marks: Marks.new(), lines: Lines.new(), shadows: 0.0, squares: [v3(0.0, 0.0, 0.0); 4], sun_was: v3(0.0, 0.0, 0.0), shots: 0, weather: Weather.new(), effects: Effects.new(), lights: Lights.new(), bodies: [], tied: [], sheer: [], panes: Panes.new(), around: Around.none(), sprays: Sprays.new(), film: Film {}, words: Words.new(), views: [], glance: .None, borrows: false, echo: Echo.new(), bends: false, calm: false, shade: Shade {}, asks: false, glimpses: 2
     }
 }
 
@@ -740,6 +740,8 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     s.light_step(wide, mut cmd, mut data, mut at)
     if s.sprays.kinds.len() > 0 { s.spray_step(see, mut cmd, mut data, mut at) }
     let written = s.words.on()
+    if main && s.marks.on() { s.mark_step(wide, mut cmd, mut data, mut at) }
+    if main && s.lines.on() { s.line_step(mut cmd, mut data, mut at) }
     if main && written { s.word_step(wide, mut cmd, mut data, mut at) }
     if s.bends { s.behind_step(mut cmd, mut data, mut at) }
     if s.echo.smooth > 0.0 { if main { s.echo_step(view, mut cmd, mut data, mut at) } else if s.bends { s.echo_none(mut cmd, mut data, mut at) } }
@@ -779,6 +781,7 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
     if main && s.effects.on { s.effect_add(mut cmd, mut at) }
     if written { s.word_draw(0, mut cmd, mut at) }
     op(mut cmd, mut at, [7])
+    if main && s.marks.on() { s.mark_mask(mut cmd, mut at) }
     if main && s.echo.smooth > 0.0 { s.echo_keep(mut cmd, mut at) }
     if s.corners > 0.0 {
         let n = s.looks.len().to_u32()
@@ -797,10 +800,12 @@ pub fn Scene.whole_frame(mut s: Scene, time: f32, wide: f32, mut cmd: [u32], mut
         if main && s.effects.on { s.effect_end(2, mut cmd, mut at) } else { op(mut cmd, mut at, [2, 2, 3, 1, 4, 0, 1, 9, 3, 7]) }
         if main { s.weather.had = false }
     }
-    if main && written {
+    if main && (written || s.marks_deep()) {
         // whichever way the last pass went, it ended just now: once more open
         at.c -= 1
-        s.word_draw(1, mut cmd, mut at)
+        if s.marks.on() { s.mark_draw(mut cmd, mut at) }
+        if s.lines.on() { s.line_draw(mut cmd, mut at) }
+        if written { s.word_draw(1, mut cmd, mut at) }
         op(mut cmd, mut at, [7])
     }
     s.weather.was = s.weather.seen
@@ -1017,6 +1022,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     let echo = s.echo.smooth > 0.0
     let keeps = s.keeps()
     if keeps { o.push_str(",[80,\"uniform\"]${s.behind_buffers()}") }
+    if s.marks.on() { o.push_str(mark_buffers(s.marks)) }
+    if s.lines.on() { o.push_str(line_buffers(s.lines)) }
     let soft = s.corners > 0.0
     // pictures of our own first: 0 shadow, 1 colour with four samples, 2 depth, 3 colour. With corners also 4 soft light with four samples, 5 soft light,
     // 6 the corners, half size
@@ -1030,7 +1037,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if effects { o.push_str(EFFECT_SCREENS) }
     if dark { o.push_str(",[\"depth32float\",$DARK_WIDE,1,${s.lights.shadows}]") }
     if keeps { o.push_str(",[\"with-alpha\",${if s.bends { 0i32 } else { -1 }},1]") }
-    o.push_str("],\"bends\":${s.bends},\"echo\":${if keeps { s.echo_base().screen } else { 0 }}")
+    if s.marks.on() { o.push_str(",[\"rgba8unorm\",0,1]") }
+    o.push_str("],\"marks\":${s.marks_deep()},\"bends\":${s.bends},\"echo\":${if keeps { s.echo_base().screen } else { 0 }}")
     view_names(s, mut o)
     o.push_str(",\"effects\":${if effects { base.screen } else { 0 }},\"air\":${if close { air } else { 0 }},\"wall\":${if soft { 7u64 } else { 4 }},\"volumes\":[")
     if bounce { o.push_str("[16,40,16],[16,40,16],[16,40,16],[16,40,16],[16,8,16],[16,8,16],[16,8,16],[16,8,16]") }
@@ -1055,6 +1063,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     for _ in s.sprays.kinds { o.push_str(",\"grains\"") }
     if written { o.push_str(",\"grains\",\"print\"") }
     if keeps { o.push_str(",\"blend\"${s.behind_roles()}") }
+    if s.marks.on() { o.push_str(mark_roles(s)) }
+    if s.lines.on() { o.push_str(",\"print\"") }
     o.push_str("],\"corners\":$soft,\"levelled\":[")
     for i in 0..s.looks.len() { o.push_str("${if i > 0 { "," } else { "" }}${if s.looks[i].body != NONE { 2u32 } else if s.looks[i].levelled { 1u32 } else { 0u32 }}") }
     o.push_str("],\"sheer\":[")
@@ -1210,6 +1220,16 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
             std.json.push_str(mut o, q)
         }
     }
+    if s.marks.on() {
+        for q in mark_shaders(s, open, squares) {
+            o.push_str(",")
+            std.json.push_str(mut o, q)
+        }
+    }
+    if s.lines.on() {
+        o.push_str(",")
+        std.json.push_str(mut o, line_shader())
+    }
     o.push_str("],\"groups\":[[0,0,[[\"buffer\",0],[\"buffer\",$which]]],[1,0,[")
     o.push_str(if soft { "[\"buffer\",0],[\"screen\",2],[\"screen\",3],[\"screen\",5],[\"screen\",6]" } else { "[\"screen\",3]" })
     o.push_str(s.finish_list())
@@ -1277,6 +1297,8 @@ pub fn Scene.start(s: Scene) -> std.bytes.Bytes {
     if written { word_groups(s, mut o) }
     if keeps { o.push_str(",[${s.echo_base().pipe},0,[[\"buffer\",0],[\"screen\",2],[\"screen\",3]]]") }
     s.behind_groups(mut o, open_all)
+    if s.marks.on() { mark_groups(s, mut o) }
+    if s.lines.on() { line_groups(s, mut o) }
     o.push_str("]}")
     o
 }

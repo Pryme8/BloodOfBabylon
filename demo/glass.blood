@@ -74,6 +74,11 @@ priv fn crowd_in(mut s: bob.Scene) {
         let p = raise(mut s, 7, false, how)
         for q in 0u64..7 { s.kinds[p.kind].copies[q].z += if how == .Cut { 0.0 } else { 2.0 } }
     }
+    // an outline round one or two of everything but the ground
+    s.marks.room = 64
+    let hue = bob.v3(0.1, 1.0, 0.3)
+    for i in 1..s.crowds.len() { for k in [1u64, 4] { if k < s.crowds[i].list.len() { let _ = s.mark(i, k, hue) } } }
+    for i in 0..s.kinds.len() { for k in [1u64, 4] { if k < s.kinds[i].copies.len() { let _ = s.mark_kind(i, k, hue) } } }
 }
 
 /// Stands a model on a floor and the camera before it.

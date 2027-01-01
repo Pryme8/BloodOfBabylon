@@ -1,0 +1,71 @@
+namespace bob
+
+priv fn straight() -> Camera { Camera { eye: v3(0.0, 0.0, -10.0), ahead: v3(0.0, 0.0, 1.0), fov: 0.9, near: 0.1, far: 100.0 } }
+/// The pointer over a place in the world.
+priv fn put_on(mut g: Gizmo, p: V3, held: bool) -> bool {
+    let q = straight().shown(p, 1.6) ?? v3(9.0, 9.0, 0.0)
+    g.touch(straight(), q.x, q.y, 1.6, held)
+}
+priv fn beside(a: V3, b: V3) -> bool { a.sub(b).size() < 0.01 }
+
+test "an arrow moves a thing along its way alone, in steps if asked to" {
+    let g = Gizmo.new(Place { at: v3(1.0, 0.0, 0.0) }, .Move)
+    assert !put_on(mut g, v3(-3.0, -2.0, 0.0), false) && g.over == NONE
+    // pressed beside it and dragged over it: not its business
+    assert !put_on(mut g, v3(2.0, 0.0, 0.0), true)
+    assert put_on(mut g, v3(2.0, 0.0, 0.0), false) && g.over == 0
+    assert put_on(mut g, v3(2.0, 0.0, 0.0), true) && beside(g.at.at, v3(1.0, 0.0, 0.0))
+    assert put_on(mut g, v3(3.5, 0.0, 0.0), true) && beside(g.at.at, v3(2.5, 0.0, 0.0))
+    g.step = 1.0
+    assert put_on(mut g, v3(3.3, 0.1, 0.0), true) && beside(g.at.at, v3(2.0, 0.0, 0.0))
+    let _ = put_on(mut g, v3(3.3, 0.1, 0.0), false)
+    assert beside(g.at.at, v3(2.0, 0.0, 0.0))
+}
+test "a ring turns it the way the pointer goes round, and the big one sizes it" {
+    let g = Gizmo.new(HERE, .Turn)
+    let long = 10.0 * std.f32.tan(0.45) * 2.0 * 0.16
+    assert put_on(mut g, v3(long * 0.6, long * 0.8, 0.0), false) && g.over == 2
+    let _ = put_on(mut g, v3(long, 0.0, 0.0), false)
+    let _ = put_on(mut g, v3(long, 0.0, 0.0), true)
+    let _ = put_on(mut g, v3(0.0, long, 0.0), true)
+    // what was right is up
+    assert beside(g.at.turn.rot(v3(1.0, 0.0, 0.0)), v3(0.0, 1.0, 0.0))
+    let h = Gizmo.new(HERE, .Size)
+    let _ = put_on(mut h, v3(long * 0.8, 0.0, 0.0), false)
+    let _ = put_on(mut h, v3(long * 0.8, 0.0, 0.0), true)
+    let _ = put_on(mut h, v3(long * 1.6, 0.0, 0.0), true)
+    assert (h.at.scale - 2.0).abs() < 0.01
+}
+
+priv fn three_blocks(marks: u64, lines: u64) -> (Scene, str) {
+    let s = Scene.new()
+    s.marks.room = marks
+    s.lines.room = lines
+    let k = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), s.material(plain()), 4, .Moving, true)
+    for i in 0u64..3 { s.crowds[k].list.push(Place { at: v3(i.to_f32() * 2.0, 2.0, 0.0) }.inst(1.0, 1.0, 1.0, 0.5)) }
+    let b = s.start()
+    let text = std.text.from_utf8(b.view_of().to_vec()) ?? ""
+    (s, text)
+}
+test "marks and lines cost nothing until there are some, and a pass or a draw then" {
+    let (none, bare) = three_blocks(0, 0)
+    assert !bare.contains("\"marks\",") && !bare.contains("print") && bare.contains("\"marks\":false")
+    let (s, text) = three_blocks(2, 20)
+    assert text.contains(",\"marks\",\"print\",\"print\"]") && text.contains("\"marks\":true")
+    let cmd: Vec<u32> = Vec.filled(4096, 0)
+    let data: Vec<f32> = Vec.filled(20_000, 0.0)
+    for _ in 0u64..3 { let _ = s.frame(0.0, 1.6, mut cmd, mut data) }
+    let _ = none.frame(0.0, 1.6, mut cmd, mut data)
+    for _ in 0u64..2 { let _ = none.frame(0.0, 1.6, mut cmd, mut data) }
+    let least = none.frame(0.0, 1.6, mut cmd, mut data).c
+    assert s.frame(0.0, 1.6, mut cmd, mut data).c == least
+    assert s.mark(0, 1, v3(1.0, 0.0, 0.0)) && s.mark(0, 1, v3(0.0, 1.0, 0.0)) && s.mark(0, 9, v3(1.0, 0.0, 0.0)) && !s.mark(0, 2, v3(1.0, 0.0, 0.0))
+    s.axes(HERE, 1.0)
+    let more = s.frame(0.0, 1.6, mut cmd, mut data).c
+    // a copy that is not there is not drawn
+    assert more > least && s.marks.drawn == 1 && s.lines.list.len() == 0
+    s.unmark()
+    assert s.frame(0.0, 1.6, mut cmd, mut data).c == least
+    for _ in 0u64..3 { s.ring(v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), 1.0, v3(1.0, 1.0, 1.0)) }
+    assert s.lines.list.len() == 20 && s.lines.lost == 124
+}

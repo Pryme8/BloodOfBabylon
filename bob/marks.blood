@@ -1,0 +1,196 @@
+/// Outlines: the thing under the pointer, the one that is chosen, the friend behind a wall. What is marked is drawn once more, flat, into a picture of its own, and the last pass lays a line round
+/// whatever is in there. So an outline is as true as the thing itself, bones, leaves with holes and all, and as wide far off as it is close by.
+/// Without room for marks nothing is made and nothing is paid; without a mark in the list no pass is drawn.
+namespace bob
+
+/// crowd, copy: as in Found. through: how strongly the line shows where something else stands before it, 0 for not at all.
+@derive(Copy)
+pub struct Mark { pub crowd: u64, pub copy: u64, pub colour: V3, pub through: f32 = 0.25 }
+/// room: how many marks at most; choose before start(). wide: of the line, in pixels. fill: how much of its colour lies over the thing itself, 0 to 1.
+pub struct Marks { pub room: u64, pub list: Vec<Mark>, pub wide: f32, pub fill: f32, pub drawn: u64, priv ready: Vec<[u32; 2]> }
+pub fn Marks.new() -> Marks { Marks { room: 0, list: [], wide: 3.0, fill: 0.0, drawn: 0, ready: [] } }
+/// Puts an outline round one copy, until it is taken off the list. Whether there was room.
+pub fn Scene.mark(mut s: Scene, crowd: u64, copy: u64, colour: V3) -> bool requires crowd < s.crowds.len() {
+    for i in 0..s.marks.list.len() {
+        if s.marks.list[i].crowd == crowd && s.marks.list[i].copy == copy {
+            s.marks.list[i].colour = colour
+            return true
+        }
+    }
+    if s.marks.list.len() >= s.marks.room { return false }
+    s.marks.list.push(Mark { crowd, copy, colour })
+    true
+}
+/// The same for a copy of a thing with levels, or of a moving body.
+pub fn Scene.mark_kind(mut s: Scene, kind: u64, copy: u64, colour: V3) -> bool requires kind < s.kinds.len() { s.mark(s.kinds[kind].crowds[0], copy, colour) }
+pub fn Scene.unmark(mut s: Scene) { s.marks.list.clear() }
+
+pub fn Marks.on(m: Marks) -> bool { m.room > 0 }
+/// Programs, groups, buffers and the picture of marks come after everything else, and those of lines after them.
+pub fn Scene.mark_base(s: Scene) -> Start {
+    let b = s.echo_base()
+    if !s.keeps() { return b }
+    let most = s.looks_most()
+    let behind: u32 = if s.bends { s.sprays.kinds.len().to_u32() + (if s.words.on() { 1u32 } else { 0 }) + (if s.effects.on { if s.effects.bubbles { 5u32 } else { 4 } } else { 0 }) } else { 0 }
+    Start { volume: 0, screen: b.screen + 1, pipe: b.pipe + 1 + behind, group: b.group + 1 + behind * most, buffer: b.buffer + 1 + most }
+}
+/// Is the depth of the picture read by marks or lines?
+pub fn Scene.marks_deep(s: Scene) -> bool { s.marks.on() || s.lines.on() }
+
+priv fn mark_buffers(m: Marks) -> str { ",[${m.room * 48},\"vertex\"],[${m.room * 32},\"vertex\"],[32,\"uniform\"]" }
+priv fn mark_roles(s: Scene) -> str {
+    let o = ""
+    for _ in s.looks { o.push(",\"marks\"") }
+    o.push(",\"print\"")
+    o
+}
+priv fn mark_shaders(s: Scene, open: str, squares: str) -> Vec<str> {
+    let o: Vec<str> = []
+    for k in s.looks {
+        let moving = k.body != NONE
+        let cut = s.sheer[k.material].how == .Cut
+        let wgsl = s.materials[k.material].wgsl
+        let shape = "${std.text.replace(if k.round { ROUND } else { FLAT }, "/*fade*/", "${if moving { ", @location(6) bx: vec3f, @location(7) by: vec3f" } else { "" }}${if k.wrapped { wrap_out(wgsl) } else { "" }}")}${if moving { BENT } else { TURNED }}"
+        let ends = if moving { "${s.bones_for(k)}${std.text.replace(SHADE_CUT_BODY, "o.clip = sun_clip(o.p); ", "")}" } else { "@vertex fn vs(i: In) -> Out { return hand(i); }\n" }
+        let rest = if cut { "${read_all(wgsl, s.materials[k.material].pictures.len() > 0)}${std.text.replace(MARKED, "/*holes*/", "read_all(); if (cover(spot_of(i, way(i))) < 0.5) { discard; }")}$wgsl" } else { "${MARKED}fn surface(s: Spot) -> Skin { return Skin(vec3f(0.0), s.ln, 1.0, 0.0, 1.0, 0.0, vec3f(0.0)); }" }
+        let code = "$COMMON$open$squares$NO_LAMPS$NO_LIGHTS$shape$EVEN$LIT$ends$UNHIDDEN$rest"
+        o.push(if k.wrapped { wrapped(code, wgsl) } else { code })
+    }
+    o.push(LINED.clone())
+    o
+}
+/// Two groups for each look, then the last pass's own.
+priv fn mark_groups(s: Scene, mut o: std.bytes.Bytes) {
+    let b = s.mark_base()
+    let pipe = b.pipe.to_u64()
+    for i in 0..s.looks.len() {
+        let m = s.looks[i].material
+        let cut = s.sheer[m].how == .Cut
+        let pictured = if cut && s.materials[m].pictures.len() > 0 { ",[\"smooth\",0,3]" } else { "" }
+        o.push_str(",[${pipe + i},0,[[\"buffer\",0]$pictured,[\"screen\",2,9]${s.bone_groups(s.looks[i])}]],")
+        if cut { s.material_group(mut o, pipe + i, m) } else { o.push_str("[${pipe + i},1,[]]") }
+    }
+    o.push_str(",[${pipe + s.looks.len()},0,[[\"buffer\",${b.buffer + 2}],[\"screen\",${b.screen}],[\"edge\",0]]]")
+}
+
+/// Sends where the marked copies are, and what part of the picture they can lie in.
+pub fn Scene.mark_step(mut s: Scene, wide: f32, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    s.marks.ready.clear()
+    let from = at.d
+    let low = [1.0f32, 1.0]
+    let high = [-1.0f32, -1.0]
+    let tangent = std.f32.tan(s.camera.fov * 0.5)
+    let rim = s.marks.wide * 2.0 + 4.0
+    for i in 0..std.num.min(s.marks.list.len(), s.marks.room) {
+        let m = s.marks.list[i]
+        let c = s.crowds[m.crowd].kind
+        let levelled = s.crowds[m.crowd].levelled
+        let crowd = m.crowd
+        if levelled {
+            if m.copy >= s.kinds[c].copies.len() { continue }
+            // the level it is drawn in, or the finest for one that no one sees
+            let on = s.kinds[c].swaps[m.copy].on
+            crowd = s.kinds[c].crowds[if on == NONE { 0 } else { on.to_u64() }]
+        } else if m.copy >= s.crowds[crowd].list.len() { continue }
+        let q = if levelled { s.kinds[c].copies[m.copy] } else { s.crowds[crowd].list[m.copy] }
+        if q.scale <= 0.0 { continue }
+        let r = (if levelled { s.kinds[c].radius } else { s.meshes[s.crowds[crowd].mesh].radius }) * q.scale
+        let middle = v3(q.x, q.y, q.z)
+        if middle.sub(s.camera.eye).dot(s.camera.ahead.unit()) < 0.0 - r { continue }
+        let whole = true
+        if s.camera.shown(middle, wide) is .Some(p) {
+            if p.z > r * 1.5 {
+                whole = false
+                // a ball seen from near by looks larger than it is
+                let y = r / (std.f32.sqrt(p.z * p.z - r * r) * tangent) + rim / s.tall * 2.0
+                let x = (y + rim / s.tall * 2.0) / wide
+                low = [std.f32.min(low[0], p.x - x), std.f32.min(low[1], p.y - y)]
+                high = [std.f32.max(high[0], p.x + x), std.f32.max(high[1], p.y + y)]
+            }
+        }
+        if whole {
+            low = [-1.0, -1.0]
+            high = [1.0, 1.0]
+        }
+        put_inst(mut data, mut at, Inst { a: m.colour.x, b: m.colour.y, c: m.colour.z, d: std.f32.clamp(m.through, 0.0, 1.0), ..q })
+        s.marks.ready.push([crowd.to_u32(), m.copy.to_u32()])
+    }
+    s.marks.drawn = s.marks.ready.len()
+    let n = s.marks.ready.len()
+    if n == 0 { return }
+    let b = s.mark_base().buffer
+    op(mut cmd, mut at, [1, b, 0, from.to_u32(), (n * 12).to_u32()])
+    let motion = at.d
+    for half in 0u64..2 {
+        for i in 0..n {
+            let crowd = s.marks.ready[i][0].to_u64()
+            let k = s.marks.ready[i][1].to_u64()
+            let kind = s.crowds[crowd].kind
+            let o = std.simd.f32x4.splat(0.0)
+            if s.crowds[crowd].body != NONE {
+                let body = s.crowds[crowd].body.to_u64()
+                if half == 0 { o = s.kinds[kind].moves[k].now(s.bodies[body].clips, s.time, s.bodies[body].wide().to_f32(), false) } else if s.parted(crowd) { o = s.kinds[kind].overs[k].now(s.bodies[body], s.time, false) }
+            }
+            std.simd.f32x4.store_slice(o, mut data, at.d)
+            at.d += 4
+        }
+    }
+    op(mut cmd, mut at, [1, b + 1, 0, motion.to_u32(), (n * 4).to_u32(), 1, b + 1, (s.marks.room * 16).to_u32(), (motion + n * 4).to_u32(), (n * 4).to_u32()])
+    op(mut cmd, mut at, [1, b + 2, 0, at.d.to_u32(), 8])
+    for v in [std.f32.max(low[0], -1.0), std.f32.max(low[1], -1.0), std.f32.min(high[0], 1.0), std.f32.min(high[1], 1.0), s.marks.wide, s.marks.fill, 0.0, 0.0] { put(mut data, mut at, v) }
+}
+/// Their picture, once the depth of everything is known.
+pub fn Scene.mark_mask(s: Scene, mut cmd: [u32], mut at: Cursor) {
+    if s.marks.ready.len() == 0 { return }
+    let b = s.mark_base()
+    op(mut cmd, mut at, [16, 0, 0, 1, b.screen, 0, 0, 0])
+    for n in 0..s.marks.ready.len() {
+        let i = s.marks.ready[n][0].to_u64()
+        let look = s.crowds[i].look.to_u32()
+        let m = s.crowds[i].material
+        let mesh = s.mesh_buffer(s.crowds[i].mesh).to_u32()
+        op(mut cmd, mut at, [3, b.pipe + look, 4, 0, b.group + 2 * look])
+        if s.sheer[m].how == .Cut && s.materials[m].numbers.len() + s.materials[m].pictures.len() > 0 { op(mut cmd, mut at, [4, 1, b.group + 2 * look + 1]) }
+        op(mut cmd, mut at, [5, 0, mesh, 0, 8, mesh + 1, 5, 1, b.buffer, 0])
+        if s.crowds[i].body != NONE { op(mut cmd, mut at, [5, 3, s.tie_buffer(s.crowds[i].mesh).to_u32(), 0, 5, 4, b.buffer + 1, 0]) }
+        s.take_wraps(i, mut cmd, mut at)
+        if s.parted(i) { op(mut cmd, mut at, [5, 7, b.buffer + 1, (s.marks.room * 16).to_u32()]) }
+        op(mut cmd, mut at, [6, s.meshes[s.crowds[i].mesh].order.len().to_u32(), 1, n.to_u32()])
+    }
+    op(mut cmd, mut at, [7])
+}
+pub fn Scene.mark_draw(s: Scene, mut cmd: [u32], mut at: Cursor) {
+    if s.marks.ready.len() == 0 { return }
+    let b = s.mark_base()
+    let n = s.looks.len().to_u32()
+    op(mut cmd, mut at, [3, b.pipe + n, 4, 0, b.group + 2 * n, 9, 6])
+}
+
+/// Whether something that is there stands before this. Both distances are metres ahead, and the slack is for faces seen from the side.
+pub const UNHIDDEN: str = r#"
+@group(0) @binding(9) var deep_: texture_depth_multisampled_2d;
+fn unhidden(c: vec4f) -> bool { return F.side.w / (F.up.w - c.z) <= F.side.w / (F.up.w - textureLoad(deep_, vec2i(c.xy), 0)) * 1.004 + 0.01; }
+"#
+/// The colour, already taken times how strongly it shows.
+priv const MARKED: str = r#"
+@fragment fn fs(i: Out) -> @location(0) vec4f { /*holes*/ let k = select(i.own.a, 1.0, unhidden(i.clip)); return vec4f(saturate(i.own.rgb) * k, k); }
+"#
+/// The line: how much of what is marked lies within its width of here, looked for in two rings, the outer between dots so that its edge is soft.
+priv const LINED: str = r#"
+struct Lined { box_: vec4f, wide: f32, fill: f32 }
+@group(0) @binding(0) var<uniform> L: Lined;
+@group(0) @binding(1) var marked: texture_2d<f32>;
+@group(0) @binding(2) var edge_: sampler;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let q = vec2f(f32((0x16u >> i) & 1u), f32((0x34u >> i) & 1u)); return vec4f(mix(L.box_.xy, L.box_.zw, q), 0.0, 1.0); }
+fn for_eyes(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308)); }
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let here = textureLoad(marked, vec2i(p.xy), 0); let size = vec2f(textureDimensions(marked)); var o = here * L.fill;
+    if (here.a == 0.0) {
+        o = vec4f(0.0);
+        for (var k = 0; k < 16; k++) { let a = f32(k) * 0.3926991; o = max(o, textureSampleLevel(marked, edge_, (p.xy + vec2f(cos(a), sin(a)) * L.wide) / size, 0.0)); }
+        for (var k = 0; k < 8; k++) { let a = f32(k) * 0.7853982 + 0.2; o = max(o, textureSampleLevel(marked, edge_, (p.xy + vec2f(cos(a), sin(a)) * L.wide * 0.5) / size, 0.0)); }
+    }
+    if (o.a < 0.002) { discard; }
+    return vec4f(for_eyes(o.rgb / o.a) * o.a, o.a);
+}
+"#

@@ -1,0 +1,160 @@
+/// Handles in the world for moving, turning and sizing a thing with the pointer: for a level editor, or for putting things where they belong while the game runs. It is drawn with lines, see
+/// lines.blood, so `scene.lines.room` must be there: 200 will do for one.
+///   if g.touch(s.camera, x, y, wide, held) { tree.move_to(knot, g.at) }     with the pointer, as scene.point gets it
+///   g.draw(mut s)                                                           every frame it should be seen
+namespace bob
+
+@derive(Copy, Eq)
+pub enum Handles { Move, Turn, Size }
+/// at: the thing's place, which the handles change. how: which handles. size: how much of the picture's height they take. step: what moves go in, metres; 0 for none. angle: what turns go in,
+/// radians. own: along the thing's own ways and not the world's. over: which handle the pointer is on: 0 to 2 right, up, ahead; 3 to 5 the plane square to those; 6 the middle; NONE.
+pub struct Gizmo { pub at: Place, pub how: Handles = .Move, pub size: f32 = 0.16, pub step: f32 = 0.0, pub angle: f32 = 0.0, pub own: bool = false, pub over: u32 = NONE, priv held: bool = false, priv begun: Place = HERE, priv grip: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, priv part: f32 = 0.0 }
+
+pub fn Gizmo.new(at: Place, how: Handles) -> Gizmo { Gizmo { at, how } }
+/// How long a handle is here, so that it looks the same size from anywhere.
+priv fn Gizmo.long(g: Gizmo, c: Camera) -> f32 { std.f32.max(g.at.at.sub(c.eye).dot(c.ahead.unit()), c.near) * std.f32.tan(c.fov * 0.5) * 2.0 * g.size }
+priv fn Gizmo.way(g: Gizmo, k: u32) -> V3 {
+    let w = if k == 0 { v3(1.0, 0.0, 0.0) } else if k == 1 { v3(0.0, 1.0, 0.0) } else { v3(0.0, 0.0, 1.0) }
+    // while it is held the ways stay as they were
+    if g.own { (if g.held { g.begun.turn } else { g.at.turn }).rot(w) } else { w }
+}
+/// Where the line from `from` along `way` meets the plane through `on` that looks along `out`.
+pub fn meets_plane(from: V3, way: V3, on: V3, out: V3) -> Option<V3> {
+    let d = way.dot(out)
+    if std.f32.abs(d) < 1.0e-5 { return .None }
+    let t = on.sub(from).dot(out) / d
+    if t <= 0.0 { .None } else { .Some(from.add(way.mul(t))) }
+}
+/// How far along one line (through `at`, along `along`) the nearest place to the other is, and how far apart they are there. Both ways must be one metre long.
+pub fn nearest_on(at: V3, along: V3, from: V3, way: V3) -> Option<(f32, f32)> {
+    let w = at.sub(from)
+    let b = along.dot(way)
+    let d = 1.0 - b * b
+    if d < 1.0e-5 { return .None }
+    let t = (b * way.dot(w) - along.dot(w)) / d
+    let u = way.dot(w) + t * b
+    if u <= 0.0 { .None } else { .Some((t, at.add(along.mul(t)).sub(from.add(way.mul(u))).size())) }
+}
+/// A turn by so much about an axis one metre long, clockwise as one looks along it from behind: as yaw() for the upright one.
+pub fn turn_about(axis: V3, a: f32) -> Turn {
+    let (s, c) = std.f32.sin_cos(a * 0.5)
+    Turn { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: c }
+}
+@inline
+priv fn stepped(v: f32, step: f32) -> f32 { if step > 0.0 { std.f32.floor(v / step + 0.5) * step } else { v } }
+
+/// Which handle a line of sight goes to.
+priv fn Gizmo.under(g: Gizmo, c: Camera, way: V3) -> u32 {
+    let long = g.long(c)
+    let best = NONE
+    let near = long * 0.09
+    match g.how {
+        .Move => {
+            let d = g.at.at.sub(c.eye)
+            if d.sub(way.mul(d.dot(way))).size() < long * 0.1 { return 6 }
+            for k in 0u32..3 {
+                if nearest_on(g.at.at, g.way(k), c.eye, way) is .Some(q) { if q.0 > long * 0.12 && q.0 < long * 1.08 && q.1 < near {
+                    near = q.1
+                    best = k
+                } }
+            }
+            if best != NONE { return best }
+            for k in 0u32..3 {
+                if meets_plane(c.eye, way, g.at.at, g.way(k)) is .Some(p) {
+                    let q = p.sub(g.at.at)
+                    let (u, v) = (q.dot(g.way((k + 1) % 3)) / long, q.dot(g.way((k + 2) % 3)) / long)
+                    if u > 0.25 && u < 0.5 && v > 0.25 && v < 0.5 { return 3 + k }
+                }
+            }
+        }
+        .Turn => {
+            let far: f32 = 1.0e9
+            for k in 0u32..3 {
+                if meets_plane(c.eye, way, g.at.at, g.way(k)) is .Some(p) {
+                    // of two rings that cross there, the one in front
+                    let off = std.f32.abs(p.sub(g.at.at).size() - long)
+                    if off < long * 0.09 && p.sub(c.eye).size() < far {
+                        far = p.sub(c.eye).size()
+                        best = k
+                    }
+                }
+            }
+        }
+        .Size => { if meets_plane(c.eye, way, g.at.at, c.ahead.unit()) is .Some(p) { if std.f32.abs(p.sub(g.at.at).size() - long * 0.8) < long * 0.15 { best = 6 } } }
+    }
+    best
+}
+/// The pointer is at x, y (as Camera.through has them) with its button held or not. Whether the handles have it, in which case nothing else should; `at` has changed if it did.
+pub fn Gizmo.touch(mut g: Gizmo, c: Camera, x: f32, y: f32, wide: f32, held: bool) -> bool {
+    let way = c.through(x, y, wide)
+    if !held {
+        g.held = false
+        g.over = g.under(c, way)
+        return g.over != NONE
+    }
+    if g.held { g.pull(c, way); return true }
+    // pressed somewhere else and dragged here: not ours
+    if g.over == NONE { return false }
+    g.begun = g.at
+    g.held = true
+    let on = g.grasp(c, way)
+    g.grip = on.0
+    g.part = on.1
+    true
+}
+/// What the pointer holds: a place, and how far along or round that is.
+priv fn Gizmo.grasp(g: Gizmo, c: Camera, way: V3) -> (V3, f32) {
+    let at = g.begun.at
+    match g.how {
+        .Move => {
+            if g.over < 3 { return if nearest_on(at, g.way(g.over), c.eye, way) is .Some(q) { (at, q.0) } else { (at, g.part) } }
+            (meets_plane(c.eye, way, at, if g.over == 6 { c.ahead.unit() } else { g.way(g.over - 3) }) ?? g.grip, 0.0)
+        }
+        .Turn => {
+            let out = g.way(g.over)
+            let (a, b) = square_to(out)
+            if meets_plane(c.eye, way, at, out) is .Some(p) { (p, std.f32.atan2(p.sub(at).dot(b), p.sub(at).dot(a))) } else { (g.grip, g.part) }
+        }
+        .Size => if meets_plane(c.eye, way, at, c.ahead.unit()) is .Some(p) { (p, std.f32.max(p.sub(at).size(), 1.0e-4)) } else { (g.grip, g.part) }
+    }
+}
+priv fn Gizmo.pull(mut g: Gizmo, c: Camera, way: V3) {
+    let (p, part) = g.grasp(c, way)
+    match g.how {
+        .Move => {
+            if g.over < 3 { g.at.at = g.begun.at.add(g.way(g.over).mul(stepped(part - g.part, g.step))) } else {
+                let d = p.sub(g.grip)
+                if g.over == 6 { g.at.at = g.begun.at.add(v3(stepped(d.x, g.step), stepped(d.y, g.step), stepped(d.z, g.step))) } else {
+                    let (u, v) = (g.way((g.over - 2) % 3), g.way((g.over - 1) % 3))
+                    g.at.at = g.begun.at.add(u.mul(stepped(d.dot(u), g.step))).add(v.mul(stepped(d.dot(v), g.step)))
+                }
+            }
+        }
+        .Turn => { g.at.turn = turn_about(g.way(g.over), stepped(part - g.part, g.angle)).after(g.begun.turn) }
+        .Size => { g.at.scale = g.begun.scale * part / g.part }
+    }
+}
+
+priv fn hue(k: u32) -> V3 { if k == 0 { v3(0.85, 0.04, 0.04) } else if k == 1 { v3(0.08, 0.6, 0.03) } else if k == 2 { v3(0.04, 0.16, 1.0) } else { v3(0.8, 0.8, 0.8) } }
+/// Draws the handles over the picture, as lines of this frame. The one the pointer is on is yellow.
+pub fn Gizmo.draw(g: Gizmo, mut s: Scene) {
+    let long = g.long(s.camera)
+    let ahead = s.camera.ahead.unit()
+    let lit = v3(1.0, 0.75, 0.05)
+    match g.how {
+        .Move => {
+            for k in 0u32..3 {
+                let w = g.way(k)
+                s.lines.arrow(Line { from: g.at.at.add(w.mul(long * 0.12)), to: g.at.at.add(w.mul(long)), colour: if g.over == k { lit } else { hue(k) }, wide: 3.0, hidden: 1.0 }, long * 0.2)
+                let (u, v) = (g.way((k + 1) % 3).mul(long), g.way((k + 2) % 3).mul(long))
+                let q = Line { from: g.at.at, to: g.at.at, colour: if g.over == 3 + k { lit } else { hue(k) }, hidden: 1.0 }
+                let o = g.at.at.add(u.mul(0.25)).add(v.mul(0.25))
+                let (a, b, e) = (o.add(u.mul(0.25)), o.add(u.mul(0.25)).add(v.mul(0.25)), o.add(v.mul(0.25)))
+                for p in [(o, a), (a, b), (b, e), (e, o)] { s.lines.add(Line { from: p.0, to: p.1, ..q }) }
+            }
+            s.lines.ring(Line { from: g.at.at, to: ahead, colour: if g.over == 6 { lit } else { hue(3) }, hidden: 1.0 }, long * 0.08)
+        }
+        .Turn => { for k in 0u32..3 { s.lines.ring(Line { from: g.at.at, to: g.way(k), colour: if g.over == k { lit } else { hue(k) }, wide: 3.0, wide_to: 3.0, hidden: 1.0 }, long) } }
+        .Size => { s.lines.ring(Line { from: g.at.at, to: ahead, colour: if g.over == 6 { lit } else { hue(3) }, wide: 4.0, wide_to: 4.0, hidden: 1.0 }, long * 0.8) }
+    }
+}

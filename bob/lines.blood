@@ -1,0 +1,103 @@
+/// Lines in the world, for seeing what a game thinks: where a walker means to go, how large a trigger is, which way a wall looks. They last one frame, so what is still true is said again in the
+/// next, and nothing has to be tidied up. All of them are one draw, over the finished picture, in colours that no light changes.
+namespace bob
+
+/// wide: in pixels, at either end. hidden: how strongly it shows where something stands before it, 0 to 1.
+@derive(Copy)
+pub struct Line { pub from: V3, pub to: V3, pub colour: V3, pub wide: f32 = 2.0, pub wide_to: f32 = 2.0, pub hidden: f32 = 0.25 }
+/// room: how many lines a frame at most, 0 for none; choose before start(). lost: how many found no room in the last frame.
+pub struct Lines { pub room: u64, pub list: Vec<Line>, pub lost: u64, priv drawn: u64 }
+pub fn Lines.new() -> Lines { Lines { room: 0, list: [], lost: 0, drawn: 0 } }
+pub fn Lines.on(l: Lines) -> bool { l.room > 0 }
+
+pub fn Lines.add(mut l: Lines, q: Line) { if l.list.len() < l.room { l.list.push(q) } else { l.lost += 1 } }
+pub fn Scene.line(mut s: Scene, from: V3, to: V3, colour: V3) { s.lines.add(Line { from, to, colour }) }
+/// A line with a head. Its head is as long as `head`, in metres.
+pub fn Lines.arrow(mut l: Lines, q: Line, head: f32) {
+    let way = q.to.sub(q.from)
+    let long = way.size()
+    if long < 1.0e-6 { return }
+    let neck = q.from.add(way.mul(std.f32.max(0.0, 1.0 - head / long)))
+    l.add(Line { to: neck, wide_to: q.wide, ..q })
+    l.add(Line { from: neck, wide: q.wide * 5.0, wide_to: 0.0, ..q })
+}
+pub fn Scene.arrow(mut s: Scene, from: V3, to: V3, colour: V3) { s.lines.arrow(Line { from, to, colour }, to.sub(from).size() * 0.2) }
+/// Any two ways square to this one and to each other.
+pub fn square_to(way: V3) -> (V3, V3) {
+    let a = (if std.f32.abs(way.y) < 0.9 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }).cross(way).unit()
+    (a, way.cross(a))
+}
+/// A circle round `q.from`, looking along `q.to`, which must be one metre long.
+pub fn Lines.ring(mut l: Lines, q: Line, radius: f32) {
+    let (a, b) = square_to(q.to)
+    let was = q.from.add(a.mul(radius))
+    for k in 1u64..49 {
+        let (s, c) = std.f32.sin_cos(std.f32.TAU * k.to_f32() / 48.0)
+        let next = q.from.add(a.mul(c * radius)).add(b.mul(s * radius))
+        l.add(Line { from: was, to: next, ..q })
+        was = next
+    }
+}
+pub fn Scene.ring(mut s: Scene, at: V3, out: V3, radius: f32, colour: V3) { s.lines.ring(Line { from: at, to: out, colour }, radius) }
+/// A ball, as three circles.
+pub fn Scene.ball_lines(mut s: Scene, at: V3, radius: f32, colour: V3) { for w in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)] { s.ring(at, w, radius, colour) } }
+/// The twelve edges of a box of these half sizes, placed anywhere.
+pub fn Scene.box_lines(mut s: Scene, at: Place, half: V3, colour: V3) {
+    let corner: [V3; 8] = [at.at; 8]
+    for i in 0u64..8 { corner[i] = at.at.add(at.turn.rot(v3(if i & 1 == 0 { half.x } else { 0.0 - half.x }, if i & 2 == 0 { half.y } else { 0.0 - half.y }, if i & 4 == 0 { half.z } else { 0.0 - half.z }).mul(at.scale))) }
+    for i in 0u64..8 { for bit in [1u64, 2, 4] { if i & bit == 0 { s.line(corner[i], corner[i | bit], colour) } } }
+}
+/// Which way is right (red), up (green) and ahead (blue) there.
+pub fn Scene.axes(mut s: Scene, at: Place, long: f32) {
+    for w in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)] { s.arrow(at.at, at.at.add(at.turn.rot(w).mul(long * at.scale)), v3(0.9, 0.05, 0.05).mul(w.x).add(v3(0.1, 0.7, 0.05).mul(w.y)).add(v3(0.05, 0.2, 1.0).mul(w.z))) }
+}
+
+pub fn Scene.line_base(s: Scene) -> Start {
+    let b = s.mark_base()
+    if !s.marks.on() { return b }
+    let n = s.looks.len().to_u32()
+    Start { volume: 0, screen: b.screen + 1, pipe: b.pipe + n + 1, group: b.group + 2 * n + 1, buffer: b.buffer + 3 }
+}
+priv fn line_buffers(l: Lines) -> str { ",[${l.room * 48},\"storage\"]" }
+priv fn line_groups(s: Scene, mut o: std.bytes.Bytes) {
+    let b = s.line_base()
+    o.push_str(",[${b.pipe},0,[[\"buffer\",0],[\"buffer\",${b.buffer}],[\"screen\",2,9]]]")
+}
+priv fn line_shader() -> str { "$COMMON$UNHIDDEN$DRAWN_LINES" }
+/// Sends the lines of this frame, and forgets them.
+pub fn Scene.line_step(mut s: Scene, mut cmd: [u32], mut data: [f32], mut at: Cursor) {
+    let n = s.lines.list.len()
+    s.lines.drawn = n
+    if n == 0 { return }
+    op(mut cmd, mut at, [1, s.line_base().buffer, 0, at.d.to_u32(), (n * 12).to_u32()])
+    for q in s.lines.list {
+        put4(mut data, mut at, q.from, q.wide)
+        put4(mut data, mut at, q.to, q.wide_to)
+        put4(mut data, mut at, q.colour, q.hidden)
+    }
+    s.lines.list.clear()
+}
+pub fn Scene.line_draw(s: Scene, mut cmd: [u32], mut at: Cursor) {
+    let b = s.line_base()
+    if s.lines.drawn > 0 { op(mut cmd, mut at, [3, b.pipe, 4, 0, b.group, 9, (s.lines.drawn * 6).to_u32()]) }
+}
+/// Each line is two triangles, a pixel wider than it is so that its edges can be soft. What is behind the eye is cut off first.
+priv const DRAWN_LINES: str = r#"
+struct Line { a: vec4f, b: vec4f, c: vec4f }
+@group(0) @binding(1) var<storage, read> lines: array<Line>;
+struct Out { @builtin(position) clip: vec4f, @location(0) across: f32, @location(1) half_: f32, @location(2) @interpolate(flat) c: vec4f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Out {
+    let l = lines[i / 6u]; let k = i % 6u; let end = f32((0x16u >> k) & 1u); let side = f32((0x34u >> k) & 1u) * 2.0 - 1.0; let size = vec2f(textureDimensions(deep_));
+    var a = F.view * vec4f(l.a.xyz, 1.0); var b = F.view * vec4f(l.b.xyz, 1.0); var wa = l.a.w; var wb = l.b.w; let least = max(F.side.w / F.up.w, 1e-4) * 1.001;
+    if (a.w < least && b.w < least) { return Out(vec4f(0.0, 0.0, 2.0, 1.0), 0.0, 0.0, vec4f(0.0)); }
+    if (a.w < least) { let t = (least - a.w) / (b.w - a.w); a = mix(a, b, t); wa = mix(wa, wb, t); } else if (b.w < least) { let t = (least - b.w) / (a.w - b.w); b = mix(b, a, t); wb = mix(wb, wa, t); }
+    let pa = a.xy / a.w * 0.5 * size; let pb = b.xy / b.w * 0.5 * size; let d = pb - pa; let way = select(vec2f(1.0, 0.0), d / max(length(d), 1e-6), dot(d, d) > 1e-8);
+    let half_ = mix(wa, wb, end) * 0.5; let q = mix(pa, pb, end) + vec2f(-way.y, way.x) * side * (half_ + 1.0);
+    return Out(vec4f(q / (0.5 * size), mix(a.z / a.w, b.z / b.w, end), 1.0), side * (half_ + 1.0), half_, vec4f(l.c));
+}
+fn for_eyes(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308)); }
+@fragment fn fs(i: Out) -> @location(0) vec4f {
+    let k = saturate(i.half_ + 0.5 - abs(i.across)) * select(i.c.a, 1.0, unhidden(i.clip)); if (k < 0.004) { discard; }
+    return vec4f(for_eyes(saturate(i.c.rgb)) * k, k);
+}
+"#

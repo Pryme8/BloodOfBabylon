@@ -87,6 +87,8 @@ priv fn Tree.dressed(mut t: Tree, i: u64, wears: u64, copy: u32, kind: bool) {
     t.knots[i].stale = true
     t.stale = true
 }
+/// Is it this copy that shows it? For telling what the pointer found.
+pub fn Tree.shows(t: Tree, i: u64, crowd: u64, copy: u64) -> bool requires t.has(i) { !t.knots[i].kind && t.knots[i].wears == crowd.to_u32() && t.knots[i].copy == copy.to_u32() }
 /// Shows it as nothing.
 pub fn Tree.bare(mut t: Tree, mut s: Scene, i: u64) requires t.has(i) {
     let k = t.knots[i]

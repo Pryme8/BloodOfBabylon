@@ -68,7 +68,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Node Material | ✅ | — |  |
 | Shader Material | ✅ | ✅ | every material is one |
 | Material Plugins | ✅ | ⚡ | a layer (`coat`, `fuzz`, `grain`, `flesh`, …) is put in by naming it; not any code anywhere |
-| Material Stencil | ✅ | — |  |
+| Material Stencil | ✅ | ⚡ | what it is mostly for, outlines, with `Scene.mark`; no stencil of your own |
 | PBR Clear Coat | ✅ | ✅ | with a roughness and a normal of its own |
 | PBR Sheen | ✅ | ✅ |  |
 | PBR Anisotropy | ✅ | ✅ |  |
@@ -290,7 +290,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Level of Detail (LOD) | ⚡ | ✅ | any count of levels, without a pop; `thin()` makes them by itself |
 | Ray Casting / Picking | ✅ | ✅ | `Scene.first`, and `Scene.first_body`, which names the bone |
 | WebXR / VR / AR | ⚡ | 🚫 |  |
-| Glow / Highlight Layer | ⚡ | ⚡ | glare, with `effects.on` |
+| Glow / Highlight Layer | ⚡ | ✅ | glare with `effects.on`, outlines with `marks` |
 | Screen-Space Reflections | ⚡ | ✅ | `scene.echo` |
 | SSAO | ✅ | ✅ | `scene.corners` |
 | Lens Flare | — | — |  |
@@ -303,7 +303,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Device Lost Recovery | ✅ | ✅ | `scene.again`; the game keeps its state |
 | OffscreenCanvas / Worker Rendering | ✅ | — |  |
 | Text Rendering | ✅ | ✅ | `scene.words`: distance fields, any fonts, tags in the text, one draw |
-| Gizmos | ✅ | — |  |
+| Gizmos | ✅ | ⚡ | `Gizmo`: moving, turning, sizing, with steps, along the world or the thing; one size for all three ways, as everything here has |
 | Geometry Buffer Renderer | ✅ | — |  |
 | Large World Rendering (Floating Origin) | ✅ | — |  |
 | Scene Optimizer | — | — |  |
