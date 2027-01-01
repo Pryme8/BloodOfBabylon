@@ -8,7 +8,14 @@ pub struct Card {
     pub queue: Queue,
     s: Shape,
     buffers: Vec<Buffer>,
-    files: Vec<TextureView>,
+    files: files::Files,
+    around: Option<TextureView>,
+    format: TextureFormat,
+    /// what pictures from other cameras are drawn by way of, by the names of those
+    sides: std::collections::HashMap<String, (Set, Texture)>,
+    fitted: Option<(RenderPipeline, Sampler)>,
+    /// the card was taken away: everything is to be made again
+    pub lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
     volumes: Vec<Texture>,
     volume_views: Vec<TextureView>,
     samplers: [(&'static str, Sampler); 6],
@@ -98,7 +105,11 @@ impl Card {
         let want = Features::TIMESTAMP_QUERY | Features::TEXTURE_COMPRESSION_BC | Features::RG11B10UFLOAT_RENDERABLE | Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | Features::FLOAT32_FILTERABLE;
         let have = adapter.features() & want;
         let (dev, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor { label: None, required_features: have, required_limits: adapter.limits(), memory_hints: MemoryHints::Performance }, None)).map_err(|e| e.to_string())?;
-        dev.on_uncaptured_error(Box::new(|e| eprintln!("GPU: {e}")));
+        let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (gone, quiet) = (lost.clone(), lost.clone());
+        // a new driver, or a laptop that went to sleep
+        dev.set_device_lost_callback(move |_, _| gone.store(true, std::sync::atomic::Ordering::Relaxed));
+        dev.on_uncaptured_error(Box::new(move |e| if !quiet.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("GPU: {e}") }));
         let s = Shape::read(p.text()?, if have.contains(Features::RG11B10UFLOAT_RENDERABLE) { TextureFormat::Rg11b10Ufloat } else { TextureFormat::Rgba16Float });
         let buffers = list(&s.text["buffers"]).iter().map(|q| {
             let usage = q[1].as_str().unwrap_or("").split('+').fold(BufferUsages::COPY_DST, |u, n| u | match n { "uniform" => BufferUsages::UNIFORM, "storage" => BufferUsages::STORAGE, "vertex" => BufferUsages::VERTEX, "index" => BufferUsages::INDEX, "indirect" => BufferUsages::INDIRECT, o => panic!("no use called {o}") });
@@ -106,7 +117,14 @@ impl Card {
         }).collect();
         let nothing = dev.create_buffer(&BufferDescriptor { label: None, size: 16, usage: BufferUsages::VERTEX, mapped_at_creation: false });
         let files = files::load_all(&dev, &queue, list(&s.text["files"]), base, &p.made)?;
-        if !s.text["around"].is_null() { return Err("light from a picture of the surroundings is not on Windows yet".into()); }
+        let around = match &s.text["around"] {
+            Value::Null => None,
+            q => {
+                let name = q[0].as_str().unwrap_or("");
+                let read = if p.made.contains_key(name) { vec![] } else { crate::disk::read(&format!("{base}{name}"))? };
+                Some(crate::around::load(&dev, &queue, p.made.get(name).unwrap_or(&read), num(&q[1]) as u32, num(&q[2]) as u32, list(&q[3])).map_err(|e| format!("{name}: {e}"))?)
+            }
+        };
         let volumes: Vec<Texture> = list(&s.text["volumes"]).iter().map(|q| {
             let deep = q.get(2).map_or(0, num) as u32;
             dev.create_texture(&TextureDescriptor {
@@ -141,18 +159,21 @@ impl Card {
         let timing = have.contains(Features::TIMESTAMP_QUERY).then(|| Timing {
             set: dev.create_query_set(&QuerySetDescriptor { label: None, ty: QueryType::Timestamp, count: 24 }), buf: dev.create_buffer(&BufferDescriptor { label: None, size: 24 * 256, usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC, mapped_at_creation: false }), reads: vec![], period: queue.get_timestamp_period() as f64,
         });
-        Ok(Card { dev, queue, s, buffers, files, volumes, volume_views, samplers, pipes, empty, nothing, set: None, size: (0, 0), timing, times: [0.0; 12] })
+        Ok(Card { dev, queue, s, buffers, files, around, format, lost, sides: Default::default(), fitted: None, volumes, volume_views, samplers, pipes, empty, nothing, set: None, size: (0, 0), timing, times: [0.0; 12] })
     }
 
     /// The pictures a frame of this size is drawn by way of. What does not follow the size stays, and what was drawn into it.
     pub fn fit(&mut self, w: u32, h: u32) {
         if self.size == (w, h) { return; }
         self.size = (w, h);
+        self.sides.clear();
         let old = self.set.take().map_or(vec![], |q| q.screens);
-        let mut old = old.into_iter().map(Some).collect::<Vec<_>>();
-        old.resize_with(self.s.screens.len(), || None);
-        let screens: Vec<Texture> = self.s.screens.iter().zip(old).map(|(q, was)| {
-            if let (true, Some(t)) = (q.size > 0, was) { return t; }
+        self.set = Some(self.pictures(w, h, |i, size| if size > 0 { old.get(i).cloned() } else { None }));
+    }
+    /// The pictures a frame of this size is drawn by way of, but for those there are already.
+    fn pictures(&self, w: u32, h: u32, kept: impl Fn(usize, i64) -> Option<Texture>) -> Set {
+        let screens: Vec<Texture> = self.s.screens.iter().enumerate().map(|(i, q)| {
+            if let Some(t) = kept(i, q.size) { return t; }
             let (width, height) = if q.size > 0 { (q.size as u32, q.size as u32) } else { (w.div_ceil(1 << -q.size), h.div_ceil(1 << -q.size)) };
             let unread = q.count > 1 && !(self.s.deep() && q.format == TextureFormat::Depth32Float);
             self.dev.create_texture(&TextureDescriptor {
@@ -174,7 +195,7 @@ impl Card {
             let entries: Vec<BindGroupEntry> = entries.iter().enumerate().map(|(k, e)| {
                 let (kind, i) = (e[0].as_str().unwrap_or(""), num(&e[1]) as usize);
                 BindGroupEntry { binding: e.get(2).and_then(|v| v.as_u64()).unwrap_or(k as u64) as u32, resource: match kind {
-                    "buffer" => self.buffers[i].as_entire_binding(), "screen" => BindingResource::TextureView(&views[i]), "file" => BindingResource::TextureView(&self.files[i]), "volume" => BindingResource::TextureView(&self.volume_views[i]),
+                    "buffer" => self.buffers[i].as_entire_binding(), "screen" => BindingResource::TextureView(&views[i]), "around" => BindingResource::TextureView(self.around.as_ref().expect("no surroundings")), "file" => BindingResource::TextureView(&self.files.views[i]), "volume" => BindingResource::TextureView(&self.volume_views[i]),
                     "shadow" | "level" => BindingResource::TextureView(own[k].as_ref().unwrap()),
                     name => BindingResource::Sampler(&self.samplers.iter().find(|q| q.0 == name).unwrap_or_else(|| panic!("nothing called {name}")).1),
                 } }
@@ -183,12 +204,38 @@ impl Card {
             let layout = match &self.pipes[num(&g[0]) as usize] { Pipe::Draw(p) => p.get_bind_group_layout(slot), Pipe::Work(p) => p.get_bind_group_layout(slot) };
             groups.push(Some(self.dev.create_bind_group(&BindGroupDescriptor { label: None, layout: &layout, entries: &entries })));
         }
-        self.set = Some(Set { screens, views, groups, levels: Default::default() });
+        Set { screens, views, groups, levels: Default::default() }
+    }
+    /// Films go on: what there is new of them goes to the card.
+    pub fn films(&self) { for (f, t) in &self.files.films { if let Some(b) = f.take() { crate::around::write(&self.queue, t, 0, &b, f.size.0 * 4, f.size.0, f.size.1); } } }
+    /// One list of commands for a picture from another camera. It has pictures of its own, as large as itself; the shadows and the picture of the frame before are those of the main camera.
+    pub fn aside(&mut self, view: u32, c: &[u32], data: &[f32]) {
+        let Some(name) = self.s.text["views"][view as usize].as_str().map(str::to_string) else { return };
+        let Some(to) = self.files.live.get(&name).cloned() else { return };
+        let (mut set, t) = self.sides.remove(&name).unwrap_or_else(|| {
+            let main = &self.set.as_ref().expect("fit() comes first").screens;
+            let set = self.pictures(to.width(), to.height(), |i, size| if size > 0 || self.s.echo > 0 && !self.s.bends && i == self.s.echo { Some(main[i].clone()) } else { None });
+            let t = self.dev.create_texture(&TextureDescriptor { label: None, size: to.size(), mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: self.format, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, view_formats: &[] });
+            (set, t)
+        });
+        let from = t.create_view(&Default::default());
+        self.run(&mut set, c, data, &from, false);
+        self.sides.insert(name, (set, t));
+        // colours are for the eye in both
+        let (dev, format) = (&self.dev, TextureFormat::Rgba8Unorm);
+        let (pipe, smooth) = self.fitted.get_or_insert_with(|| (crate::around::filler(dev, FIT, "fs", format), dev.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..Default::default() })));
+        let mut enc = dev.create_command_encoder(&Default::default());
+        crate::around::fill(dev, &mut enc, pipe, &to.create_view(&TextureViewDescriptor { format: Some(format), ..Default::default() }), &[BindingResource::TextureView(&from), BindingResource::Sampler(smooth)]);
+        self.queue.submit([enc.finish()]);
     }
 
     /// Plays one list of commands into a picture.
     pub fn play(&mut self, c: &[u32], data: &[f32], target: &TextureView) {
-        let set = self.set.as_mut().expect("fit() comes first");
+        let mut set = self.set.take().expect("fit() comes first");
+        self.run(&mut set, c, data, target, true);
+        self.set = Some(set);
+    }
+    fn run(&mut self, set: &mut Set, c: &[u32], data: &[f32], target: &TextureView, main: bool) {
         // views the list asks for, made once
         let mut i = 0;
         while i < c.len() {
@@ -197,14 +244,14 @@ impl Card {
             match op { 14 => want(0, c[i + 1], 0), 17 => want(c[i + 1], c[i + 2], 0), 16 => for k in 0..c[i + 3] as usize { let q = &c[i + 4 + k * 4..]; want(q[0], q[1], q[2]); }, _ => {} }
             i += 1 + long(op, &c[i + 1..]);
         }
-        let (set, s) = (self.set.as_ref().unwrap(), &self.s);
+        let (set, s) = (&*set, &self.s);
         let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) };
         let mut enc = self.dev.create_command_encoder(&Default::default());
         let clear = |view, resolve, store: bool| Some(RenderPassColorAttachment { view, resolve_target: resolve, ops: Operations { load: LoadOp::Clear(Color::BLACK), store: if store { StoreOp::Store } else { StoreOp::Discard } } });
         let mut draw: Option<RenderPass<'static>> = None;
         let mut work: Option<ComputePass<'static>> = None;
         let (mut ordered, mut bound, mut last) = (false, 0u32, 0);
-        let time = self.timing.as_ref().map(|t| &t.set);
+        let time = self.timing.as_ref().filter(|_| main).map(|t| &t.set);
         let taken = std::cell::Cell::new(0u32);
         let stamps = |a: Option<u32>, b: Option<u32>| { for q in [a, b].into_iter().flatten() { taken.set(taken.get() | 1 << q); } time.filter(|_| a.is_some() || b.is_some()).map(|query_set| RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: a, end_of_pass_write_index: b }) };
         let mut i = 0;
@@ -254,7 +301,7 @@ impl Card {
                 15 => draw.as_mut().unwrap().draw_indirect(&self.buffers[a[0] as usize], a[1] as u64),
                 10 => {
                     let p = a[0];
-                    if p != 7 { taken.set(taken.get() | 1 << (p * 2) | if p < 7 { 2 << (p * 2) } else { 0 }); }
+                    if main && p != 7 { taken.set(taken.get() | 1 << (p * 2) | if p < 7 { 2 << (p * 2) } else { 0 }); }
                     let times = time.filter(|_| p != 7).map(|query_set| ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: Some(p * 2), end_of_pass_write_index: (p < 7).then_some(p * 2 + 1) });
                     work = Some(enc.begin_compute_pass(&ComputePassDescriptor { label: None, timestamp_writes: times }).forget_lifetime());
                 }
@@ -283,7 +330,7 @@ impl Card {
         drop((draw, work));
         let taken = taken.get();
         let mut reading = None;
-        if let Some(t) = &mut self.timing {
+        if let (Some(t), true) = (&mut self.timing, main) {
             use std::sync::atomic::Ordering::*;
             // the times of a frame a few back, if they have come
             for r in &t.reads {
@@ -311,6 +358,11 @@ impl Card {
     }
 }
 
+/// A picture of any size drawn into another.
+const FIT: &str = "@group(0) @binding(0) var a: texture_2d<f32>; @group(0) @binding(1) var s: sampler;
+struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0; return Out(vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, 0.0, 1.0), q); }
+@fragment fn fs(i: Out) -> @location(0) vec4f { let p = vec2f(dpdx(i.uv.x), dpdy(i.uv.y)) * 0.25; return (textureSampleLevel(a, s, i.uv - p, 0.0) + textureSampleLevel(a, s, i.uv + p, 0.0) + textureSampleLevel(a, s, i.uv + vec2f(p.x, -p.y), 0.0) + textureSampleLevel(a, s, i.uv + vec2f(-p.x, p.y), 0.0)) * 0.25; }";
 /// How many words follow a command.
 fn long(op: u32, a: &[u32]) -> usize {
     match op { 7 | 20 => 0, 2 | 3 | 8 | 9 | 10 | 19 => 1, 4 | 14 | 15 | 17 => 2, 5 | 6 | 11 | 12 | 13 | 18 => 3, 1 => 4, 16 => 3 + a[2] as usize * 4, o => panic!("bad command {o}") }

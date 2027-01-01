@@ -527,18 +527,26 @@ A new driver or a laptop going to sleep can take the card away. Export `<app>_ag
 
 ## On Windows, without a browser
 
-The same game, built as a library, plays in a window of its own by way of Vulkan, or DirectX 12 with `--dx12`:
+The same game, built as a library, plays in a window of its own by way of Vulkan. Build the player once, with Rust:
 
 ```
-blood build starter --release --emit cdylib -o build/game.dll
 cd native && cargo build --release && cd ..
-native/target/release/bob build/demo.dll demo --number 12 --number 0
-native/target/release/bob build/game.dll game --text " " --text " " --text " " --font system-ui --sound - --sound - --sound -
 ```
 
-`--file`, `--text`, `--font` and `--number` are what the game is begun with, in order. `--font` takes a font of Windows, several with commas between, or the very words the page has, `'{"font": {"name": "Mine", "url": "mine.ttf"}, "icons": ["skull.png"]}'`; fonts of your own must be ttf or otf, not woff2. One `--sound` for each recording (wav, mp3, ogg, flac, m4a), or `-` for one the game makes itself; `--quiet` begins without sound, and M turns it on and off. Keys, pointer, buttons and typing go to the same exports as on the page, see `web/game.js`; `--lock` lets a click catch the mouse and Escape let go of it.
+Then a game is one file, `game.json`, which says what its page says to `run()`: the files it is begun with, its sounds, its name. `starter/game.json` is one to copy; all it can say is at the top of `native/src/game.rs`. Blood's compiler must be on PATH, or BLOOD say where it is.
 
-`native/` does what `web/bob.js` does and decides nothing either: it reads what `<app>_start` says, then plays the commands of `<app>_frame`. `--free` does not wait for the screen, F11 fills it, `--bench 600` measures without a window and `--shot out.png` keeps a picture. `BOB_TELL=1` says which program or pass is slow or stuck. Use Vulkan: DirectX 12 for now goes through Microsoft's old compiler, which took 16 seconds over bounced light and was not done with the simulated sky after 50, where Vulkan has either ready in a tenth of one.
+```
+native/target/release/bob starter/game.json --build
+native/target/release/bob pack starter/game.json build/MyGame
+```
+
+The first builds and plays it. The second makes a folder to give away: an .exe with the game's name and icon that opens without a console, the game, and every file it asked for in its first second; name others under `"also"`. All of them must lie beside or below `game.json`. Nothing needs to be installed where it is played but a driver for the graphics card.
+
+What the page can do is here too: text and buttons, sound, light from `.env` and `.hdr` pictures and sky boxes, pictures from other cameras, films (whatever Windows itself can play), gamepads that speak XInput, `scene.renew()`, and a graphics card that is lost and comes back. Draco, meshopt and KTX2 make downloads small but cost time at every start, so they are opened once, by the page's own decoders by way of node, into `prepared/` beside the game; a packed game takes that along and needs no node. Fonts are those of Windows or your own ttf and otf, not woff2. M turns the sound off and on, F11 fills the screen, and `"lock": true` lets a click catch the mouse and Escape let go of it.
+
+A game can be begun by hand as well: `bob build/demo.dll demo --number 12 --number 0`, with `--begin`, `--file`, `--text`, `--font`, `--sky`, `--number` and `--sound` in order. `--free` does not wait for the screen, `--bench 600` measures without a window, `--shot out.png` keeps a picture, `--quiet` begins without sound. `BOB_TELL=1` says which program or pass is slow or stuck.
+
+`native/` does what `web/bob.js` does and decides nothing either. DirectX 12 (`--dx12`, or by itself where there is no Vulkan) goes through Microsoft's old compiler, which took 16 seconds over bounced light and was not done with the simulated sky after 50, where Vulkan has either ready in a tenth of one.
 
 | 1280×720, RTX 5080, ms a frame | page | Windows |
 | --- | --- | --- |
@@ -547,4 +555,4 @@ native/target/release/bob build/game.dll game --text " " --text " " --text " " -
 | 300 lights | 0.35 | 0.27 |
 | simulated sky over a city | 1.5 | 1.4 |
 
-**Not there yet:** gamepads, light from a picture of the surroundings, squeezed models and pictures, films, and pictures from other cameras.
+**Not there:** gamepads that do not speak XInput, letting the page paint a `Picture.live` (there is no page), AVIF pictures, and `web/sky.js` and fonts from addresses on the net.

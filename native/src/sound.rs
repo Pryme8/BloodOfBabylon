@@ -98,7 +98,7 @@ fn recording(path: &str) -> Result<(Vec<f32>, u32), String> {
     use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error, io::MediaSourceStream, probe::Hint};
     let mut hint = Hint::new();
     if let Some(e) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) { hint.with_extension(e); }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = std::io::Cursor::new(crate::disk::read(path)?);
     let mut f = symphonia::default::get_probe().format(&hint, MediaSourceStream::new(Box::new(file), Default::default()), &Default::default(), &Default::default()).map_err(|e| e.to_string())?.format;
     let track = f.default_track().ok_or("there is nothing in it")?;
     let (id, mut rate) = (track.id, track.codec_params.sample_rate.unwrap_or(48000));

@@ -1,44 +1,75 @@
 //! bob for Windows. It loads a game written in Blood, the same source the page runs as wasm, here built as a library, and plays its commands on Vulkan, or on DirectX 12 with --dx12, whose compiler takes far longer over large programs.
-//!   bob game.dll game [--begin game_new] [--file a.glb] [--text a.glb] [--number 3] ...   what the game is begun with, in order
+//!   bob starter/game.json [--build]          plays what the file describes, see game.rs; --build has Blood build it first
+//!   bob pack starter/game.json build/MyGame  builds it and makes a folder that can be given away: an .exe, the game, and the files it needs
+//!   bob game.dll game [--begin game_new] [--file a.glb] [--text a.glb] [--number 3] ...   the same by hand: what the game is begun with, in order
 //!       [--font system-ui]        letters for its text, as one more file, see font.rs
+//!       [--sky sky/dusk]          six pictures of a sky box, as one more file, see around.rs
 //!       [--sound shot.ogg] ...    its recordings in order, - for one it makes itself; --quiet begins without sound, M turns it on and off
-//!       [--base demo/] [--lock] [--dx12] [--free] [--size 1280x720] [--bench 600] [--shot out.png] [--time 30]
-//! --lock: a click catches the mouse, for looking about; Escape lets go of it. --free: no waiting for the screen. --bench: that many frames without a window, and what they cost. --shot: one picture, without a window.
+//!   and with any of them: [--base demo/] [--lock] [--full] [--dx12] [--free] [--size 1280x720] [--bench 600] [--shot out.png] [--time 30]
+//! --lock: a click catches the mouse, for looking about; Escape lets go of it. --full: all of the screen, as F11 does. --free: no waiting for the screen. --bench: that many frames without a window, and what they cost. --shot: one picture, without a window.
+//! Without any words it plays the game.json that lies beside it.
+mod around;
 mod card;
+mod disk;
 mod files;
+mod film;
 mod font;
+mod game;
+mod pad;
 mod program;
 mod sound;
 use card::Card;
-use program::{Given, Program};
+use game::{Plan, Wish};
+use program::Program;
 use std::{sync::Arc, time::Instant};
 use wgpu::*;
 use winit::{application::ApplicationHandler, event::*, event_loop::{ActiveEventLoop, EventLoop}, keyboard::{Key, KeyCode, NamedKey, PhysicalKey}, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
-
-struct Wish { base: String, vulkan: bool, free: bool, size: (u32, u32), bench: u32, shot: Option<String>, time: f32, lock: bool, sounds: Vec<String>, quiet: bool }
 
 fn instance(vulkan: bool) -> Instance {
     let near = |n: &str| std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(n))).filter(|p| p.exists()).map(|p| p.to_string_lossy().into_owned());
     // Microsoft's newer compiler makes quicker programs, if it lies beside this one
     let shader_compiler = match (near("dxcompiler.dll"), near("dxil.dll")) { (Some(dxc_path), Some(dxil_path)) => Dx12Compiler::DynamicDxc { dxc_path, dxil_path }, _ => Dx12Compiler::Fxc };
-    Instance::new(&InstanceDescriptor { backends: if vulkan { Backends::VULKAN } else { Backends::DX12 }, flags: InstanceFlags::empty(), backend_options: BackendOptions { dx12: Dx12BackendOptions { shader_compiler }, ..Default::default() } })
+    let of = |backends| Instance::new(&InstanceDescriptor { backends, flags: InstanceFlags::empty(), backend_options: BackendOptions { dx12: Dx12BackendOptions { shader_compiler: shader_compiler.clone() }, ..Default::default() } });
+    if vulkan { let i = of(Backends::VULKAN); if i.enumerate_adapters(Backends::VULKAN).iter().any(|a| a.get_info().device_type != DeviceType::Cpu) { return i; } eprintln!("there is no Vulkan here: DirectX 12 in its place"); }
+    of(Backends::DX12)
 }
 fn adapter(i: &Instance, s: Option<&Surface>) -> Result<Adapter, String> {
     pollster::block_on(i.request_adapter(&RequestAdapterOptions { power_preference: PowerPreference::HighPerformance, compatible_surface: s, force_fallback_adapter: false })).ok_or_else(|| "no graphics card that can do this".into())
 }
 
+/// One frame, but for its last list, which is for the screen: how many words that has, or nothing if the scene is another one now and everything is to be made anew.
+fn frame(p: &mut Program, c: &mut Card, t: f32, wide: f32) -> Result<Option<usize>, String> {
+    c.films();
+    loop {
+        let n = p.list(t, wide)?;
+        match p.cmd[0] {
+            // pictures from other cameras come first, each a whole list of its own
+            19 => c.aside(p.cmd[1], &p.cmd[..n], &p.data),
+            21 => return if p.again() { Ok(None) } else { Err("the game wants everything anew but has no `again`".into()) },
+            _ => return Ok(Some(n)),
+        }
+    }
+}
+/// BOB_CALL='demo_turn_to 19 300' calls that once, a while after the beginning; BOB_CALL=lose takes the graphics card away.
+fn called(p: &Program, c: &Card) {
+    let Some(q) = std::env::var("BOB_CALL").ok().filter(|q| !q.is_empty()) else { return };
+    let (name, rest) = q.split_once(' ').unwrap_or((&q, ""));
+    if name == "lose" { c.dev.destroy(); let _ = c.dev.poll(Maintain::Wait); } else { p.call(name, &rest.split(' ').filter_map(|n| n.parse().ok()).collect::<Vec<_>>()); }
+}
+
 /// Frames without a window, for measuring and for looking at one.
-fn unseen(mut p: Program, w: &Wish) -> Result<(), String> {
+fn unseen(p: &mut Program, w: &Wish) -> Result<(), String> {
     let a = adapter(&instance(w.vulkan), None)?;
     let begun = Instant::now();
     let format = TextureFormat::Bgra8Unorm;
-    let mut c = Card::new(&a, &p, &w.base, format)?;
+    let mut c = Card::new(&a, p, &w.base, format)?;
     let ready = begun.elapsed();
     let (wide, high) = w.size;
     c.fit(wide, high);
     p.resized(wide, high);
-    let t = c.dev.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: wide, height: high, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC, view_formats: &[] });
-    let view = t.create_view(&Default::default());
+    let picture = |c: &Card| c.dev.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: wide, height: high, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC, view_formats: &[] });
+    let mut t = picture(&c);
+    let mut view = t.create_view(&Default::default());
     let (warm, n) = (60, w.bench.max(60));
     let (mut blood, mut play, mut gpu, mut from) = (vec![], vec![], vec![], Instant::now());
     for i in 0..warm + n {
@@ -46,7 +77,8 @@ fn unseen(mut p: Program, w: &Wish) -> Result<(), String> {
         let time = w.time + (i as f32 - (warm + n) as f32) / 60.0;
         let z = Instant::now();
         p.step(time);
-        let long = p.list(time, wide as f32 / high as f32)?;
+        if i == warm / 2 { called(p, &c); }
+        let Some(long) = frame(p, &mut c, time, wide as f32 / high as f32)? else { c = Card::new(&a, p, &w.base, format)?; c.fit(wide, high); p.resized(wide, high); t = picture(&c); view = t.create_view(&Default::default()); continue };
         let y = Instant::now();
         c.play(&p.cmd[..long], &p.data, &view);
         if i >= warm { blood.push((y - z).as_secs_f64() * 1e3); play.push(y.elapsed().as_secs_f64() * 1e3); gpu.push(c.times[7]); }
@@ -54,6 +86,9 @@ fn unseen(mut p: Program, w: &Wish) -> Result<(), String> {
     let _ = c.dev.poll(Maintain::Wait);
     let wall = from.elapsed().as_secs_f64() * 1e3 / n as f64;
     let mid = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); v[v.len() / 2] };
+    gpu.retain(|v| *v > 0.0);
+    if blood.is_empty() { return Ok(()); }
+    if gpu.is_empty() { gpu.push(0.0); }
     println!("{} on {:?}: ready in {:.0} ms; a frame {:.3} ms, blood {:.3}, play {:.3}, card {:.3}", a.get_info().name, a.get_info().backend, ready.as_secs_f64() * 1e3, wall, mid(&mut blood), mid(&mut play), mid(&mut gpu));
     if let Some(path) = &w.shot {
         let row = (wide * 4).next_multiple_of(256);
@@ -70,8 +105,8 @@ fn unseen(mut p: Program, w: &Wish) -> Result<(), String> {
     Ok(())
 }
 
-struct Shown { window: Arc<Window>, surface: Surface<'static>, config: SurfaceConfiguration, adapter: Adapter, card: Card }
-struct App { p: Program, w: Wish, shown: Option<Shown>, from: Instant, keys: Vec<KeyCode>, mouse: u32, buttons: u32, tapped: u32, owned: bool, locked: bool, ears: Option<sound::Ears>, at: [f32; 2], look: [f32; 2], was: u32, count: u32, second: Instant, bad: Option<String> }
+struct Shown { window: Arc<Window>, surface: Surface<'static>, config: SurfaceConfiguration, card: Card }
+struct App { p: Program, w: Wish, shown: Option<Shown>, from: Instant, keys: Vec<KeyCode>, mouse: u32, buttons: u32, tapped: u32, owned: bool, locked: bool, ears: Option<sound::Ears>, pad: pad::Pad, near: bool, title: Option<String>, icon: Option<String>, called: bool, at: [f32; 2], look: [f32; 2], was: u32, count: u32, second: Instant, bad: Option<String> }
 
 /// The number a page has for a key, which is what `Words.key` goes by.
 fn number(k: &Key) -> u32 {
@@ -96,7 +131,29 @@ impl App {
         w.set_cursor_visible(!self.locked);
     }
     fn open(&mut self, on: &ActiveEventLoop) -> Result<(), String> {
-        let window = Arc::new(on.create_window(Window::default_attributes().with_title("Blood of Babylon").with_inner_size(winit::dpi::PhysicalSize::new(self.w.size.0, self.w.size.1))).map_err(|e| e.to_string())?);
+        let icon = match &self.icon { Some(f) => { let i = image::load_from_memory(&disk::read(f)?).map_err(|e| format!("{f}: {e}"))?.thumbnail(64, 64).into_rgba8(); let (w, h) = i.dimensions(); winit::window::Icon::from_rgba(i.into_raw(), w, h).ok() } None => None };
+        let full = self.w.full.then_some(Fullscreen::Borderless(None));
+        let window = on.create_window(Window::default_attributes().with_title(self.title.as_deref().unwrap_or("Blood of Babylon")).with_window_icon(icon).with_fullscreen(full).with_inner_size(winit::dpi::PhysicalSize::new(self.w.size.0, self.w.size.1))).map_err(|e| e.to_string())?;
+        self.fill(Arc::new(window))
+    }
+    /// Everything on the graphics card made anew, and the window's surface with it: the card was taken away, or the scene is another one. The program still knows everything, so the game goes on.
+    fn again(&mut self) -> Result<(), String> {
+        let Some(s) = self.shown.take() else { return Ok(()) };
+        let window = s.window.clone();
+        drop(s);
+        let mut bad = String::new();
+        for k in 0..10 { match self.fill(window.clone()) { Ok(()) => return Ok(()), Err(e) => bad = e } std::thread::sleep(std::time::Duration::from_millis(300 * (k + 1))); }
+        Err(bad)
+    }
+    /// One frame. If the card goes in the middle of it, what was asked of it may fail anywhere.
+    fn draw(&mut self) -> Result<(), String> {
+        let gone = self.shown.as_ref().map(|s| s.card.lost.clone());
+        let lost = || gone.as_ref().is_some_and(|g| g.load(std::sync::atomic::Ordering::Relaxed));
+        let done = if lost() { Ok(Ok(())) } else { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.one())) };
+        if lost() { return if self.p.again() { self.again() } else { Err("the graphics card is gone and the game has no `again`".into()) }; }
+        done.unwrap_or_else(|e| std::panic::resume_unwind(e))
+    }
+    fn fill(&mut self, window: Arc<Window>) -> Result<(), String> {
         let i = instance(self.w.vulkan);
         let surface = i.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let adapter = adapter(&i, Some(&surface))?;
@@ -107,7 +164,7 @@ impl App {
         let config = SurfaceConfiguration { usage: TextureUsages::RENDER_ATTACHMENT, format, width: q.width.max(1), height: q.height.max(1), present_mode: if self.w.free { free } else { PresentMode::Fifo }, desired_maximum_frame_latency: 1, alpha_mode: CompositeAlphaMode::Opaque, view_formats: vec![] };
         let card = Card::new(&adapter, &self.p, &self.w.base, format)?;
         surface.configure(&card.dev, &config);
-        self.shown = Some(Shown { window, surface, config, adapter, card });
+        self.shown = Some(Shown { window, surface, config, card });
         self.sized();
         Ok(())
     }
@@ -124,15 +181,17 @@ impl App {
         let on = |k: KeyCode| self.keys.contains(&k);
         let way = |a: [KeyCode; 2], b: [KeyCode; 2]| (a.into_iter().any(on) as i32 - b.into_iter().any(on) as i32) as f32;
         use KeyCode::*;
-        let go = [way([KeyD, ArrowRight], [KeyA, ArrowLeft]), way([KeyW, ArrowUp], [KeyS, ArrowDown])];
+        let pad = if self.near { self.pad.read() } else { Default::default() };
+        let go = [way([KeyD, ArrowRight], [KeyA, ArrowLeft]) + pad.go[0], way([KeyW, ArrowUp], [KeyS, ArrowDown]) + pad.go[1]];
         let long = go[0].hypot(go[1]).max(1.0);
-        let held = self.keys.iter().fold(self.mouse, |h, k| h | button(*k));
+        let held = self.keys.iter().fold(self.mouse | pad.held, |h, k| h | button(*k));
+        self.look = [self.look[0] + pad.look[0], self.look[1] + pad.look[1]];
         self.p.input([go[0] / long, go[1] / long], if self.locked { [0.0; 2] } else { self.at }, self.look, held, self.tapped | held & !self.was);
         self.tapped = 0;
         self.was = held;
         self.look = [0.0; 2];
     }
-    fn draw(&mut self) -> Result<(), String> {
+    fn one(&mut self) -> Result<(), String> {
         self.tell();
         let Some(s) = &mut self.shown else { return Ok(()) };
         let q = s.window.inner_size();
@@ -140,21 +199,19 @@ impl App {
         let to = match s.surface.get_current_texture() { Ok(t) => t, Err(SurfaceError::OutOfMemory) => return Err("the graphics card is full".into()), Err(_) => { self.sized(); return Ok(()); } };
         let t = self.from.elapsed().as_secs_f32() + 1.0;
         self.p.step(t);
-        let n = self.p.list(t, s.config.width as f32 / s.config.height as f32)?;
-        if self.p.cmd[0] == 21 {
-            // the scene is another one now
-            if !self.p.again() { return Err("the game wants everything anew but has no `again`".into()); }
+        if !self.called && t > 2.0 { self.called = true; called(&self.p, &s.card); }
+        let Some(n) = frame(&mut self.p, &mut s.card, t, s.config.width as f32 / s.config.height as f32)? else {
             drop(to);
-            s.card = Card::new(&s.adapter, &self.p, &self.w.base, s.config.format)?;
-            self.sized();
-            return Ok(());
-        }
+            return self.again();
+        };
         if let Some(e) = &self.ears { let mut room = [0.0; 640]; e.tell(self.p.heard(&mut room)); }
-        // pictures from other cameras are not on Windows yet
-        if self.p.cmd[0] != 19 { s.card.play(&self.p.cmd[..n], &self.p.data, &to.texture.create_view(&Default::default())); s.window.pre_present_notify(); to.present(); }
+        if s.card.lost.load(std::sync::atomic::Ordering::Relaxed) { return Ok(()); }
+        s.card.play(&self.p.cmd[..n], &self.p.data, &to.texture.create_view(&Default::default()));
+        s.window.pre_present_notify();
+        to.present();
         self.count += 1;
         let since = self.second.elapsed().as_secs_f32();
-        if since > 0.5 { s.window.set_title(&format!("Blood of Babylon: {:.0} a second, card {:.2} ms", self.count as f32 / since, s.card.times[7])); self.count = 0; self.second = Instant::now(); }
+        if since > 0.5 && self.title.is_none() { s.window.set_title(&format!("Blood of Babylon: {:.0} a second, card {:.2} ms", self.count as f32 / since, s.card.times[7])); self.count = 0; self.second = Instant::now(); }
         Ok(())
     }
 }
@@ -181,7 +238,8 @@ impl ApplicationHandler for App {
                     self.keys.push(k);
                 } else { self.keys.retain(|q| *q != k); self.p.key(1, number(&logical_key)); }
             }
-            WindowEvent::Focused(false) => { self.keys.clear(); (self.mouse, self.buttons, self.owned) = (0, 0, false); self.point(0.0); self.catch(false); }
+            WindowEvent::Focused(true) => self.near = true,
+            WindowEvent::Focused(false) => { self.near = false; self.keys.clear(); (self.mouse, self.buttons, self.owned) = (0, 0, false); self.point(0.0); self.catch(false); }
             WindowEvent::CursorMoved { position: q, .. } => {
                 let was = std::mem::replace(&mut self.at, [q.x as f32 / w * 2.0 - 1.0, 1.0 - q.y as f32 / h * 2.0]);
                 if !self.point(0.0) && !self.owned && self.mouse != 0 { self.p.drag((self.at[0] - was[0]) * w * 0.0025, (was[1] - self.at[1]) * h * 0.0025, 0.0); }
@@ -211,32 +269,26 @@ impl ApplicationHandler for App {
     }
 }
 
-fn begin() -> Result<(), String> {
-    let mut a = std::env::args().skip(1);
-    let (Some(path), Some(app)) = (a.next(), a.next()) else { return Err("bob game.dll game [--begin game_new] [--file a.glb] [--text words] [--number 3] [--font system-ui] [--sound shot.ogg] [--quiet] [--base dir/] [--lock] [--dx12] [--free] [--size 1280x720] [--bench 600] [--shot out.png] [--time 30]".into()) };
-    let (mut begin, mut given) = (format!("{app}_new"), vec![]);
-    let mut w = Wish { base: String::new(), vulkan: true, free: false, size: (1280, 720), bench: 0, shot: None, time: 30.0, lock: false, sounds: vec![], quiet: false };
-    let mut made: Vec<(String, Vec<u8>)> = vec![];
-    while let Some(k) = a.next() {
-        let mut v = || a.next().ok_or(format!("{k} wants something after it"));
-        let bad = |e: &dyn std::fmt::Display| format!("{k}: {e}");
-        match k.as_str() {
-            "--begin" => begin = v()?, "--text" => given.push(Given::File(v()?.into_bytes())), "--number" => given.push(Given::Number(v()?.parse().map_err(|e| bad(&e))?)),
-            "--file" => { let f = v()?; given.push(Given::File(std::fs::read(format!("{}{f}", w.base)).map_err(|e| format!("{f}: {e}"))?)) }
-            "--font" => { let f = font::font(&v()?, made.len(), &w.base)?; given.push(Given::File(f.1.clone())); made.push(f) }
-            "--sound" => { let f = v()?; w.sounds.push(if f == "-" { f } else { format!("{}{f}", w.base) }) }
-            "--quiet" => w.quiet = true, "--lock" => w.lock = true,
-            "--base" => w.base = v()?, "--dx12" => w.vulkan = false, "--free" => w.free = true, "--shot" => w.shot = Some(v()?), "--bench" => w.bench = v()?.parse().map_err(|e| bad(&e))?, "--time" => w.time = v()?.parse().map_err(|e| bad(&e))?,
-            "--size" => { let s = v()?; let (x, y) = s.split_once('x').ok_or(format!("{k}: like 1280x720"))?; w.size = (x.parse().map_err(|e| bad(&e))?, y.parse().map_err(|e| bad(&e))?) }
-            o => return Err(format!("what is {o}?")),
-        }
-    }
-    let mut p = Program::load(&path, &app, &begin, &given, 24_000_000)?;
-    p.made = made.into_iter().collect();
-    if w.bench > 0 || w.shot.is_some() { return unseen(p, &w); }
-    let ears = if w.sounds.is_empty() { None } else { Some(sound::Ears::open(p.sound.ok_or(format!("{path} makes no sound: it has no {app}_sound_new"))?, w.sounds.clone(), w.quiet)) };
-    let mut app = App { ears, buttons: 0, tapped: 0, owned: false, locked: false, p, w, shown: None, from: Instant::now(), keys: vec![], mouse: 0, at: [0.0; 2], look: [0.0; 2], was: 0, count: 0, second: Instant::now(), bad: None };
+fn begin(words: Vec<String>) -> Result<(), String> {
+    if words.first().is_some_and(|w| w == "pack") { return game::pack(&words[1..], unseen); }
+    let Plan { mut p, w, title, icon } = Plan::read(words)?;
+    if w.bench > 0 || w.shot.is_some() { return unseen(&mut p, &w); }
+    let ears = if w.sounds.is_empty() { None } else { Some(sound::Ears::open(p.sound.ok_or("the game makes no sound: it has no `_sound_new`")?, w.sounds.clone(), w.quiet)) };
+    let mut app = App { ears, pad: pad::Pad::new(), near: true, title, icon, called: false, buttons: 0, tapped: 0, owned: false, locked: false, p, w, shown: None, from: Instant::now(), keys: vec![], mouse: 0, at: [0.0; 2], look: [0.0; 2], was: 0, count: 0, second: Instant::now(), bad: None };
     EventLoop::new().map_err(|e| e.to_string())?.run_app(&mut app).map_err(|e| e.to_string())?;
     app.bad.map_or(Ok(()), Err)
 }
-fn main() { if let Err(e) = begin() { eprintln!("{e}"); std::process::exit(1); } }
+/// Whoever plays a packed game sees no lines of text: what went wrong is said in a box.
+fn box_(t: &str) {
+    use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR}};
+    unsafe { MessageBoxW(None, &HSTRING::from(t), &HSTRING::from("The game cannot go on"), MB_ICONERROR); }
+}
+fn main() {
+    let mut words: Vec<String> = std::env::args().skip(1).collect();
+    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("game.json"))).filter(|p| p.exists());
+    let given = words.is_empty();
+    if let (true, Some(f)) = (given, beside) { words.push(f.to_string_lossy().into_owned()); }
+    // a fault that is got over, as when the graphics card goes, is nobody's business
+    let done = std::panic::catch_unwind(|| begin(words)).unwrap_or_else(|e| Err(e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or("it broke".into())));
+    if let Err(e) = done { eprintln!("{e}"); if given { box_(&e); } std::process::exit(1); }
+}

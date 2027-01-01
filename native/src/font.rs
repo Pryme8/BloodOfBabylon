@@ -2,7 +2,7 @@
 //! Asked for in the same words: `system-ui`, `Georgia, 600 Inter`, or as the page writes it, {"font": ["Georgia", {"name": "Orbitron", "url": "orbitron.ttf"}], "also": "αβγ", "icons": ["skull.png"], "styles": 1}.
 use rustybuzz::ttf_parser::{self, GlyphId, OutlineBuilder};
 use serde_json::Value;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::disk::{self, spread};
 
 const EM: usize = 48;
 const SPREAD: usize = 8;
@@ -126,16 +126,6 @@ fn opened(s: &Source) -> Result<rustybuzz::Face<'_>, String> {
     Ok(f)
 }
 
-/// Does a list on all of the processor, each in its place.
-fn spread<A: Sync, B: Send>(all: &[A], f: impl Fn(&A) -> B + Sync) -> Vec<B> {
-    let (next, done) = (AtomicUsize::new(0), std::sync::Mutex::new(Vec::with_capacity(all.len())));
-    let n = std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(1).clamp(1, 16));
-    std::thread::scope(|s| for _ in 0..n { s.spawn(|| { let mut mine = vec![]; loop { let i = next.fetch_add(1, Ordering::Relaxed); let Some(a) = all.get(i) else { break }; mine.push((i, f(a))); } done.lock().unwrap().extend(mine); }); });
-    let mut o = done.into_inner().unwrap();
-    o.sort_by_key(|q| q.0);
-    o.into_iter().map(|q| q.1).collect()
-}
-
 /// wish: as described above. number: how many were made before. Returns its name, `font/0`, and its bytes.
 pub fn font(wish: &str, number: usize, base: &str) -> Result<(String, Vec<u8>), String> {
     let begun = std::time::Instant::now();
@@ -152,7 +142,7 @@ pub fn font(wish: &str, number: usize, base: &str) -> Result<(String, Vec<u8>), 
         let name = one.as_str().or(one["name"].as_str()).ok_or("a font wants a name")?.trim();
         let (weight, family) = match name.split_once(' ') { Some((w, f)) if w.len() == 3 && w.parse::<u16>().is_ok() => (w.parse().unwrap(), f.trim()), _ => (400u16, name) };
         let own = match one["url"].as_str() {
-            Some(u) => { let b = std::fs::read(format!("{base}{u}")).map_err(|e| format!("{base}{u}: {e}"))?; Some(shelf.db.load_font_source(fontdb::Source::Binary(std::sync::Arc::new(b))).first().copied().ok_or(format!("{u} is not a font (ttf or otf; woff2 is only for the page)"))?) }
+            Some(u) => { let b = disk::read(&format!("{base}{u}"))?; Some(shelf.db.load_font_source(fontdb::Source::Binary(std::sync::Arc::new(b))).first().copied().ok_or(format!("{u} is not a font (ttf or otf; woff2 is only for the page)"))?) }
             None => None,
         };
         for k in 0..4 {
@@ -270,7 +260,7 @@ fn stand(list: &mut [Icon]) -> (usize, usize, Vec<Vec<u8>>) {
 fn icon(one: &Value, base: &str) -> Result<Icon, String> {
     let url = one.as_str().or(one["url"].as_str()).ok_or("an icon wants a file")?;
     let name = one["name"].as_str().unwrap_or_else(|| { let n = url.rsplit('/').next().unwrap(); n.rsplit_once('.').map_or(n, |q| q.0) }).to_string();
-    let bytes = if let Some((_, rest)) = url.strip_prefix("data:").and_then(|u| u.split_once(',')) { plain(rest) } else { std::fs::read(format!("{base}{url}")).map_err(|e| format!("{base}{url}: {e}"))? };
+    let bytes = if let Some((_, rest)) = url.strip_prefix("data:").and_then(|u| u.split_once(',')) { plain(rest) } else { disk::read(&format!("{base}{url}"))? };
     let bad = |e: String| format!("cannot read the icon {name}: {e}");
     let fit = |w: f32, h: f32| { let k = (512.0 / w.max(h)).min(1.0); (((w * k).round() as u32).max(1), ((h * k).round() as u32).max(1)) };
     let (w, h, dots) = if let Ok(i) = image::load_from_memory(&bytes) {

@@ -1,0 +1,7 @@
+{
+  "app": "game",
+  "title": "My game",
+  "build": ".",
+  "files": [{ "text": " " }, { "text": " " }, { "text": " " }, { "font": "system-ui" }],
+  "sounds": [null, null, null]
+}

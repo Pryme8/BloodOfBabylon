@@ -82,6 +82,11 @@ impl Program {
     pub fn resized(&self, w: u32, h: u32) { if let Some(f) = self.size { unsafe { f(self.h, w, h) } } }
     /// Everything is to be sent once more; whether the program knows how.
     pub fn again(&self) -> bool { if let Some(f) = self.again { unsafe { f(self.h) }; true } else { false } }
+    /// Any other of its exports, with numbers.
+    pub fn call(&self, name: &str, n: &[u32]) {
+        let g = |i: usize| n.get(i).copied().unwrap_or(0);
+        match unsafe { self._library.get::<unsafe extern "C" fn(u64, u32, u32, u32)>(name.as_bytes()) } { Ok(f) => unsafe { f(self.h, g(0), g(1), g(2)) }, Err(_) => eprintln!("there is no {name}") }
+    }
     /// Where the pointer is; whether a label has it.
     pub fn point(&self, at: [f32; 2], held: u32, wheel: f32, wide: f32) -> bool {
         unsafe { match (self.point, self.touch) { (Some(f), _) => f(self.h, at[0], at[1], held, wheel) != 0, (_, Some(f)) => f(self.h, at[0], at[1], held, wheel, wide) != 0, _ => false } }
