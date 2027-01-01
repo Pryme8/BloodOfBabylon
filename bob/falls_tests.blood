@@ -1,0 +1,65 @@
+namespace bob
+
+test "ways, turns and places go to bloodbox and back unchanged" {
+    let (v, q) = (v3(1.0, 2.0, 3.0), about(v3(0.0, 1.0, 0.0), 0.7))
+    assert from_box(box_of(v)).sub(v).size() == 0.0
+    let r = from_box_turn(box_turn(q))
+    assert r.x == q.x && r.y == q.y && r.z == q.z && r.w == q.w
+    let w = bloodbox.World.new()
+    let b = w.add(bloodbox.Solid { turn: box_turn(q), ..bloodbox.Solid.loose(box_of(v), .Box, bloodbox.v3(0.5, 0.5, 0.5), 2.0) })
+    let p = body_place(w, b)
+    assert p.at.sub(v).size() < 0.001 && (p.turn.y - q.y).abs() < 0.001
+}
+
+test "balls come to lie on hills and on a ramp as high as Land says" {
+    // a slope of soil along z, and beside it a ramp up along x
+    let heights: Vec<f32> = []
+    for j in 0u64..11 { for _ in 0u64..11 { heights.push(j.to_f32() * 0.05) } }
+    let l = Land.new(0.0, 0.0, 1.0, 11, move heights)
+    l.deck(Deck { x0: 2.0, z0: 1.0, x1: 8.0, z1: 3.0, low: 1.0, high: 2.5 })
+    let w = bloodbox.World.new()
+    assert l.solid(mut w, 0.9).len() == 2
+    let spots = [(5.0f32, 2.0f32), (9.0, 6.5)]
+    let balls: Vec<u32> = []
+    for p in spots { balls.push(w.add(bloodbox.Solid { roll: 0.5, ..bloodbox.Solid.loose(bloodbox.v3(p.0, l.at(p.0, p.1) + 0.6, p.1), .Box, bloodbox.v3(0.2, 0.2, 0.2), 1.0) })) }
+    for _ in 0u64..90 { w.step(1.0 / 60.0) }
+    for i in 0u64..2 {
+        let at = w.place(balls[i]).at
+        let off = at.y - l.at(at.x, at.z)
+        assert off > 0.15 && off < 0.3
+    }
+}
+
+test "a figure lets go, comes to lie, is hidden and falls again without new joints" {
+    let s = Scene.new()
+    let up = NO_TURN
+    let made = Body.new([Bone { parent: 0, turn: up, at: v3(0.0, 1.0, 0.0) }, Bone { parent: 0, turn: up, at: v3(0.0, 0.5, 0.0) }].to_vec())
+    let stand: Vec<Pose> = []
+    for b in made.bones { stand.push(Pose { turn: b.turn, at: b.at }) }
+    let _ = made.clip(1.0, false, stand)
+    let own = made.clip(1.0, false, stand)
+    let body = s.body(move made)
+    let mesh = s.mesh(block(0.3, 2.0, 0.3))
+    let kind = s.figure([Level { mesh, material: s.material(plain()), error: 0.0 }], body, 1, true)
+    let _ = s.place(kind, Inst { x: 0.0, y: 0.0, z: 0.0, scale: 1.0, turn: NO_TURN, a: 1.0, b: 1.0, c: 1.0, d: 1.0 })
+    let w = bloodbox.World.new()
+    let _ = Land.flat().solid(mut w, 0.7)
+    let limbs = [Limb { bone: 0, to: v3(0.0, 1.5, 0.0), wide: 0.12, weight: 20.0, bends: 0.0, flat: true }, Limb { bone: 1, to: v3(0.0, 0.5, 0.0), wide: 0.1, weight: 10.0, bends: 0.5, flat: true }]
+    let d = Doll.new(mut w, mut s, [kind], 0, own, limbs, v3(0.0, 0.0, 1.0))
+    for _ in 0u64..300 {
+        w.step(1.0 / 60.0)
+        d.show(w, mut s)
+    }
+    assert d.rests(w) && w.place(d.limbs[0]).at.y > 0.0 && w.place(d.limbs[0]).at.y < 0.4
+    let (bodies, joints) = (w.count, w.joints.len())
+    d.park(mut w)
+    for _ in 0u64..60 { w.step(1.0 / 60.0) }
+    assert d.parked && w.first(bloodbox.v3(0.0, 5.0, 0.6), bloodbox.v3(0.0, -1.0, 0.0), 20.0, 0xffff_ffff) is .Some(m) && m.body != d.limbs[0] && m.body != d.limbs[1]
+    s.act(kind, 0, 0, 1.0, 0.0)
+    s.kinds[kind].copies[0].x = 3.0
+    s.kinds[kind].copies[0].y = 0.0
+    d.fall(mut w, mut s, v3(0.0, 0.0, 0.0))
+    assert !d.parked && (w.place(d.limbs[0]).at.x - 3.0).abs() < 0.01
+    for _ in 0u64..120 { w.step(1.0 / 60.0) }
+    assert w.place(d.limbs[0]).at.y > 0.0 && w.count == bodies && w.joints.len() == joints
+}

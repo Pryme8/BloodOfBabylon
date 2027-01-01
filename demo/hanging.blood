@@ -1,0 +1,257 @@
+/// Things that hang on each other: a ball on a chain, a door, a wheel that is driven, a bridge of planks, and soldiers who drop where they run. A click shoves what it meets.
+namespace demo
+
+/// A copy in a crowd that is drawn where a body of the world is. turn: how the shape lies against the body.
+@derive(Copy)
+pub struct Borne { crowd: u64, copy: u64, body: u32, turn: bob.Turn, hue: [f32; 4] }
+/// world: everything that falls, swings and lies about, so that each knocks into the others. cords: the ropes that are drawn. dolls: one for each man who has fallen yet. owed: time not yet stepped.
+pub struct Hanging { pub on: bool, pub world: bloodbox.World = bloodbox.World.new(), pub dolls: Vec<Option<bob.Doll>> = [], fell: Vec<f32> = [], pub ball: u32 = 0, pub crates: Vec<u32> = [], borne: Vec<Borne> = [], cords: Vec<u64> = [], kind: u64 = 0, clip: u32 = 0, men: u64 = 0, last: f32 = 0.0, owed: f32 = 0.0, was: bool = false }
+
+/// The step is always this long, so that it all goes the same whatever the pictures do.
+const BEAT: f32 = 1.0 / 60.0
+/// Seconds after letting go from which a fallen man is slowed.
+const CALM_AFTER: f32 = 1.2
+/// The layer of the two banks, and what goes through them: the bridge that is hung between them.
+const BANK: u32 = 4
+
+/// Makes room in a crowd for one more that follows a body.
+fn Hanging.bear(mut h: Hanging, mut s: bob.Scene, crowd: u64, body: u32, turn: bob.Turn, hue: [f32; 4]) {
+    let p = bob.body_place(h.world, body)
+    h.borne.push(Borne { crowd, copy: s.crowds[crowd].list.len(), body, turn, hue })
+    s.crowds[crowd].list.push(bob.Place { turn: p.turn.after(turn), ..p }.inst(hue[0], hue[1], hue[2], hue[3]))
+}
+/// A box that never moves.
+fn stands(mut w: bloodbox.World, at: bob.V3, wide: bob.V3, layer: u32) {
+    let _ = w.add(bloodbox.Solid { layer, ..bloodbox.Solid.fixed(bob.box_of(at), .Box, bob.box_of(wide.mul(0.5))) })
+}
+
+fn soldier_limbs() -> Vec<bob.Limb> {
+    let across = bob.v3(1.0, 0.0, 0.0)
+    let o = [bob.Limb { bone: HIPS, to: bob.v3(0.0, 1.08, 0.0), wide: 0.13, weight: 14.0, bends: 0.0 }
+             bob.Limb { bone: CHEST, to: bob.v3(0.0, 1.50, 0.0), wide: 0.13, weight: 28.0, bends: 0.5 }
+             bob.Limb { bone: HEAD, to: bob.v3(0.0, 1.78, 0.0), wide: 0.09, weight: 5.0, bends: 0.7 }].to_vec()
+    for side in 0u64..2 {
+        let x = if side == 0 { 1.0f32 } else { -1.0 }
+        o.push(bob.Limb { bone: 3 + side * 2, to: bob.v3(0.20 * x, 1.12, 0.0), wide: 0.05, weight: 2.5, bends: 2.0 })
+        o.push(bob.Limb { bone: 4 + side * 2, to: bob.v3(0.20 * x, 0.80, 0.0), wide: 0.04, weight: 2.0, bends: -2.3, way: across })
+        o.push(bob.Limb { bone: 7 + side * 3, to: bob.v3(0.10 * x, 0.48, 0.0), wide: 0.07, weight: 9.0, bends: 1.4 })
+        o.push(bob.Limb { bone: 8 + side * 3, to: bob.v3(0.10 * x, 0.02, 0.0), wide: 0.05, weight: 5.0, bends: 2.3, way: across })
+    }
+    o.push(bob.Limb { bone: GUN, to: bob.v3(0.0, 1.25, 0.85), wide: 0.03, weight: 4.0, bends: 3.0, flat: true })
+    o
+}
+
+pub fn hanging(mut s: bob.Scene, plain: u64, men: u64) -> Night {
+    let up = bloodbox.v3(0.0, 1.0, 0.0)
+    let ahead = bloodbox.v3(0.0, 0.0, 1.0)
+    let h = Hanging { on: true }
+    // twice the small steps, or the joints of men under a heap of men give by more than one should see
+    h.world.steps = 8
+    let _ = bob.Land.flat().solid(mut h.world, 0.7)
+    // a gallows, its posts behind where the ball swings, and a ball of 300 kilograms
+    let beams = s.crowd(s.mesh(bob.block(0.25, 6.0, 0.25)), plain, 8, .Still, true)
+    let rail = s.crowd(s.mesh(bob.block(4.25, 0.25, 1.1)), plain, 2, .Still, true)
+    for x in [-8.0f32, -4.0] {
+        let at = bob.v3(x, 3.0, 4.82)
+        s.crowds[beams].list.push(bob.Place { at }.inst(0.25, 0.16, 0.09, 0.8))
+        stands(mut h.world, at, bob.v3(0.25, 6.0, 0.25), 1)
+    }
+    s.crowds[rail].list.push(bob.Place { at: bob.v3(-6.0, 6.0, 4.4) }.inst(0.25, 0.16, 0.09, 0.8))
+    let iron = s.crowd(s.mesh(bob.ball(0.55, 32)), plain, 1, .Moving, true)
+    let links = s.crowd(s.mesh(bob.tube(0.045, 0.045, 0.2, 10)), plain, 24, .Moving, true)
+    h.ball = h.world.add(bloodbox.Solid.loose(bloodbox.v3(-9.2, 4.6, 4.0), .Ball, bloodbox.v3(0.55, 0.55, 0.55), 300.0))
+    h.bear(mut s, iron, h.ball, bob.NO_TURN, [0.06, 0.06, 0.07, 0.35])
+    for k in h.world.chain(0, bloodbox.v3(-6.0, 5.9, 4.0), h.ball, bloodbox.v3(-8.7, 4.8, 4.0), 14, 0.03, 0.8) { h.bear(mut s, links, k, bob.NO_TURN, [0.3, 0.3, 0.32, 0.3]) }
+    // a stack of crates in its way
+    let crate = s.crowd(s.mesh(bob.block(0.5, 0.5, 0.5)), plain, 20, .Moving, true)
+    for level in 0u64..5 {
+        for x in [-5.35f32, -4.84] {
+            for z in [3.74f32, 4.26] {
+                let k = h.world.add(bloodbox.Solid.loose(bloodbox.v3(x, 0.25 + 0.5 * level.to_f32(), z), .Box, bloodbox.v3(0.25, 0.25, 0.25), 10.0))
+                h.crates.push(k)
+                let pale = 0.05 * (level % 2).to_f32()
+                h.bear(mut s, crate, k, bob.NO_TURN, [0.38 + pale, 0.24 + pale, 0.1, 0.85])
+            }
+        }
+    }
+    // a door between two posts
+    for x in [-2.1f32, -0.7] {
+        s.crowds[beams].list.push(bob.Place { at: bob.v3(x, 1.2, 4.0), scale: 0.4 }.inst(0.3, 0.3, 0.3, 0.8))
+        stands(mut h.world, bob.v3(x, 1.2, 4.0), bob.v3(0.1, 2.4, 0.1), 1)
+    }
+    let leaf = s.crowd(s.mesh(bob.block(1.16, 2.1, 0.07)), plain, 1, .Moving, true)
+    let door = h.world.add(bloodbox.Solid { spin_drag: 0.5, ..bloodbox.Solid.loose(bloodbox.v3(-1.4, 1.15, 4.0), .Box, bloodbox.v3(0.58, 1.05, 0.035), 25.0) })
+    let _ = h.world.hinge(0, door, bloodbox.v3(-2.0, 1.15, 4.0), up, -1.9, 1.9)
+    h.world.strike(door, bloodbox.v3(-0.8, 1.15, 4.0), bloodbox.v3(0.0, 0.0, 45.0))
+    h.bear(mut s, leaf, door, bob.NO_TURN, [0.5, 0.09, 0.05, 0.5])
+    // a wheel with four vanes, driven, and a little lamp on a rope at the end of each
+    let vane = s.crowd(s.mesh(bob.block(4.0, 0.3, 0.1)), plain, 2, .Moving, true)
+    let lamp = s.crowd(s.mesh(bob.block(0.24, 0.3, 0.24)), plain, 4, .Moving, true)
+    let hub = bob.v3(1.4, 3.4, 4.6)
+    s.crowds[beams].list.push(bob.Place { at: bob.v3(1.4, 0.55, 4.8) }.inst(0.25, 0.16, 0.09, 0.8))
+    stands(mut h.world, bob.v3(1.4, 0.55, 4.8), bob.v3(0.25, 6.0, 0.25), 1)
+    let blade = bloodbox.Solid.loose(bob.box_of(hub), .Box, bloodbox.v3(2.0, 0.15, 0.05), 20.0)
+    let wheel = h.world.add(blade)
+    let _ = h.world.part(wheel, bloodbox.Solid { half: bloodbox.v3(0.15, 2.0, 0.05), ..blade }, bloodbox.v3(0.0, 0.0, 0.0), bloodbox.NO_TURN)
+    let axle = h.world.hinge(0, wheel, bob.box_of(hub), ahead, -1.0e9, 1.0e9)
+    h.world.joints[axle].drive = 0.9
+    h.world.joints[axle].force = 400.0
+    h.bear(mut s, vane, wheel, bob.NO_TURN, [0.5, 0.42, 0.3, 0.7])
+    h.bear(mut s, vane, wheel, bob.about(bob.v3(0.0, 0.0, 1.0), 1.5708), [0.5, 0.42, 0.3, 0.7])
+    for d in [bob.v3(1.9, 0.0, 0.0), bob.v3(-1.9, 0.0, 0.0), bob.v3(0.0, 1.9, 0.0), bob.v3(0.0, -1.9, 0.0)] {
+        let p = hub.add(d).add(bob.v3(0.0, 0.0, -0.1))
+        let k = h.world.add(bloodbox.Solid { drag: 0.3, spin_drag: 0.5, ..bloodbox.Solid.loose(bob.box_of(p.add(bob.v3(0.0, -0.55, 0.0))), .Box, bloodbox.v3(0.12, 0.15, 0.12), 2.0) })
+        h.cords.push(h.world.rope(wheel, bob.box_of(p), k, bob.box_of(p.add(bob.v3(0.0, -0.4, 0.0))), 1.0))
+        h.bear(mut s, lamp, k, bob.NO_TURN, [0.9, 0.55, 0.1, 0.4])
+    }
+    // a bridge, each plank tied to the next at both corners. The far bank is a little nearer than the bridge is long, so that it sags, and its planks go into the banks without feeling them
+    let plank = s.crowd(s.mesh(bob.block(0.36, 0.08, 1.4)), plain, 16, .Moving, true)
+    let end: u32 = 0
+    for i in 0u64..16 {
+        let x = 5.2 + 0.4 * i.to_f32()
+        let k = h.world.add(bloodbox.Solid { meets: 0xffff_ffff ^ BANK, drag: 0.6, spin_drag: 1.0, ..bloodbox.Solid.loose(bloodbox.v3(x + 0.2, 3.0, 4.0), .Box, bloodbox.v3(0.18, 0.04, 0.7), 9.0) })
+        for z in [3.35f32, 4.65] { let _ = h.world.ball(end, k, bloodbox.v3(x, 3.0, z), 3.0) }
+        end = k
+        h.bear(mut s, plank, k, bob.NO_TURN, [0.42, 0.28, 0.15, 0.8])
+    }
+    for z in [3.35f32, 4.65] {
+        let j = h.world.ball(0, end, bloodbox.v3(11.6, 3.0, z), 3.0)
+        h.world.joints[j].on_a = bloodbox.v3(11.0, 3.0, z)
+    }
+    let banks = s.crowd(s.mesh(bob.block(1.6, 3.0, 2.0)), plain, 2, .Still, true)
+    for x in [4.4f32, 11.8] {
+        s.crowds[banks].list.push(bob.Place { at: bob.v3(x, 1.5, 4.0) }.inst(0.3, 0.28, 0.25, 0.9))
+        stands(mut h.world, bob.v3(x, 1.5, 4.0), bob.v3(1.6, 3.0, 2.0), BANK)
+    }
+
+    let p = raise(mut s, std.num.max(1u64, men), false, .Solid)
+    let body = s.crowds[s.kinds[p.kind].crowds[0]].body.to_u64()
+    let still: Vec<bob.Pose> = []
+    for q in s.bodies[body].bones { still.push(bob.Pose { turn: q.turn, at: q.at }) }
+    h.clip = s.bodies[body].clips.len().to_u32()
+    for _ in 0..men { let _ = s.bodies[body].clip(1.0, false, still) }
+    h.kind = p.kind
+    h.men = men
+    for _ in 0..men {
+        h.dolls.push(.None)
+        h.fell.push(0.0)
+    }
+    s.lines.room = 64
+    s.sun.from = bob.v3(-0.4, 0.7, -0.55).unit()
+    s.sun.reach = 30.0
+    s.corners = 0.6
+    let o = bob.Orbit.new(bob.v3(0.8, 1.2, 0.5), 17.0)
+    o.tilt = 0.3
+    Night { on: true, orbit: o, last: 0.0, swings: false, hanging: move h }
+}
+
+/// Where man i is after so many seconds of his run: in threes that end at the same place, each a little short of the one before, and so onto one another.
+fn Hanging.run(h: Hanging, mut s: bob.Scene, i: u64, since: f32) {
+    let (heap, nth, row) = ((i % 24) / 3, (i % 3).to_f32(), (i / 24).to_f32())
+    s.kinds[h.kind].copies[i].x = [-4.8f32, -1.6, 1.6, 4.8, -8.0, 8.0, -11.2, 11.2][heap] + (nth - 1.0) * 0.2
+    s.kinds[h.kind].copies[i].y = 0.0
+    s.kinds[h.kind].copies[i].z = 2.8 - row * 4.5 - nth * 0.5 - since * 3.4
+    s.kinds[h.kind].copies[i].turn = bob.yaw(std.f32.PI)
+}
+
+pub fn Hanging.step(mut h: Hanging, mut s: bob.Scene, t: f32) {
+    if !h.on { return }
+    h.owed += std.f32.clamp(t - h.last, 0.0, 0.05)
+    h.last = t
+    // the men first: who gets up, who runs on and who lets go
+    for i in 0..h.men {
+        let (heap, nth, row) = ((i % 24) / 3, (i % 3).to_f32(), (i / 24).to_f32())
+        // those of a heap get up together, so that none of them stirs the ones still lying, but set off one after the other
+        let clock = t + (heap % 4).to_f32() * 2.3 + row * 1.1 + (heap / 4).to_f32() * 0.6
+        let since = clock - std.f32.floor(clock / 9.0) * 9.0 - nth * 0.35
+        let doll = std.mem.replace(mut h.dolls[i], Option<bob.Doll>.None)
+        if since < 2.0 {
+            let lay = if doll is .Some(d) {
+                let lay = !d.parked
+                d.park(mut h.world)
+                h.dolls[i] = .Some(move d)
+                lay
+            } else { false }
+            if lay || t == 0.0 || s.kinds[h.kind].moves[i].clip != RUNS { s.act_since(h.kind, i, RUNS, t - i.to_f32() * 0.13, 1.0, 0.0) }
+            h.run(mut s, i, std.f32.max(since, 0.0))
+            continue
+        }
+        let speed = bob.v3(0.0, 0.0, -3.4)
+        let falls = false
+        // one who has not been seen running yet, as at the very start, lets go from where his run would have ended
+        if !(doll is .Some(d) && !d.parked) { h.run(mut s, i, 2.0) }
+        if doll is .Some(d) {
+            if d.parked {
+                if s.kinds[h.kind].moves[i].clip != RUNS { s.act_since(h.kind, i, RUNS, t, 1.0, 0.0) }
+                d.fall(mut h.world, mut s, speed)
+                falls = true
+            }
+            // in a heap each stirs the next: after a second and a half they are slowed, and soon rest
+            if !falls && t - h.fell[i] > CALM_AFTER { d.calm(mut h.world, 8.0, 20.0) }
+            h.dolls[i] = .Some(move d)
+        } else {
+            if s.kinds[h.kind].moves[i].clip != RUNS { s.act_since(h.kind, i, RUNS, t, 1.0, 0.0) }
+            let d = bob.Doll.new(mut h.world, mut s, [h.kind], i, h.clip + i.to_u32(), soldier_limbs(), speed)
+            // the last limb is the rifle, which nobody holds any more
+            h.world.untie(d.joints[d.joints.len() - 1])
+            h.dolls[i] = .Some(move d)
+            falls = true
+        }
+        if falls {
+            h.fell[i] = t
+            // struck in the chest, now from one side, now from the other
+            let k = i.to_f32()
+            let side = std.f32.sin(k * 7.3 + std.f32.floor(clock / 9.0))
+            let d = std.mem.replace(mut h.dolls[i], Option<bob.Doll>.None)
+            if d is .Some(q) {
+                let chest = q.limbs[1]
+                let at = h.world.place(chest).at.add(bloodbox.v3(0.1 * side, 0.15, 0.0))
+                h.world.strike(chest, at, bloodbox.v3(40.0 * side, 60.0, -60.0 - 60.0 * std.f32.cos(k * 3.1).abs()))
+                h.dolls[i] = .Some(move q)
+            }
+        }
+    }
+    let steps: u32 = 0
+    while h.owed >= BEAT && steps < 3 {
+        h.world.step(BEAT)
+        h.owed -= BEAT
+        steps += 1
+    }
+    // what could not be caught up with is let go
+    if h.owed >= BEAT { h.owed = 0.0 }
+    for i in 0..h.borne.len() {
+        let c = h.borne[i].crowd
+        let n = h.borne[i].copy
+        let p = bob.body_place(h.world, h.borne[i].body)
+        let hue = h.borne[i].hue
+        s.crowds[c].list[n] = bob.Place { turn: p.turn.after(h.borne[i].turn), ..p }.inst(hue[0], hue[1], hue[2], hue[3])
+    }
+    for j in h.cords {
+        let (a, b) = h.world.ends(j)
+        s.line(bob.from_box(a), bob.from_box(b), bob.v3(0.05, 0.05, 0.05))
+    }
+    for i in 0..h.men {
+        let doll = std.mem.replace(mut h.dolls[i], Option<bob.Doll>.None)
+        if doll is .Some(d) {
+            d.show(h.world, mut s)
+            h.dolls[i] = .Some(move d)
+        }
+    }
+}
+/// A click shoves what lies under it.
+pub fn Hanging.touch(mut h: Hanging, s: bob.Scene, x: f32, y: f32, wide: f32, held: bool) -> bool {
+    let pressed = h.on && held && !h.was
+    h.was = held
+    if !pressed { return false }
+    let (eye, way) = (bob.box_of(s.camera.eye), bob.box_of(s.camera.through(x, y, wide)))
+    if h.world.first(eye, way, 200.0, 0xffff_ffff) is .Some(m) {
+        let light = h.world.mass[m.body.to_u64()].light
+        if light == 0.0 { return false }
+        // so hard that it leaves at a few metres a second, the ball of iron too, and never so hard that a forearm flies off
+        let weighs = 1.0 / light
+        let blow = way.mul(std.f32.min(900.0, 4.0 * weighs)).add(bloodbox.v3(0.0, std.f32.min(40.0, 2.0 * weighs), 0.0))
+        h.world.strike(m.body, eye.add(way.mul(m.far)), blow)
+        return true
+    }
+    false
+}

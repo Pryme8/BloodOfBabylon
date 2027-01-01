@@ -554,6 +554,23 @@ npx esbuild race/lite.js --bundle --minify --format=esm --splitting --outdir=bui
 ```
 and use `who=thin`, `who=meshes`, `who=lite` or `who=litecull`.
 
+## Physics
+
+[Bloodbox](https://github.com/Pryme8/Bloodbox) does the falling and knocking: a package of its own, learnt from Erin Catto's [Box3D](https://github.com/erincatto/box3d) (MIT). `bob/falls.blood` is where the two meet. `land.solid(mut w, 0.7)` makes the ground hard, `body_place(w, b)` is where to draw a body, and `Doll.new` lets go of a figure in whatever pose it is in:
+
+```blood
+let w = bloodbox.World.new()
+let _ = land.solid(mut w, 0.7)
+let doll = Doll.new(mut w, mut scene, kinds, copy, clip, limbs, speed)
+// each frame
+w.step(1.0 / 60.0)
+doll.show(w, mut scene)
+```
+
+`doll.park(mut w)` when it stands up again, `doll.fall(mut w, mut scene, speed)` the next time. See `demo/hanging.blood` and `?lights=hanging`: a ball on a chain, a door, a wheel, a bridge, and soldiers who fall on each other.
+
+A game that uses bob names the scheduler in its `package.blood`, as Bloodbox can share a step out among threads: `caps: [.Scheduler]`, and the same in its `Dep { name: "bob", .. }`. In a browser all runs on one thread, with `w.step`.
+
 ## License
 Copyright 2026 Pryme8. [Apache 2.0](LICENSE), the same as Babylon.js.
 

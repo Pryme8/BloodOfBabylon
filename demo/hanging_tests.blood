@@ -1,0 +1,71 @@
+namespace demo
+
+/// Runs the yard and says how it went, frame by frame: nobody under the floor, no wild speeds, joints whole, and how much of the time the fallen rest.
+fn yard(men: u64, frames: u64) {
+    let s = bob.Scene.new()
+    let n = hanging(mut s, s.material(bob.plain()), men)
+    let slack: f32 = 0.0
+    let fastest: f32 = 0.0
+    let lowest: f32 = 100.0
+    let piled: u64 = 0
+    let lies: u64 = 0
+    let good: u64 = 0
+    let quiet: Vec<u32> = Vec.filled(men, 0)
+    let late: Vec<u32> = Vec.filled(men, 0)
+    let stood: Vec<f32> = []
+    for k in n.hanging.crates { stood.push(n.hanging.world.place(k).at.x) }
+    for f in 0u64..frames {
+        n.hanging.step(mut s, 1.0 + f.to_f32() / 60.0)
+        for i in 0..n.hanging.world.awake.len() {
+            let b = n.hanging.world.awake[i]
+            let p = n.hanging.world.place(b).at
+            lowest = std.f32.min(lowest, p.y)
+            fastest = std.f32.max(fastest, n.hanging.world.speed(b).size())
+        }
+        for i in 0u64..men { if n.hanging.dolls[i] is .Some(d) {
+            if d.parked {
+                // he has got up: how much of the while he lay there was spent at rest
+                if late[i] > 0 {
+                    lies += 1
+                    if quiet[i] * 2 > late[i] { good += 1 }
+                }
+                late[i] = 0
+                quiet[i] = 0
+                continue
+            }
+            if d.rests(n.hanging.world) { quiet[i] += 1 }
+            // the last joint is the rifle's, which was untied
+            for j in 0..d.joints.len() - 1 {
+                let (a, b) = n.hanging.world.ends(d.joints[j])
+                // the first moment after letting go is the running pose catching up
+                if late[i] > 10 { slack = std.f32.max(slack, a.sub(b).size()) }
+            }
+            late[i] += 1
+        } }
+        for t in 0..n.hanging.world.active.len() {
+            let c = n.hanging.world.touches[n.hanging.world.active[t].to_u64()]
+            if c.n > 0 && n.hanging.world.parts[c.sa.to_u64()].kin >= 0x8000_0000 && n.hanging.world.parts[c.sb.to_u64()].kin >= 0x8000_0000 && n.hanging.world.parts[c.sa.to_u64()].kin != n.hanging.world.parts[c.sb.to_u64()].kin { piled += 1 }
+        }
+    }
+    let moved: u64 = 0
+    for i in 0..stood.len() { if (n.hanging.world.place(n.hanging.crates[i]).at.x - stood[i]).abs() > 0.3 { moved += 1 } }
+    dbg(good)
+    dbg(lies)
+    dbg(slack)
+    dbg(fastest)
+    dbg(lowest)
+    dbg(piled)
+    dbg(moved)
+    // joints within five centimetres, nothing under the floor, nothing wild
+    assert slack < 0.05
+    assert lowest > 0.0
+    assert fastest < 25.0
+    // men lie on men, and the ball has been through the crates
+    assert piled > 0
+    assert moved > 4
+    // most of those who have lain their while were at rest for more than half of it
+    assert lies > 0 && good * 2 > lies
+}
+
+test "a dozen soldiers fall onto one another, lie still before long, whole and on the ground" { yard(12, 1200) }
+test "four dozen do too" { yard(48, 900) }

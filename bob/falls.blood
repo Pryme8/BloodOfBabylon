@@ -1,0 +1,189 @@
+/// Where bob meets bloodbox, which does all the falling and knocking: ways and turns from one to the other, ground out of a Land, and figures that stop
+/// moving themselves and drop. Nothing here is physics of its own.
+namespace bob
+
+@inline
+pub fn box_of(v: V3) -> bloodbox.V3 { bloodbox.v3(v.x, v.y, v.z) }
+@inline
+pub fn from_box(v: bloodbox.V3) -> V3 { v3(v.x, v.y, v.z) }
+@inline
+pub fn box_turn(q: Turn) -> bloodbox.Turn { bloodbox.Turn { x: q.x, y: q.y, z: q.z, w: q.w } }
+@inline
+pub fn from_box_turn(q: bloodbox.Turn) -> Turn { Turn { x: q.x, y: q.y, z: q.z, w: q.w } }
+/// Where a body of the world is, as a place to draw it at.
+@inline
+pub fn body_place(w: bloodbox.World, b: u32) -> Place requires b.to_u64() < w.mass.len() {
+    let p = w.place(b)
+    Place { at: from_box(p.at), turn: from_box_turn(p.turn) }
+}
+
+/// Makes the ground solid: its heights as triangles, split as Land.soil splits them, and each deck as a slab or a sloping one. Flat ground is a floor a
+/// kilometre across. Returns the bodies, none of which ever moves.
+pub fn Land.solid(l: Land, mut w: bloodbox.World, grip: f32) -> Vec<u32> {
+    let made: Vec<u32> = []
+    if l.wide == 0 {
+        made.push(w.add(bloodbox.Solid { grip, ..bloodbox.Solid.fixed(bloodbox.v3(0.0, -1.0, 0.0), .Box, bloodbox.v3(500.0, 1.0, 500.0)) }))
+    } else if l.deep > 1 {
+        let points: Vec<bloodbox.V3> = []
+        let tris: Vec<[u32; 3]> = []
+        for j in 0..l.deep { for i in 0..l.wide { points.push(bloodbox.v3(l.x + i.to_f32() * l.step, l.heights[j * l.wide + i], l.z + j.to_f32() * l.step)) } }
+        for j in 0..l.deep - 1 {
+            for i in 0..l.wide - 1 {
+                let a = (j * l.wide + i).to_u32()
+                let over = a + l.wide.to_u32()
+                tris.push([a, over + 1, a + 1])
+                tris.push([a, over, over + 1])
+            }
+        }
+        made.push(w.ground(bloodbox.Mesh.new(move points, move tris), grip))
+    }
+    for d in l.decks {
+        let (across, up) = (d.x1 - d.x0, d.high - d.low)
+        let lean = std.f32.atan2(up, across)
+        let turn = bloodbox.about(bloodbox.v3(0.0, 0.0, 1.0), lean)
+        // a metre thick, its top where the deck is
+        let mid = bloodbox.v3((d.x0 + d.x1) * 0.5, (d.low + d.high) * 0.5, (d.z0 + d.z1) * 0.5).sub(turn.rot(bloodbox.v3(0.0, 0.5, 0.0)))
+        let half = bloodbox.v3(std.f32.sqrt(across * across + up * up) * 0.5, 0.5, (d.z1 - d.z0) * 0.5)
+        made.push(w.add(bloodbox.Solid { turn, grip, ..bloodbox.Solid.fixed(mid, .Box, half) }))
+    }
+    made
+}
+
+// ---- figures that fall down ----
+
+/// One limb: from its bone's joint to `to`, in the space of the shape at rest, and so thick. bends: how far it may turn against the limb above it, radians. way: for a knee or an elbow, what it turns
+/// about, at rest; it then bends from 0 to `bends`, or from `bends` to 0 if that is less. Leave it 0 for a shoulder, a hip or a neck. stiff: how much a knee or an elbow resists, newton metres. twist: how far a
+/// shoulder, a hip or a neck may be wrung either way, radians.
+/// flat: a box and not a rod, for what should lie where it falls and not roll, a gun.
+@derive(Copy)
+pub struct Limb { pub bone: u64, pub to: V3, pub wide: f32, pub weight: f32, pub bends: f32, pub way: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }, pub stiff: f32 = 4.0, pub twist: f32 = 1.5, pub flat: bool = false }
+/// How much a limb's turning is slowed, a second, while it falls: a thin one would else spin.
+const LOOSE: f32 = 3.0
+/// A figure that no longer moves itself. limbs: their bodies, in the order they were given. joints: of each limb but the first. parked: it moves itself again, and its limbs are hidden.
+pub struct Doll { pub limbs: Vec<u32>, pub joints: Vec<u64>, pub parked: bool, priv kinds: Vec<u64>, priv copy: u64, priv clip: u32, priv bones: Vec<u64>, priv of: Vec<u32>, priv rest: Vec<Pose>, priv held: Vec<Pose>, priv shown: bool }
+
+/// Lets go of a copy, in whatever pose it is now. kinds: all that draw it, as in Troupe.kinds. clip: one of a single frame that no other copy plays: make as many with Body.clip, before start(), as may
+/// lie about at once. limbs: first the one that carries the others, and each after the one it hangs on. Bones without a limb go with the one above them.
+/// A figure that is to fall again is best parked, and let go again with fall(): that makes nothing anew.
+pub fn Doll.new(mut w: bloodbox.World, mut s: Scene, kinds: [u64], copy: u64, clip: u32, limbs: [Limb], speed: V3) -> Doll requires limbs.len() > 0 && kinds.len() > 0 && kinds[0] < s.kinds.len() && copy < s.kinds[kinds[0]].copies.len() {
+    let body = s.crowds[s.kinds[kinds[0]].crowds[0]].body.to_u64()
+    let i = s.kinds[kinds[0]].copies[copy]
+    let n = s.bodies[body].bones.len()
+    let d = Doll { limbs: [], joints: [], parked: false, kinds: kinds.to_vec(), copy, clip, bones: [], of: Vec.filled(n, bloodbox.NONE), rest: [], held: Vec.filled(n, s.bodies[body].rest[0]), shown: false }
+    // no limb of it feels another, they would only jam: a kin of its own, high up where nobody else counts
+    let kin: u32 = 0
+    for k in 0..limbs.len() {
+        let l = limbs[k]
+        let from = s.bodies[body].rest[l.bone].at
+        let along = l.to.sub(from)
+        let q = Pose { turn: from_box_turn(bloodbox.up_to(box_of(along.unit()))), at: from.add(along.mul(0.5)) }
+        let at = v3(i.x, i.y, i.z).add(i.turn.rot(q.at.mul(i.scale)))
+        let half = bloodbox.v3(l.wide, std.f32.max(along.size() * 0.5 - l.wide, 0.001), l.wide).mul(i.scale)
+        let me = w.add(bloodbox.Solid { turn: box_turn(i.turn.after(q.turn)), kin, spin_drag: LOOSE, ..bloodbox.Solid.loose(box_of(at), if l.flat { .Box } else { .Rod }, if l.flat { bloodbox.v3(l.wide * i.scale, along.size() * 0.5 * i.scale, l.wide * i.scale) } else { half }, l.weight) })
+        if k == 0 {
+            kin = 0x8000_0000 | me
+            w.parts[w.mass[me.to_u64()].first.to_u64()].kin = kin
+        }
+        let up = l.bone
+        while d.of[up] == bloodbox.NONE && s.bodies[body].bones[up].parent < up { up = s.bodies[body].bones[up].parent }
+        let on = d.of[up]
+        d.of[l.bone] = k.to_u32()
+        d.bones.push(l.bone)
+        d.rest.push(q)
+        d.limbs.push(me)
+        if k == 0 { continue }
+        if on == bloodbox.NONE { on = 0 }
+        let a = d.rest[on.to_u64()]
+        let hinged = l.way.size() > 0.0
+        let back = a.turn.back()
+        let j = if hinged { w.hinge(d.limbs[on.to_u64()], me, box_of(at), bloodbox.v3(0.0, 1.0, 0.0), 0.0, 0.0) } else { w.shoulder(d.limbs[on.to_u64()], me, box_of(at), bloodbox.v3(0.0, 1.0, 0.0), l.bends, 0.0 - l.twist, l.twist) }
+        // as it is at rest, and not in the pose it has now
+        w.joints[j].on_a = box_of(back.rot(from.sub(a.at)).mul(i.scale))
+        w.joints[j].on_b = bloodbox.v3(0.0, along.size() * -0.5 * i.scale, 0.0)
+        w.joints[j].turn = box_turn(back.after(q.turn))
+        // what the knee turns about, or what the shoulder leans from and is wrung about
+        w.joints[j].way = box_of(back.rot(if hinged { l.way.unit() } else { along.unit() }))
+        if hinged {
+            w.joints[j].least = std.f32.min(0.0, l.bends)
+            w.joints[j].most = std.f32.max(0.0, l.bends)
+        }
+        w.joints[j].force = l.stiff
+        d.joints.push(j)
+    }
+    // the rest go with the nearest limb above them
+    for b in 0..n {
+        let up = b
+        while d.of[up] == bloodbox.NONE && s.bodies[body].bones[up].parent < up { up = s.bodies[body].bones[up].parent }
+        if d.of[b] == bloodbox.NONE { d.of[b] = if d.of[up] == bloodbox.NONE { 0 } else { d.of[up] } }
+    }
+    d.fall(mut w, mut s, speed)
+    d
+}
+/// Lets go from the pose the copy is in now, going at `speed`.
+pub fn Doll.fall(mut d: Doll, mut w: bloodbox.World, mut s: Scene, speed: V3) requires d.kinds.len() > 0 {
+    let kind = d.kinds[0]
+    let i = s.kinds[kind].copies[d.copy]
+    let here = v3(i.x, i.y, i.z)
+    for k in 0..d.limbs.len() {
+        let me = d.limbs[k]
+        let p = s.pose_on(kind, d.copy, d.bones[k]).after(d.rest[k])
+        w.show(me)
+        w.put(me, box_of(here.add(i.turn.rot(p.at.mul(i.scale)))), box_turn(i.turn.after(p.turn)))
+        w.set_speed(me, box_of(speed), bloodbox.v3(0.0, 0.0, 0.0))
+    }
+    d.calm(mut w, 0.0, LOOSE)
+    for b in 0..d.held.len() {
+        let p = s.pose_on(kind, d.copy, d.bones[d.of[b].to_u64()])
+        let now = s.pose_on(kind, d.copy, b)
+        let back = p.turn.back()
+        d.held[b] = Pose { turn: back.after(now.turn), at: back.rot(now.at.sub(p.at)) }
+    }
+    d.parked = false
+    d.shown = false
+    d.show(w, mut s)
+    for k in d.kinds { s.act(k, d.copy, d.clip, 0.0, 0.0) }
+}
+/// For when the figure stands up again: its limbs are taken out of the world, joints and all, and cost nothing until it falls once more.
+pub fn Doll.park(mut d: Doll, mut w: bloodbox.World) {
+    if d.parked { return }
+    d.parked = true
+    for me in d.limbs { w.hide(me) }
+}
+/// Slows every limb by so much a second, and its turning: for one that has lain a while, and in a heap would stir for ever. fall() sets them free again.
+pub fn Doll.calm(d: Doll, mut w: bloodbox.World, drag: f32, spin_drag: f32) {
+    for me in d.limbs {
+        w.mass[me.to_u64()].drag = drag
+        w.mass[me.to_u64()].spin_drag = spin_drag
+    }
+}
+/// Whether every limb rests, one that has come off too.
+pub fn Doll.rests(d: Doll, w: bloodbox.World) -> bool {
+    for l in d.limbs { if !w.asleep(l) { return false } }
+    true
+}
+/// Moves the figure's bones to where its limbs are: after every World.step. While it lies still nothing is sent.
+pub fn Doll.show(mut d: Doll, w: bloodbox.World, mut s: Scene) requires d.kinds.len() > 0 {
+    if d.parked { return }
+    let still = d.rests(w)
+    if still && d.shown { return }
+    d.shown = still
+    let body = s.crowds[s.kinds[d.kinds[0]].crowds[0]].body.to_u64()
+    // the copy goes along, so that what is left out of the picture is what is not in it
+    let c = s.kinds[d.kinds[0]].copies[d.copy]
+    let here = body_place(w, d.limbs[0]).at.sub(c.turn.rot(d.rest[0].at.mul(c.scale)))
+    for k in d.kinds {
+        s.kinds[k].copies[d.copy].x = here.x
+        s.kinds[k].copies[d.copy].y = here.y
+        s.kinds[k].copies[d.copy].z = here.z
+    }
+    let back = c.turn.back()
+    for b in 0..d.held.len() {
+        let k = d.of[b].to_u64()
+        let l = body_place(w, d.limbs[k])
+        let t = back.after(l.turn).after(d.rest[k].turn.back())
+        let p = Pose { turn: t, at: back.rot(l.at.sub(here)).mul(1.0 / c.scale).sub(t.rot(d.rest[k].at)) }.after(d.held[b])
+        s.pose(body, d.clip, b, p.turn, p.at)
+    }
+}
+/// Takes its limbs out of the world, for when the figure is gone for good.
+pub fn Doll.drop(d: Doll, mut w: bloodbox.World) { for l in d.limbs { w.remove(l) } }

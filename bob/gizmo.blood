@@ -35,11 +35,6 @@ pub fn nearest_on(at: V3, along: V3, from: V3, way: V3) -> Option<(f32, f32)> {
     let u = way.dot(w) + t * b
     if u <= 0.0 { .None } else { .Some((t, at.add(along.mul(t)).sub(from.add(way.mul(u))).size())) }
 }
-/// A turn by so much about an axis one metre long, clockwise as one looks along it from behind: as yaw() for the upright one.
-pub fn turn_about(axis: V3, a: f32) -> Turn {
-    let (s, c) = std.f32.sin_cos(a * 0.5)
-    Turn { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: c }
-}
 @inline
 priv fn stepped(v: f32, step: f32) -> f32 { if step > 0.0 { std.f32.floor(v / step + 0.5) * step } else { v } }
 
@@ -130,7 +125,7 @@ priv fn Gizmo.pull(mut g: Gizmo, c: Camera, way: V3) {
                 }
             }
         }
-        .Turn => { g.at.turn = turn_about(g.way(g.over), stepped(part - g.part, g.angle)).after(g.begun.turn) }
+        .Turn => { g.at.turn = about(g.way(g.over), stepped(part - g.part, g.angle)).after(g.begun.turn) }
         .Size => { g.at.scale = g.begun.scale * part / g.part }
     }
 }
