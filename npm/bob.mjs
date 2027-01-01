@@ -60,7 +60,7 @@ function start(port) {
 function pack() {
   if (!existsSync(join(here, game, game + '.wasm'))) stop('Build it first: npm run build');
   const all = new Map(files(join(here, game)).filter(f => !/\.(blood|dll|lib)$/.test(f)).map(f => [f, join(here, game, f)]));
-  for (const f of ['bob.js', 'game.js', 'sound.js', 'unpack.js', 'font.js']) all.set('web/' + f, join(here, 'web', f));
+  for (const f of ['bob.js', 'game.js', 'sound.js', 'club.js', 'unpack.js', 'font.js']) all.set('web/' + f, join(here, 'web', f));
   // the decoders are large: only those that some file here needs
   const seen = [...all].filter(([to]) => /\.(glb|gltf|ktx2)$/i.test(to)).map(([, f]) => readFileSync(f));
   for (const [mark, names] of [['KHR_draco_mesh_compression', ['draco_decoder.js', 'draco_decoder.wasm']], ['_meshopt_compression', ['meshopt_decoder.js']], [Buffer.from('ab4b5458203230bb', 'hex'), ['basis.js', 'basis.wasm']], ['KHR_texture_basisu', ['basis.js', 'basis.wasm']]])

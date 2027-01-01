@@ -6,7 +6,7 @@ files = {}
 for d, _, fs in os.walk(src):
     for f in fs:
         if not f.endswith('.blood'): files[os.path.relpath(os.path.join(d, f), src).replace('\\', '/')] = os.path.join(d, f)
-for f in ('bob.js', 'game.js', 'sound.js', 'unpack.js', 'font.js'): files['web/' + f] = os.path.join(root, 'web', f)
+for f in ('bob.js', 'game.js', 'sound.js', 'club.js', 'unpack.js', 'font.js'): files['web/' + f] = os.path.join(root, 'web', f)
 # the decoders are large: only those that some file here needs
 seen = [open(f, 'rb').read() for to, f in files.items() if to.lower().endswith(('.glb', '.gltf', '.ktx2'))]
 for mark, names in ((b'KHR_draco_mesh_compression', ('draco_decoder.js', 'draco_decoder.wasm')), (b'_meshopt_compression', ('meshopt_decoder.js',)), (b'\xabKTX 20\xbb', ('basis.js', 'basis.wasm')), (b'KHR_texture_basisu', ('basis.js', 'basis.wasm'))):
