@@ -533,7 +533,10 @@ The same game, built as a library, plays in a window of its own by way of Vulkan
 blood build starter --release --emit cdylib -o build/game.dll
 cd native && cargo build --release && cd ..
 native/target/release/bob build/demo.dll demo --number 12 --number 0
+native/target/release/bob build/game.dll game --text " " --text " " --text " " --font system-ui --sound - --sound - --sound -
 ```
+
+`--file`, `--text`, `--font` and `--number` are what the game is begun with, in order. `--font` takes a font of Windows, several with commas between, or the very words the page has, `'{"font": {"name": "Mine", "url": "mine.ttf"}, "icons": ["skull.png"]}'`; fonts of your own must be ttf or otf, not woff2. One `--sound` for each recording (wav, mp3, ogg, flac, m4a), or `-` for one the game makes itself; `--quiet` begins without sound, and M turns it on and off. Keys, pointer, buttons and typing go to the same exports as on the page, see `web/game.js`; `--lock` lets a click catch the mouse and Escape let go of it.
 
 `native/` does what `web/bob.js` does and decides nothing either: it reads what `<app>_start` says, then plays the commands of `<app>_frame`. `--free` does not wait for the screen, F11 fills it, `--bench 600` measures without a window and `--shot out.png` keeps a picture. `BOB_TELL=1` says which program or pass is slow or stuck. Use Vulkan: DirectX 12 for now goes through Microsoft's old compiler, which took 16 seconds over bounced light and was not done with the simulated sky after 50, where Vulkan has either ready in a tenth of one.
 
@@ -544,4 +547,4 @@ native/target/release/bob build/demo.dll demo --number 12 --number 0
 | 300 lights | 0.35 | 0.27 |
 | simulated sky over a city | 1.5 | 1.4 |
 
-**Not there yet:** text and buttons (fonts are made by the page), sound, gamepads, light from a picture of the surroundings, squeezed models and pictures, films, and pictures from other cameras.
+**Not there yet:** gamepads, light from a picture of the surroundings, squeezed models and pictures, films, and pictures from other cameras.

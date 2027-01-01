@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use wgpu::*;
 
 /// Materials that ask for the same picture get the same copy.
-pub fn load_all(dev: &Device, queue: &Queue, files: &[Value], base: &str) -> Result<Vec<TextureView>, String> {
+pub fn load_all(dev: &Device, queue: &Queue, files: &[Value], base: &str, own: &HashMap<String, Vec<u8>>) -> Result<Vec<TextureView>, String> {
     let mut read: HashMap<String, Vec<u8>> = HashMap::new();
     let mut made: HashMap<String, TextureView> = HashMap::new();
     let mut out = vec![];
@@ -19,8 +19,8 @@ pub fn load_all(dev: &Device, queue: &Queue, files: &[Value], base: &str) -> Res
                 let (w, h) = if format == "live" { (n(2), n(3)) } else { (16, 16) };
                 texture(dev, w, h, 1, 1, TextureFormat::Rgba8UnormSrgb, TextureUsages::empty())
             } else {
-                if !read.contains_key(name) { read.insert(name.into(), std::fs::read(format!("{base}{name}")).map_err(|e| format!("{base}{name}: {e}"))?); }
-                let (all, at) = (&read[name], f[5].as_u64().unwrap_or(0) as usize);
+                if !read.contains_key(name) && !own.contains_key(name) { read.insert(name.into(), std::fs::read(format!("{base}{name}")).map_err(|e| format!("{base}{name}: {e}"))?); }
+                let (all, at) = (own.get(name).unwrap_or_else(|| &read[name]), f[5].as_u64().unwrap_or(0) as usize);
                 if format.starts_with("image") { picture(dev, queue, if n(2) > 0 { &all[at..at + n(2) as usize] } else { all }, format == "image-srgb").map_err(|e| format!("{name}: {e}"))? } else { packed(dev, queue, all, at, format, n(2), n(3), n(4)) }
             };
             made.insert(key.clone(), view.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() }));

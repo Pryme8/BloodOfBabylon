@@ -14,6 +14,14 @@ pub struct Program {
     again: Option<unsafe extern "C" fn(u64)>,
     drag: Option<unsafe extern "C" fn(u64, f32, f32, f32)>,
     input: Option<unsafe extern "C" fn(u64, f32, f32, f32, f32, f32, f32, u32, u32)>,
+    point: Option<unsafe extern "C" fn(u64, f32, f32, u32, f32) -> u32>,
+    touch: Option<unsafe extern "C" fn(u64, f32, f32, u32, f32, f32) -> u32>,
+    key: Option<unsafe extern "C" fn(u64, u32, u32) -> u32>,
+    heard: Option<unsafe extern "C" fn(u64, *mut f32, usize) -> u32>,
+    /// Its mixer, if it has one.
+    pub sound: Option<crate::sound::Calls>,
+    /// Files made here and not read: fonts.
+    pub made: std::collections::HashMap<String, Vec<u8>>,
     trap: Option<unsafe extern "C" fn() -> i32>,
     pub cmd: Vec<u32>,
     pub data: Vec<f32>,
@@ -42,6 +50,10 @@ impl Program {
             let p = Program {
                 h, app: app.into(), start: need!(format!("{app}_start")), move_: need!(format!("{app}_move")), frame: need!(format!("{app}_frame")),
                 size: may!(format!("{app}_size")), again: may!(format!("{app}_again")), drag: may!(format!("{app}_drag")), input: may!(format!("{app}_input")), trap: may!("blood_last_trap_code"),
+                // what is under the pointer is asked of `_point` only by games that take `_input` too, see web/game.js; the demos have a `_touch`
+                point: may!(format!("{app}_input")).and_then(|_: *const c_void| may!(format!("{app}_point"))), touch: may!(format!("{app}_touch")), key: may!(format!("{app}_key")), heard: may!(format!("{app}_heard")),
+                sound: match (may!(format!("{app}_sound_new")), may!(format!("{app}_sound_tell")), may!(format!("{app}_sound_render"))) { (Some(new), Some(tell), Some(render)) => Some(crate::sound::Calls { new, tell, render, add: may!(format!("{app}_sound_add")), make: may!(format!("{app}_sound_make")) }), _ => None },
+                made: Default::default(),
                 cmd: vec![0; 65536], data: vec![0.0; room], _library: std::mem::ManuallyDrop::new(library),
             };
             p.check("the beginning")?;
@@ -70,6 +82,14 @@ impl Program {
     pub fn resized(&self, w: u32, h: u32) { if let Some(f) = self.size { unsafe { f(self.h, w, h) } } }
     /// Everything is to be sent once more; whether the program knows how.
     pub fn again(&self) -> bool { if let Some(f) = self.again { unsafe { f(self.h) }; true } else { false } }
+    /// Where the pointer is; whether a label has it.
+    pub fn point(&self, at: [f32; 2], held: u32, wheel: f32, wide: f32) -> bool {
+        unsafe { match (self.point, self.touch) { (Some(f), _) => f(self.h, at[0], at[1], held, wheel) != 0, (_, Some(f)) => f(self.h, at[0], at[1], held, wheel, wide) != 0, _ => false } }
+    }
+    /// what: 0 a key went down, 1 up, 2 a character was typed; whether a label had it.
+    pub fn key(&self, what: u32, key: u32) -> bool { self.key.is_some_and(|f| unsafe { f(self.h, what, key) != 0 }) }
+    /// What is to be heard since the last time.
+    pub fn heard<'a>(&self, room: &'a mut [f32]) -> &'a [f32] { let n = self.heard.map_or(0, |f| unsafe { f(self.h, room.as_mut_ptr(), room.len()) }) as usize; &room[..n.min(room.len())] }
     pub fn drag(&self, turn: f32, tilt: f32, near: f32) { if let Some(f) = self.drag { unsafe { f(self.h, turn, tilt, near) } } }
     #[allow(clippy::too_many_arguments)]
     pub fn input(&self, go: [f32; 2], aim: [f32; 2], look: [f32; 2], held: u32, pressed: u32) { if let Some(f) = self.input { unsafe { f(self.h, go[0], go[1], aim[0], aim[1], look[0], look[1], held, pressed) } } }

@@ -1,17 +1,21 @@
 //! bob for Windows. It loads a game written in Blood, the same source the page runs as wasm, here built as a library, and plays its commands on Vulkan, or on DirectX 12 with --dx12, whose compiler takes far longer over large programs.
 //!   bob game.dll game [--begin game_new] [--file a.glb] [--text a.glb] [--number 3] ...   what the game is begun with, in order
-//!       [--base demo/] [--dx12] [--free] [--size 1280x720] [--bench 600] [--shot out.png] [--time 30]
-//! --free: no waiting for the screen. --bench: that many frames without a window, and what they cost. --shot: one picture, without a window.
+//!       [--font system-ui]        letters for its text, as one more file, see font.rs
+//!       [--sound shot.ogg] ...    its recordings in order, - for one it makes itself; --quiet begins without sound, M turns it on and off
+//!       [--base demo/] [--lock] [--dx12] [--free] [--size 1280x720] [--bench 600] [--shot out.png] [--time 30]
+//! --lock: a click catches the mouse, for looking about; Escape lets go of it. --free: no waiting for the screen. --bench: that many frames without a window, and what they cost. --shot: one picture, without a window.
 mod card;
 mod files;
+mod font;
 mod program;
+mod sound;
 use card::Card;
 use program::{Given, Program};
 use std::{sync::Arc, time::Instant};
 use wgpu::*;
-use winit::{application::ApplicationHandler, event::*, event_loop::{ActiveEventLoop, EventLoop}, keyboard::{KeyCode, PhysicalKey}, window::{Fullscreen, Window, WindowId}};
+use winit::{application::ApplicationHandler, event::*, event_loop::{ActiveEventLoop, EventLoop}, keyboard::{Key, KeyCode, NamedKey, PhysicalKey}, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
 
-struct Wish { base: String, vulkan: bool, free: bool, size: (u32, u32), bench: u32, shot: Option<String>, time: f32 }
+struct Wish { base: String, vulkan: bool, free: bool, size: (u32, u32), bench: u32, shot: Option<String>, time: f32, lock: bool, sounds: Vec<String>, quiet: bool }
 
 fn instance(vulkan: bool) -> Instance {
     let near = |n: &str| std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(n))).filter(|p| p.exists()).map(|p| p.to_string_lossy().into_owned());
@@ -67,9 +71,30 @@ fn unseen(mut p: Program, w: &Wish) -> Result<(), String> {
 }
 
 struct Shown { window: Arc<Window>, surface: Surface<'static>, config: SurfaceConfiguration, adapter: Adapter, card: Card }
-struct App { p: Program, w: Wish, shown: Option<Shown>, from: Instant, keys: Vec<KeyCode>, mouse: u32, at: [f32; 2], look: [f32; 2], was: u32, count: u32, second: Instant, bad: Option<String> }
+struct App { p: Program, w: Wish, shown: Option<Shown>, from: Instant, keys: Vec<KeyCode>, mouse: u32, buttons: u32, tapped: u32, owned: bool, locked: bool, ears: Option<sound::Ears>, at: [f32; 2], look: [f32; 2], was: u32, count: u32, second: Instant, bad: Option<String> }
+
+/// The number a page has for a key, which is what `Words.key` goes by.
+fn number(k: &Key) -> u32 {
+    use NamedKey::*;
+    match k {
+        Key::Character(c) => c.chars().next().filter(char::is_ascii_alphanumeric).map_or(0, |c| c.to_ascii_uppercase() as u32),
+        Key::Named(n) => match n { Backspace => 8, Tab => 9, Enter => 13, Shift => 16, Control => 17, Alt => 18, Escape => 27, Space => 32, PageUp => 33, PageDown => 34, End => 35, Home => 36, ArrowLeft => 37, ArrowUp => 38, ArrowRight => 39, ArrowDown => 40, Insert => 45, Delete => 46, _ => 0 },
+        _ => 0,
+    }
+}
+fn button(k: KeyCode) -> u32 { use KeyCode::*; match k { Space => 4, KeyE | Enter => 8, ShiftLeft | ShiftRight => 16, Escape | KeyP => 32, _ => 0 } }
 
 impl App {
+    /// Tells the game's labels where the pointer is; whether one has it.
+    fn point(&self, wheel: f32) -> bool { let Some(s) = &self.shown else { return false }; !self.locked && self.p.point(self.at, self.buttons, wheel, s.config.width as f32 / s.config.height as f32) }
+    fn catch(&mut self, on: bool) {
+        let Some(s) = &self.shown else { return };
+        if on == self.locked { return; }
+        let w = &s.window;
+        self.locked = on && (w.set_cursor_grab(CursorGrabMode::Locked).is_ok() || w.set_cursor_grab(CursorGrabMode::Confined).is_ok());
+        if !self.locked { let _ = w.set_cursor_grab(CursorGrabMode::None); }
+        w.set_cursor_visible(!self.locked);
+    }
     fn open(&mut self, on: &ActiveEventLoop) -> Result<(), String> {
         let window = Arc::new(on.create_window(Window::default_attributes().with_title("Blood of Babylon").with_inner_size(winit::dpi::PhysicalSize::new(self.w.size.0, self.w.size.1))).map_err(|e| e.to_string())?);
         let i = instance(self.w.vulkan);
@@ -101,8 +126,9 @@ impl App {
         use KeyCode::*;
         let go = [way([KeyD, ArrowRight], [KeyA, ArrowLeft]), way([KeyW, ArrowUp], [KeyS, ArrowDown])];
         let long = go[0].hypot(go[1]).max(1.0);
-        let held = [(Space, 4), (KeyE, 8), (Enter, 8), (ShiftLeft, 16), (ShiftRight, 16), (Escape, 32), (KeyP, 32)].into_iter().filter(|q| on(q.0)).fold(self.mouse, |h, q| h | q.1);
-        self.p.input([go[0] / long, go[1] / long], self.at, self.look, held, held & !self.was);
+        let held = self.keys.iter().fold(self.mouse, |h, k| h | button(*k));
+        self.p.input([go[0] / long, go[1] / long], if self.locked { [0.0; 2] } else { self.at }, self.look, held, self.tapped | held & !self.was);
+        self.tapped = 0;
         self.was = held;
         self.look = [0.0; 2];
     }
@@ -123,6 +149,7 @@ impl App {
             self.sized();
             return Ok(());
         }
+        if let Some(e) = &self.ears { let mut room = [0.0; 640]; e.tell(self.p.heard(&mut room)); }
         // pictures from other cameras are not on Windows yet
         if self.p.cmd[0] != 19 { s.card.play(&self.p.cmd[..n], &self.p.data, &to.texture.create_view(&Default::default())); s.window.pre_present_notify(); to.present(); }
         self.count += 1;
@@ -141,47 +168,74 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => on.exit(),
             WindowEvent::Resized(_) => self.sized(),
             WindowEvent::RedrawRequested => if let Err(e) = self.draw() { self.bad = Some(e); on.exit(); },
-            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, repeat: false, .. }, .. } => {
+            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, repeat, logical_key, text, .. }, .. } => {
                 if state == ElementState::Pressed {
+                    let mut taken = self.p.key(0, number(&logical_key));
+                    for c in text.iter().flat_map(|t| t.chars()).filter(|c| !c.is_control()) { taken |= self.p.key(2, c as u32); }
+                    if taken || repeat { return; }
+                    self.tapped |= button(k);
+                    if k == KeyCode::KeyM { if let Some(e) = &self.ears { e.hush(); } }
+                    if k == KeyCode::Escape { self.catch(false); }
+                    let Some(s) = &self.shown else { return };
                     if k == KeyCode::F11 { s.window.set_fullscreen(if s.window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) }); }
                     self.keys.push(k);
-                } else { self.keys.retain(|q| *q != k); }
+                } else { self.keys.retain(|q| *q != k); self.p.key(1, number(&logical_key)); }
             }
-            WindowEvent::Focused(false) => { self.keys.clear(); self.mouse = 0; }
+            WindowEvent::Focused(false) => { self.keys.clear(); (self.mouse, self.buttons, self.owned) = (0, 0, false); self.point(0.0); self.catch(false); }
             WindowEvent::CursorMoved { position: q, .. } => {
-                let to = [q.x as f32 / w * 2.0 - 1.0, 1.0 - q.y as f32 / h * 2.0];
-                if self.mouse != 0 { self.p.drag((to[0] - self.at[0]) * w * 0.0025, (self.at[1] - to[1]) * h * 0.0025, 0.0); }
-                self.at = to;
+                let was = std::mem::replace(&mut self.at, [q.x as f32 / w * 2.0 - 1.0, 1.0 - q.y as f32 / h * 2.0]);
+                if !self.point(0.0) && !self.owned && self.mouse != 0 { self.p.drag((self.at[0] - was[0]) * w * 0.0025, (was[1] - self.at[1]) * h * 0.0025, 0.0); }
             }
-            WindowEvent::MouseInput { state, button, .. } => { let b = match button { MouseButton::Left => 1, MouseButton::Right => 2, _ => 0 }; if state == ElementState::Pressed { self.mouse |= b } else { self.mouse &= !b } }
-            WindowEvent::MouseWheel { delta, .. } => self.p.drag(0.0, 0.0, match delta { MouseScrollDelta::LineDelta(_, y) => y * 0.1, MouseScrollDelta::PixelDelta(q) => q.y as f32 * 0.001 }),
+            WindowEvent::CursorLeft { .. } => if !self.owned { let at = std::mem::replace(&mut self.at, [9.0; 2]); self.point(0.0); self.at = at; },
+            WindowEvent::MouseInput { state, button, .. } => {
+                let b = match button { MouseButton::Left => 1, MouseButton::Right => 2, _ => return };
+                if state == ElementState::Pressed {
+                    self.buttons |= b;
+                    // a pointer that went down on a label is that label's until it goes up
+                    if self.point(0.0) { self.owned = true; return; }
+                    self.mouse |= b;
+                    self.tapped |= b;
+                    if self.w.lock { self.catch(true); }
+                } else {
+                    self.buttons &= !b;
+                    self.point(0.0);
+                    if self.owned { self.owned = self.buttons != 0; } else { self.mouse &= !b; }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => { let y = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(q) => q.y as f32 * 0.01 }; if !self.point(y) { self.p.drag(0.0, 0.0, y * 0.1); } }
             _ => {}
         }
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
-        if let (DeviceEvent::MouseMotion { delta }, Some(s)) = (e, &self.shown) { let k = 1000.0 / s.config.height as f32; self.look[0] += delta.0 as f32 * k; self.look[1] += delta.1 as f32 * k; }
+        if let (DeviceEvent::MouseMotion { delta }, Some(s), true) = (e, &self.shown, self.locked) { let k = 1000.0 / s.config.height as f32; self.look[0] += delta.0 as f32 * k; self.look[1] -= delta.1 as f32 * k; }
     }
 }
 
 fn begin() -> Result<(), String> {
     let mut a = std::env::args().skip(1);
-    let (Some(path), Some(app)) = (a.next(), a.next()) else { return Err("bob game.dll game [--begin game_new] [--file a.glb] [--text words] [--number 3] [--base dir/] [--dx12] [--free] [--size 1280x720] [--bench 600] [--shot out.png] [--time 30]".into()) };
+    let (Some(path), Some(app)) = (a.next(), a.next()) else { return Err("bob game.dll game [--begin game_new] [--file a.glb] [--text words] [--number 3] [--font system-ui] [--sound shot.ogg] [--quiet] [--base dir/] [--lock] [--dx12] [--free] [--size 1280x720] [--bench 600] [--shot out.png] [--time 30]".into()) };
     let (mut begin, mut given) = (format!("{app}_new"), vec![]);
-    let mut w = Wish { base: String::new(), vulkan: true, free: false, size: (1280, 720), bench: 0, shot: None, time: 30.0 };
+    let mut w = Wish { base: String::new(), vulkan: true, free: false, size: (1280, 720), bench: 0, shot: None, time: 30.0, lock: false, sounds: vec![], quiet: false };
+    let mut made: Vec<(String, Vec<u8>)> = vec![];
     while let Some(k) = a.next() {
         let mut v = || a.next().ok_or(format!("{k} wants something after it"));
         let bad = |e: &dyn std::fmt::Display| format!("{k}: {e}");
         match k.as_str() {
             "--begin" => begin = v()?, "--text" => given.push(Given::File(v()?.into_bytes())), "--number" => given.push(Given::Number(v()?.parse().map_err(|e| bad(&e))?)),
             "--file" => { let f = v()?; given.push(Given::File(std::fs::read(format!("{}{f}", w.base)).map_err(|e| format!("{f}: {e}"))?)) }
+            "--font" => { let f = font::font(&v()?, made.len(), &w.base)?; given.push(Given::File(f.1.clone())); made.push(f) }
+            "--sound" => { let f = v()?; w.sounds.push(if f == "-" { f } else { format!("{}{f}", w.base) }) }
+            "--quiet" => w.quiet = true, "--lock" => w.lock = true,
             "--base" => w.base = v()?, "--dx12" => w.vulkan = false, "--free" => w.free = true, "--shot" => w.shot = Some(v()?), "--bench" => w.bench = v()?.parse().map_err(|e| bad(&e))?, "--time" => w.time = v()?.parse().map_err(|e| bad(&e))?,
             "--size" => { let s = v()?; let (x, y) = s.split_once('x').ok_or(format!("{k}: like 1280x720"))?; w.size = (x.parse().map_err(|e| bad(&e))?, y.parse().map_err(|e| bad(&e))?) }
             o => return Err(format!("what is {o}?")),
         }
     }
-    let p = Program::load(&path, &app, &begin, &given, 24_000_000)?;
+    let mut p = Program::load(&path, &app, &begin, &given, 24_000_000)?;
+    p.made = made.into_iter().collect();
     if w.bench > 0 || w.shot.is_some() { return unseen(p, &w); }
-    let mut app = App { p, w, shown: None, from: Instant::now(), keys: vec![], mouse: 0, at: [0.0; 2], look: [0.0; 2], was: 0, count: 0, second: Instant::now(), bad: None };
+    let ears = if w.sounds.is_empty() { None } else { Some(sound::Ears::open(p.sound.ok_or(format!("{path} makes no sound: it has no {app}_sound_new"))?, w.sounds.clone(), w.quiet)) };
+    let mut app = App { ears, buttons: 0, tapped: 0, owned: false, locked: false, p, w, shown: None, from: Instant::now(), keys: vec![], mouse: 0, at: [0.0; 2], look: [0.0; 2], was: 0, count: 0, second: Instant::now(), bad: None };
     EventLoop::new().map_err(|e| e.to_string())?.run_app(&mut app).map_err(|e| e.to_string())?;
     app.bad.map_or(Ok(()), Err)
 }

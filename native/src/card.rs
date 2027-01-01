@@ -105,7 +105,7 @@ impl Card {
             dev.create_buffer(&BufferDescriptor { label: None, size: (num(&q[0]) as u64).max(4).next_multiple_of(4), usage, mapped_at_creation: false })
         }).collect();
         let nothing = dev.create_buffer(&BufferDescriptor { label: None, size: 16, usage: BufferUsages::VERTEX, mapped_at_creation: false });
-        let files = files::load_all(&dev, &queue, list(&s.text["files"]), base)?;
+        let files = files::load_all(&dev, &queue, list(&s.text["files"]), base, &p.made)?;
         if !s.text["around"].is_null() { return Err("light from a picture of the surroundings is not on Windows yet".into()); }
         let volumes: Vec<Texture> = list(&s.text["volumes"]).iter().map(|q| {
             let deep = q.get(2).map_or(0, num) as u32;
