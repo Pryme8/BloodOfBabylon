@@ -28,7 +28,7 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
 /// 14: `count` men of two armies firing at each other. 15: the same under a storm. 16: the seven moves of a jointed figure. 17: `count` such figures in a battle.
 /// 18: walls that break. 19: `count` lights at night. 20: a yard of `count` panes, glass balls, fences and leaves. 21: the same with everything else bob can do
 /// switched on, and figures of wire and of glass: does every shader still work? 22: `count` lamps with shadows over a yard, 23 the same with nobody walking, 24 without the shadows. 25: grains of every kind, and
-/// fountains of sparks until there are `count` grains. 26: shapes made of points, outlines and other shapes. 27: things that hang on things, and light that comes through them.
+/// fountains of sparks until there are `count` grains. 26: shapes made of points, outlines and other shapes. 27: things that hang on things, and light that comes through them. 28: chains, doors, a wheel, a bridge, and `count` soldiers who fall.
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
@@ -39,6 +39,10 @@ pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let floor = s.mesh(bob.block(4000.0, 0.2, 4000.0))
     let ground = s.crowd(floor, plain, 1, .Still, false)
     put(mut s, ground, 0.0, -0.1, 0.0, [0.16, 0.14, 0.11, 0.9])
+    if kind == 28 {
+        let n = hanging(mut s, plain, count)
+        return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
+    }
     if kind == 26 {
         let n = shelf(mut s, plain)
         return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
@@ -290,6 +294,7 @@ pub fn demo_touch(h: u64, x: f32, y: f32, held: u32, wheel: f32, wide: f32) -> u
     let r = std.hot.box_take<Demo>(h)
     let taken = r.scene.point(x, y, held, wheel)
     if !taken { taken = r.night.toys.touch(mut r.scene, x, y, wide, held & 1 != 0) }
+    if !taken { taken = r.night.hanging.touch(r.scene, x, y, wide, held & 1 != 0) }
     if !taken { r.night.walk.touch(r.scene, x, y, wide, held) }
     std.hot.box_put(h, move r)
     if taken { 1 } else { 0 }
@@ -465,7 +470,7 @@ pub fn demo_frame(h: u64, t: f32, wide: f32, mut cmd: [u32], mut data: [f32]) ->
     fight(mut r.field, mut r.scene, t)
     live(mut r.people, mut r.scene, t)
     r.siege.step(mut r.scene, t)
-    r.night.step(mut r.scene, t)
+    provide { std.tasks.PoolTasks } { r.night.step(mut r.scene, t) }
     if r.scene.film.own is .Some(m) {
         r.scene.materials[m].numbers[0][0] = t
         r.scene.materials[m].sent = false

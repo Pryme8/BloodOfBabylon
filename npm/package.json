@@ -1,10 +1,10 @@
 {
   "name": "blood-of-babylon",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Start a game with Blood of Babylon, a WebGPU engine written in Blood",
   "type": "module",
   "bin": "npm/bob.mjs",
-  "files": ["npm/bob.mjs", "bob/**", "!bob/**/*_tests.blood", "web/**", "!web/*.py", "starter/**", "!starter/*.dll", "!starter/*.lib", "!starter/prepared/**"],
+  "files": ["npm/bob.mjs", "package.lock", "bob/**", "!bob/**/*_tests.blood", "web/**", "!web/*.py", "starter/**", "!starter/*.dll", "!starter/*.lib", "!starter/prepared/**"],
   "engines": { "node": ">=22.2" },
   "keywords": ["webgpu", "game-engine", "3d", "wasm", "blood"],
   "homepage": "https://github.com/Pryme8/BloodOfBabylon",

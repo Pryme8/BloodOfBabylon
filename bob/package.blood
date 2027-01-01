@@ -1,5 +1,6 @@
 Package {
     name: "bob"
     version: "0.1.0"
-    caps: []
+    caps: [.Scheduler]
+    deps: [Dep { name: "bloodbox", source: .Git { url: "https://github.com/Pryme8/Bloodbox.git", branch: "main", path: "bloodbox" }, caps: [.Scheduler] }]
 }

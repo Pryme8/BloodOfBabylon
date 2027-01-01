@@ -1,7 +1,7 @@
 Package {
     name: "demo"
     version: "0.1.0"
-    caps: []
-    deps: [Dep { name: "bob" }]
+    caps: [.Scheduler]
+    deps: [Dep { name: "bob", caps: [.Scheduler] }, Dep { name: "bloodbox", source: .Git { url: "https://github.com/Pryme8/Bloodbox.git", branch: "main", path: "bloodbox" }, caps: [.Scheduler] }]
     ffi: Ffi { symbols: ["demo_*"] }
 }

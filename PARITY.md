@@ -280,7 +280,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 
 | Feature | Lite | bob | Notes |
 | --- | :-: | :-: | --- |
-| Physics Engine | ⚡ | ⚡ | loose blocks and breaking walls; no joints |
+| Physics Engine | ⚡ | ✅ | [Bloodbox](https://github.com/Pryme8/Bloodbox): hulls, meshes, joints, cars, walkers, films; `bob/falls.blood` makes a `Land` solid and lets figures fall |
 | Particle System | ⚡ | ✅ | `Spray`: worked out on the graphics card, a million at once |
 | Post-Processing Pipeline | ✅ | ⚡ | film, corners, glare |
 | GUI (2D / 3D UI) | — | ⚡ | panels, icons, bars, buttons, lists that scroll, groups, pointer and keys |

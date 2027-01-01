@@ -20,6 +20,8 @@ function begin(name) {
   for (const part of ['bob', 'web', game]) cpSync(join(from, part), join(to, part), { recursive: true });
   cpSync(join(here, 'bob.mjs'), join(to, 'bob.mjs'));
   cpSync(join(from, 'LICENSE'), join(to, 'bob', 'LICENSE'));
+  // which Bloodbox this bob was made with: fetched from GitHub at the first build
+  cpSync(join(from, 'package.lock'), join(to, 'package.lock'));
   writeFileSync(join(to, 'workspace.blood'), `Workspace { members: ["bob", "${game}"], toolchain: "0.0.27" }\n`);
   writeFileSync(join(to, '.gitignore'), 'build/\n*.wasm\n*.dll\n*.lib\nnode_modules/\n');
   writeFileSync(join(to, 'package.json'), JSON.stringify({ name: called, version: '0.1.0', private: true, type: 'module', scripts: { start: 'node bob.mjs start', build: 'node bob.mjs build', test: 'node bob.mjs test', pack: 'node bob.mjs pack' } }, null, 2) + '\n');

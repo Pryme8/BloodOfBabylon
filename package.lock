@@ -1,0 +1,14 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "bloodbox"
+      url: "https://github.com/Pryme8/Bloodbox.git"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "cbccdfb4115f5e98d112edbb6d89e5c3671ad463"
+      hash: "blake3:398c296a21f16cbe41ee19fc7a7312fa4e07c800f1a121d803e805f65db273ba"
+      path: "bloodbox"
+      caps: [.Scheduler]
+    }
+  ]
+}
