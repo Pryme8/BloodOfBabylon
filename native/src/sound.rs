@@ -20,7 +20,7 @@ impl Ears {
         let e = Ears { rows: Default::default(), ready: Default::default(), volume: Arc::new(AtomicU32::new(if quiet { 0f32 } else { 1.0 }.to_bits())) };
         let (rows, ready, volume) = (e.rows.clone(), e.ready.clone(), e.volume.clone());
         std::thread::spawn(move || {
-            let takes: Vec<Option<(Vec<f32>, u32)>> = list.iter().map(|f| if f == "-" { None } else { Some(recording(f).unwrap_or_else(|e| { eprintln!("no sound {f}: {e}"); (vec![0.0; 2], 48000) })) }).collect();
+            let takes: Vec<Option<(Vec<f32>, u32)>> = crate::disk::spread(&list, |f| if f == "-" { None } else { Some(recording(f).unwrap_or_else(|e| { eprintln!("no sound {f}: {e}"); (vec![0.0; 2], 48000) })) });
             let mut said = String::new();
             loop {
                 let broken = Arc::new(AtomicBool::new(false));
@@ -93,8 +93,39 @@ fn pace(s: &[f32], from: u32, to: u32) -> Vec<f32> {
         b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
     }).collect()
 }
-/// mp3, ogg, wav, flac, m4a: as one channel, and its samples a second.
+/// The .club file and the club.dll beside it that an address like `sounds/machines.club#low-braam` wants.
+fn bank(address: &str) -> Option<(&str, String)> {
+    let file = address.rsplit_once('#')?.0;
+    if !file.ends_with(".club") { return None; }
+    Some((file, format!("{}club.dll", &file[..file.rfind(['/', '\\']).map_or(0, |i| i + 1)])))
+}
+/// Notes the files a sound is made from, for a game that is packed.
+pub fn needs(address: &str) -> Result<(), String> {
+    if let Some((file, dll)) = bank(address) { crate::disk::read(file)?; return crate::disk::read(&dll).map(|_| ()); }
+    crate::disk::read(address).map(|_| ())
+}
+/// A sound of a .club file: knobs and notes, which club.dll makes into samples at the first start and keeps in %LOCALAPPDATA%\club-cache. The page does the same in web/club.js.
+fn club(address: &str, dll: &str) -> Result<Vec<f32>, String> {
+    type Take = unsafe extern "C" fn(*const u8, usize, f32, *mut u32) -> *mut f32;
+    let full = std::path::absolute(dll).map_err(|e| format!("{dll}: {e}"))?;
+    unsafe {
+        // never let go of: what it keeps for each thread would be freed after it had gone
+        let l = std::mem::ManuallyDrop::new(libloading::Library::new(&full).map_err(|e| format!("{dll}: {e}"))?);
+        let bad = |e: libloading::Error| format!("{dll}: {e}");
+        let take: Take = *l.get(b"club_take\0").map_err(bad)?;
+        let free: unsafe extern "C" fn(*mut f32, u32) = *l.get(b"club_free_samples\0").map_err(bad)?;
+        let why: unsafe extern "C" fn(*mut u8, usize) -> usize = *l.get(b"club_why\0").map_err(bad)?;
+        let mut n = 0;
+        let p = take(address.as_ptr(), address.len(), 48000.0, &mut n);
+        if p.is_null() { let mut w = [0u8; 300]; let n = why(w.as_mut_ptr(), w.len()); return Err(String::from_utf8_lossy(&w[..n]).into()); }
+        let o = std::slice::from_raw_parts(p, n as usize).to_vec();
+        free(p, n);
+        Ok(o)
+    }
+}
+/// mp3, ogg, wav, flac, m4a, or a sound of a .club file: as one channel, and its samples a second.
 fn recording(path: &str) -> Result<(Vec<f32>, u32), String> {
+    if let Some((_, dll)) = bank(path) { return club(path, &dll).map(|s| (s, 48000)); }
     use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error, io::MediaSourceStream, probe::Hint};
     let mut hint = Hint::new();
     if let Some(e) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) { hint.with_extension(e); }
@@ -120,4 +151,25 @@ fn recording(path: &str) -> Result<(Vec<f32>, u32), String> {
         }
     }
     if o.is_empty() { Err("there is nothing in it".into()) } else { Ok((o, rate)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_club_address_names_its_file_and_what_makes_it() {
+        assert_eq!(bank("game/sounds/a.club#low-braam:-5"), Some(("game/sounds/a.club", "game/sounds/club.dll".to_string())));
+        assert_eq!(bank("a.club#x"), Some(("a.club", "club.dll".to_string())));
+        assert_eq!(bank("shot.ogg"), None);
+        assert_eq!(bank("C#.ogg"), None);
+    }
+    /// CLUB_TEST=folder/machines.club: a real bank through the real library.
+    #[test]
+    #[ignore]
+    fn a_bank_is_heard() {
+        let file = std::env::var("CLUB_TEST").expect("CLUB_TEST names a .club file");
+        let list = ["low-braam", "low-braam:left", "titan-step:v2", "reactor-idle"].map(|c| format!("{file}#{c}"));
+        for (c, r) in list.iter().zip(crate::disk::spread(&list, |f| recording(f))) { let (s, rate) = r.unwrap(); let top = s.iter().fold(0f32, |m, v| m.max(v.abs())); println!("{c}: {:.1} s, top {top:.2}", s.len() as f32 / rate as f32); assert!(top > 0.2 && top <= 1.0); }
+        assert!(recording(&format!("{file}#nothing")).unwrap_err().contains("low-braam"));
+    }
 }

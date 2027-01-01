@@ -9,6 +9,7 @@
 // and, for sound, what web/sound.js asks for and <app>_heard(h, rows) -> how many numbers of Ear.rows it wrote.
 import { play } from './bob.js';
 import { listen } from './sound.js';
+import { ready } from './club.js';
 export const BUTTONS = { main: 1, other: 2, jump: 4, use: 8, run: 16, pause: 32 };
 const KEYS = { Space: 4, KeyE: 8, Enter: 8, ShiftLeft: 16, ShiftRight: 16, Escape: 32, KeyP: 32 }, WAYS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
 
@@ -35,7 +36,7 @@ export async function run(canvas, wasm, app, args = [], { sharp = 2, lock = fals
     const long = Math.max(1, Math.hypot(gx, gy)), pressed = tapped | held & ~was; x[app + '_input'](h, gx / long, gy / long, ...(document.pointerLockElement ? [0, 0] : aim), ...look, held, pressed); was = held; tapped = 0; look = [0, 0];
   };
   const long = 640, heard = sounds ? x.blood_alloc(long * 4, 16) >>> 0 : 0; let ears = null;
-  if (sounds) { const begin = () => { removeEventListener('keydown', begin); removeEventListener('pointerup', begin); listen(wasm, app, sounds).then(e => { game.sound = ears = e; }, e => console.warn('no sound: ' + e.message)); }; addEventListener('keydown', begin); addEventListener('pointerup', begin); addEventListener('keydown', e => { if (e.code === 'KeyM' && !e.repeat && ears) ears.volume.value = ears.volume.value ? 0 : 1; }); }
+  if (sounds) { ready(sounds); const begin = () => { removeEventListener('keydown', begin); removeEventListener('pointerup', begin); listen(wasm, app, sounds).then(e => { game.sound = ears = e; }, e => console.warn('no sound: ' + e.message)); }; addEventListener('keydown', begin); addEventListener('pointerup', begin); addEventListener('keydown', e => { if (e.code === 'KeyM' && !e.repeat && ears) ears.volume.value = ears.volume.value ? 0 : 1; }); }
   const hear = () => { const n = x[app + '_heard'](h, heard, long); if (n && ears) ears.tell(new Float32Array(x.memory.buffer, heard, n).slice()); };
   const loop = t => {
     start ??= t; input(); const stats = game.frame((t - start) / 1000 + 1);

@@ -112,7 +112,8 @@ pub fn pack(words: &[String], play: fn(&mut Program, &Wish) -> Result<(), String
     if !d["build"].is_null() { build(&d, &dir)?; }
     let mut plan = Plan::read(vec![from.clone(), "--bench".into(), "60".into()])?;
     play(&mut plan.p, &plan.w)?;
-    for s in plan.w.sounds.iter().chain(&plan.icon).filter(|s| *s != "-") { disk::read(s)?; }
+    for s in plan.w.sounds.iter().filter(|s| *s != "-") { crate::sound::needs(s)?; }
+    if let Some(i) = &plan.icon { disk::read(i)?; }
     for f in d["also"].as_array().into_iter().flatten().filter_map(|f| f.as_str()) { walk(Path::new(&format!("{dir}{f}")))?; }
     let (to, home) = (Path::new(to), std::path::absolute(if dir.is_empty() { "." } else { &dir }).map_err(|e| e.to_string())?);
     let put = |b: &[u8], at: &Path| -> Result<(), String> { let at = to.join(at); let e = |e: std::io::Error| format!("{}: {e}", at.display()); std::fs::create_dir_all(at.parent().unwrap()).map_err(e)?; std::fs::write(&at, b).map_err(e) };

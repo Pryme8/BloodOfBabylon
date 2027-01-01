@@ -465,6 +465,7 @@ ear.hush(false, 0.0, 0.3, 0.1, 2.0, 3.0)                    // what stands bows 
 - **Distance** is time as well as loudness: 343 metres a second, softer, and the high notes go first. Each ear gets it at its own moment.
 - **96 at once.** When more are asked for, the softest gives way. It looks four thousandths of a second ahead, so the sum never goes past full.
 - **`web/sound.js`** loads recordings, or lets the program make its own, and hands the rows over: `ears = await listen(wasm, app, list)`, then `ears.tell(rows)` each frame. Call it from a click, or the browser stays silent.
+- **Sounds of a few bytes.** A recording's address may also name a sound in a `.club` file, which holds synthesised sounds as knobs and notes: `"sounds/machines.club#low-braam"`, with `:-5` for semitones, `:v2` for another take, `:left` or `:right` for one ear. `club.wasm` and, for Windows, `club.dll` lie beside the file and make them at the first start; after that they come from a cache. Twelve took 2.9 s the first time and 0.09 s after, on our one test machine.
 
 **Cost:** about 0.15 ms for each 2.7 ms of sound with a full mix, on its own thread, on our one test machine. **Limits:** walls do not block sound, there is one echo for the whole world, and moving things do not change pitch by themselves. No demo of its own yet.
 
