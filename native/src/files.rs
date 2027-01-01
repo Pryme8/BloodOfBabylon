@@ -11,7 +11,7 @@ pub fn load_all(dev: &Device, queue: &Queue, files: &[Value], base: &str, own: &
     for f in files {
         if !keys.contains(&f) { keys.push(f); }
         let n = f[0].as_str().unwrap_or("");
-        if !matches!(f[1].as_str(), Some("live" | "video")) && !own.contains_key(n) && !names.contains(&n) { names.push(n); }
+        if !matches!(f[1].as_str(), Some("live" | "video" | "plain" | "plain-srgb")) && !own.contains_key(n) && !names.contains(&n) { names.push(n); }
     }
     let read: HashMap<&str, Vec<u8>> = disk::spread(&names, |n| disk::read(&format!("{base}{n}")).map(|b| (*n, b))).into_iter().collect::<Result<_, _>>()?;
     enum One { Still(Texture), Live(String, Texture), Film(Film, Texture) }
@@ -21,8 +21,13 @@ pub fn load_all(dev: &Device, queue: &Queue, files: &[Value], base: &str, own: &
         // black until something is painted into it
         if format == "live" { return Ok(One::Live(name.into(), blank(dev, n(2), n(3)))); }
         if format == "video" { let v = Film::open(&format!("{base}{name}"))?; let t = blank(dev, v.size.0, v.size.1); return Ok(One::Film(v, t)); }
+        if format.starts_with("plain") {
+            let t = texture(dev, 1, 1, 1, 1, if format == "plain" { TextureFormat::Rgba8Unorm } else { TextureFormat::Rgba8UnormSrgb }, TextureUsages::empty());
+            crate::around::write(queue, &t, 0, &u32::from_str_radix(name.trim_start_matches('#'), 16).map_err(|e| format!("{name}: {e}"))?.to_be_bytes(), 4, 1, 1);
+            return Ok(One::Still(t));
+        }
         let (all, at) = (own.get(name).unwrap_or_else(|| &read[name]), f[5].as_u64().unwrap_or(0) as usize);
-        Ok(One::Still(if format.starts_with("image") { picture(dev, queue, if n(2) > 0 { all.get(at..at + n(2) as usize).ok_or(format!("{name} is cut short"))? } else { all }, format == "image-srgb", name, base).map_err(|e| format!("{name}: {e}"))? } else { packed(dev, queue, all, at, format, n(2), n(3), n(4)) }))
+        Ok(One::Still(if format.starts_with("image") { picture(dev, queue, if n(2) > 0 { all.get(at..at + n(2) as usize).ok_or(format!("{name} is cut short"))? } else { all }, format.starts_with("image-srgb"), format.ends_with("-over"), name, base).map_err(|e| format!("{name}: {e}"))? } else { packed(dev, queue, all, at, format, n(2), n(3), n(4)) }))
     });
     let (mut views, mut o) = (vec![], Files { views: vec![], live: HashMap::new(), films: vec![] });
     for m in made {
@@ -64,9 +69,10 @@ fn packed(dev: &Device, queue: &Queue, all: &[u8], mut at: usize, format: &str, 
     t
 }
 /// A PNG, JPEG or WebP with its smaller copies.
-fn picture(dev: &Device, queue: &Queue, bytes: &[u8], colour: bool, name: &str, base: &str) -> Result<Texture, String> {
+fn picture(dev: &Device, queue: &Queue, bytes: &[u8], colour: bool, over: bool, name: &str, base: &str) -> Result<Texture, String> {
     if bytes.starts_with(&[0xab, b'K', b'T', b'X', b' ', b'2']) { return squeezed(dev, queue, &disk::ktx2(name, base, bytes)?, colour); }
-    let i = image::load_from_memory(bytes).map_err(|e| e.to_string())?.into_rgba8();
+    let mut i = image::load_from_memory(bytes).map_err(|e| e.to_string())?.into_rgba8();
+    if over { image::imageops::flip_vertical_in_place(&mut i); }
     let (w, h) = i.dimensions();
     shrunk(dev, queue, i.into_raw(), w, h, colour)
 }

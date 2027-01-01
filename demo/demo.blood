@@ -28,10 +28,14 @@ fn stone(around: u64) -> Vec<bob.Vertex> {
 /// 14: `count` men of two armies firing at each other. 15: the same under a storm. 16: the seven moves of a jointed figure. 17: `count` such figures in a battle.
 /// 18: walls that break. 19: `count` lights at night. 20: a yard of `count` panes, glass balls, fences and leaves. 21: the same with everything else bob can do
 /// switched on, and figures of wire and of glass: does every shader still work? 22: `count` lamps with shadows over a yard, 23 the same with nobody walking, 24 without the shadows. 25: grains of every kind, and
-/// fountains of sparks until there are `count` grains. 26: shapes made of points, outlines and other shapes.
+/// fountains of sparks until there are `count` grains. 26: shapes made of points, outlines and other shapes. 27: things that hang on things, and light that comes through them.
 pub fn Demo.new(kind: u32, count: u64) -> Demo {
     let s = bob.Scene.new()
     let plain = s.material(bob.plain())
+    if kind == 27 {
+        let n = toys(mut s)
+        return Demo { scene: s, sun_turns: false, flight: -1.0, field: Field.none(), people: People.none(), siege: Siege.none(), night: move n }
+    }
     let floor = s.mesh(bob.block(4000.0, 0.2, 4000.0))
     let ground = s.crowd(floor, plain, 1, .Still, false)
     put(mut s, ground, 0.0, -0.1, 0.0, [0.16, 0.14, 0.11, 0.9])

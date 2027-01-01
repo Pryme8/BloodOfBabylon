@@ -1,0 +1,28 @@
+namespace bob
+
+priv fn level() -> Vec<u8> {
+    let text = "{\"asset\":{\"version\":\"2.0\",\"copyright\":\"me\"},\"extensions\":{\"KHR_xmp_json_ld\":{\"packets\":[{\"dc:title\":{\"@type\":\"rdf:Alt\",\"rdf:_1\":{\"@language\":\"en-us\",\"@value\":\"The \\u00c9cole\"}}}]}},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"hall\",\"translation\":[1,0,0],\"scale\":[2,2,2],\"children\":[1,2]},{\"name\":\"begin\",\"translation\":[0,0,3],\"extras\":{\"spawn\":2,\"team\":\"red \\\"one\\\"\",\"open\":true,\"shut\":false,\"far\":-1.5e-1,\"tint\":[1,0.5,0]}},{\"name\":\"lamp\"}]}"
+    let o: Vec<u8> = []
+    for b in std.bytes.of_str(text) { o.push(b) }
+    o
+}
+test "a level's empty things say where they are and what was written beside them" {
+    let t = Tags.read(level())?
+    assert t.list.len() == 3 && (t.named("lamp") ?? 9) == 2 && t.named("nobody") is .None
+    let all = t.with("spawn")
+    assert all.len() == 1 && all[0] == 1
+    let p = t.list[1].at
+    assert p.at.sub(v3(1.0, 0.0, -6.0)).size() < 0.001 && p.scale == 2.0
+    assert (t.number(1, "spawn") ?? 0.0) == 2.0 && ((t.number(1, "far") ?? 0.0) + 0.15).abs() < 0.0001 && t.number(1, "team") is .None
+    assert (t.text(1, "team") ?? "") == "red \"one\"" && t.yes(1, "open") && !t.yes(1, "shut") && !t.yes(2, "open")
+    let tint = t.numbers(1, "tint")
+    assert tint.len() == 3 && tint[1] == 0.5
+    assert (t.about("copyright") ?? "") == "me" && (t.about("dc:title") ?? "") == "The École" && t.about("dc:creator") is .None
+}
+test "what is no model is refused, wherever it ends" {
+    let b = level()
+    for long in [0u64, 1, 40, 200, b.len() - 1] {
+        let bad = try { let _ = Tags.read(b[0..long])?; false } catch { NoModel { .. } => true }
+        assert bad
+    }
+}

@@ -1,5 +1,6 @@
 /// What a surface may carry over or instead of the plain one: a clear coat, the fuzz of cloth, a brushed grain, a film that shimmers, a colour of its own for what it
 /// reflects. A material asks for one by declaring its variable and setting it in `surface`; only then does its shader hold the code for it.
+///   var<private> flesh: vec4f;   what colour light comes through it, as in leaves, wax and skin, and how many metres it gets
 ///   var<private> coat: vec2f; var<private> coat_n: vec3f;   how much, how rough; its normal in the mesh's own space
 ///   var<private> fuzz: vec4f;                                colour, how rough
 ///   var<private> grain: vec4f;                               which way it is brushed, in the mesh's own space, and how strongly
@@ -101,6 +102,34 @@ fn along_from(s: Spot, uv: vec2f, m: vec2f) -> vec3f {
 
 /// The lighting of one material: LIT as it is, or with the layers it asks for in it.
 priv fn layered(move lit: str, wgsl: str) -> str {
+    let o = coated(move lit, wgsl)
+    if wgsl.contains("var<private> flesh:") { "$FLESHED_BY${std.text.replace(o, "    let clear = open_air", "$FLESHED    let clear = open_air")}" } else { o }
+}
+/// Light through a thing. How thick it is towards the sun is read off the sun's shadow picture, which holds where the light went in: nothing is baked and no thickness is asked for.
+priv const FLESHED_BY: str = r#"
+fn flesh_sun(p: vec3f, far: f32) -> f32 {
+    let deep = 1.0 / length(vec3f(F.shade[0].z, F.shade[1].z, F.shade[2].z));
+    for (var k = 0; k < SQUARES; k++) {
+        let c = F.square[k]; let o = F.shade * vec4f(p, 1.0); let q = vec3f(o.xy * c.z + c.xy, o.z + c.w); if (max(abs(q.x), abs(q.y)) > 0.99) { continue; }
+        if (q.z >= 1.0) { return 1.0; }
+        let size = vec2f(textureDimensions(shadow)); let at = (q.xy * vec2f(0.5, -0.5) + 0.5) * size - 0.5; let i = vec2i(floor(at)); let w = fract(at);
+        let d = vec4f(textureLoad(shadow, i, k, 0), textureLoad(shadow, i + vec2i(1, 0), k, 0), textureLoad(shadow, i + vec2i(0, 1), k, 0), textureLoad(shadow, i + 1, k, 0));
+        // what two shadow pixels are wide is no thickness, only the steps of the picture
+        return dot(exp(-max((vec4f(q.z) - d) * deep - 2.5 * F.sun.w / c.z, vec4f(0.0)) / far), vec4f((1.0 - w.x) * (1.0 - w.y), w.x * (1.0 - w.y), (1.0 - w.x) * w.y, w.x * w.y));
+    }
+    return 1.0;
+}
+"#
+priv const FLESHED: str = r#"    if (flesh.w > 0.0) {
+        let in_ = saturate(0.25 - 0.75 * dot(n, l)); var out_ = flesh.rgb * (0.35 * round_from(about, -n) * k.open_ + 0.5 * k.open_ * (lamps_on(i.p, -n, e, vec3f(1.0), vec3f(0.0), 1.0) + lights_on(i.p, -n, e, vec3f(1.0), vec3f(0.0), 1.0)));
+        if (in_ > 0.0) { out_ += flesh.rgb * F.light.rgb * in_ * flesh_sun(i.p, flesh.w) * cloud_shade(i.p); } c += out_;
+    }
+"#
+/// Wax, skin, leaves, jade: light gets `far` metres into it and comes out again coloured. The copy's first three numbers are its colour, the fourth how rough it is.
+pub fn flesh(far: f32) -> Material {
+    Material { wgsl: "var<private> flesh: vec4f;\nfn surface(s: Spot) -> Skin { flesh = vec4f(s.own.rgb, ${std.f32.max(far, 0.0001)}); return Skin(s.own.rgb * 0.7, s.ln, s.own.a, 0.0, 1.0, 0.04, vec3f(0.0)); }", numbers: [], pictures: [], sent: false }
+}
+priv fn coated(move lit: str, wgsl: str) -> str {
     let coat = wgsl.contains("var<private> coat:")
     let fuzz = wgsl.contains("var<private> fuzz:")
     let grain = wgsl.contains("var<private> grain:")

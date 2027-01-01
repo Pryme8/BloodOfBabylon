@@ -1,0 +1,65 @@
+/// Things that hang on things, and light that comes through them: two toy tanks, the second a copy of the first, wax, jade and leaves, on ground that fades into the sky.
+namespace demo
+
+pub struct Toys { pub on: bool, pub tree: bob.Tree = bob.Tree.new(), pub tanks: [u64; 2] = [0; 2], pub turrets: [u64; 2] = [0; 2] }
+
+priv fn stand_one(mut s: bob.Scene, corners: Vec<bob.Vertex>, material: u64, x: f32, y: f32, z: f32, c: [f32; 3]) {
+    let k = s.crowd(s.mesh(corners), material, 1, .Still, true)
+    s.crowds[k].list.push(bob.Inst { x, y, z, scale: 1.0, turn: bob.NO_TURN, a: c[0], b: c[1], c: c[2], d: 0.35 })
+}
+pub fn toys(mut s: bob.Scene) -> Night {
+    let steel = s.material(bob.plain())
+    let ground = s.sheer_material(bob.fading(3.0, 60.0), .Glass, false)
+    let wax = s.material(bob.flesh(0.35))
+    let leaf = s.sheer_material(bob.flesh(0.05), .Solid, true)
+    // its colour comes out of a picture that is one colour all over
+    let red = s.material(bob.Material { wgsl: "@group(1) @binding(0) var hue: texture_2d_array<f32>;\nfn surface(s: Spot) -> Skin { return Skin(textureSample(hue, smooth_, s.lp.xy, 0).rgb, s.ln, 0.35, 0.0, 1.0, 0.04, vec3f(0.0)); }", numbers: [], pictures: [bob.Picture.plain(0.8, 0.1, 0.05, 1.0, true)], sent: false })
+    let g = s.crowd(s.mesh(bob.disc(0.0, 60.0, 64)), ground, 1, .Still, false)
+    s.crowds[g].list.push(bob.HERE.inst(0.17, 0.15, 0.11, 0.9))
+
+    let hull = s.crowd(s.mesh(bob.block(1.6, 0.5, 2.4)), steel, 4, .Moving, true)
+    let dome = s.crowd(s.mesh(bob.ball(0.55, 24)), steel, 4, .Moving, true)
+    let barrel = s.crowd(s.mesh(bob.block(0.14, 0.14, 1.5)), steel, 4, .Moving, true)
+    let lamp = s.crowd(s.mesh(bob.ball(0.14, 16)), red, 4, .Moving, true)
+    let t = bob.Tree.new()
+    let tank = t.add(.None, bob.Place { at: bob.v3(0.0, 0.45, 0.0) })
+    let turret = t.add(.Some(tank), bob.Place { at: bob.v3(0.0, 0.3, -0.2) })
+    let gun = t.add(.Some(turret), bob.Place { at: bob.v3(0.0, 0.2, 1.1) })
+    let tip = t.add(.Some(gun), bob.Place { at: bob.v3(0.0, 0.0, 0.8) })
+    let _ = t.wear(mut s, tank, hull, 0.16, 0.2, 0.1, 0.6)
+    let _ = t.wear(mut s, turret, dome, 0.2, 0.24, 0.12, 0.5)
+    let _ = t.wear(mut s, gun, barrel, 0.1, 0.1, 0.1, 0.4)
+    let _ = t.wear(mut s, tip, lamp, 1.0, 1.0, 1.0, 1.0)
+    let twin = t.again(mut s, tank)
+    let other: u64 = 0
+    for i in 0..twin + 4 { if t.has(i) && i != twin && (t.up(i) ?? i) == twin { other = i } }
+
+    stand_one(mut s, bob.ball(0.7, 48), wax, -3.4, 0.7, 2.0, [0.9, 0.35, 0.15])
+    stand_one(mut s, bob.tube(0.35, 0.35, 1.6, 32), wax, -1.9, 0.8, 2.6, [0.9, 0.75, 0.5])
+    stand_one(mut s, bob.torus(0.6, 0.22, 40, 20), wax, 3.2, 0.25, 1.6, [0.15, 0.6, 0.3])
+    let leaves = s.crowd(s.mesh(bob.disc(0.0, 0.3, 7)), leaf, 40, .Still, true)
+    for i in 0u64..40 {
+        let k = i.to_f32()
+        let (x, z) = std.f32.sin_cos(k * 2.4)
+        let lean = bob.Turn { x: 0.5 * z, y: 0.0, z: 0.0 - 0.5 * x, w: 0.866 }
+        s.crowds[leaves].list.push(bob.Inst { x: 1.4 + x * 0.14 * k.sqrt(), y: 1.2 + 0.05 * k, z: 3.2 + z * 0.14 * k.sqrt(), scale: 1.0, turn: lean, a: 0.25, b: 0.55, c: 0.06, d: 0.5 })
+    }
+    s.sun.from = bob.v3(0.35, 0.45, 0.82).unit()
+    s.sun.reach = 16.0
+    s.corners = 0.6
+    let o = bob.Orbit.new(bob.v3(0.0, 0.8, 1.0), 9.0)
+    o.tilt = 0.22
+    Night { on: true, orbit: o, last: 0.0, swings: false, toys: Toys { on: true, tree: move t, tanks: [tank, twin], turrets: [turret, other] } }
+}
+
+pub fn Toys.step(mut y: Toys, mut s: bob.Scene, t: f32) {
+    if !y.on { return }
+    for i in 0u64..2 {
+        let a = t * 0.3 + i.to_f32() * std.f32.PI
+        let (x, z) = std.f32.sin_cos(a)
+        y.tree.move_to(y.tanks[i], bob.Place { at: bob.v3(x * 2.6, 0.45, z * 2.6 - 1.0), turn: bob.yaw(a + std.f32.PI * 0.5) })
+        let was = y.tree.place(y.turrets[i])
+        y.tree.move_to(y.turrets[i], bob.Place { turn: bob.yaw(t * (0.7 + i.to_f32())), ..was })
+    }
+    y.tree.step(mut s)
+}

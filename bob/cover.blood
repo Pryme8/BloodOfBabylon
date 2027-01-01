@@ -35,6 +35,12 @@ fn cover(s: Spot) -> f32 { return s.own.a; }
 "#, numbers: [], pictures: [], sent: false }
 }
 
+/// Ground that fades into whatever is behind it, for `.Glass`: whole up to `near` metres from the middle of its shape and gone at `far`, so that it has no edge against the sky. Shadows fall on
+/// it. The copy's first three numbers are its colour, the fourth how rough it is. Lay it on a disc() of that size.
+pub fn fading(near: f32, far: f32) -> Material requires far > near {
+    Material { wgsl: "fn surface(s: Spot) -> Skin { return Skin(s.own.rgb, s.ln, s.own.a, 0.0, 1.0, 0.04, vec3f(0.0)); }\nfn cover(s: Spot) -> f32 { return 1.0 - smoothstep(${near}, ${far}, length(s.lp.xz)); }\n", numbers: [], pictures: [], sent: false }
+}
+
 /// Glass that shows what is behind it bent, in scenes with `bends`: how strongly it bends light (1.5 glass, 1.33 water) and how thick it is, for a mesh of
 /// scale 1. The copy's first three numbers are its colour, the fourth how rough it is.
 pub fn lens(bend: f32, thick: f32) -> Material {

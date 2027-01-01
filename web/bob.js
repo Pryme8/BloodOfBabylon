@@ -147,8 +147,9 @@ export function sceneText(x, room, h, start, space = 4194304) {
 async function loadFile(dev, url, format, size, layers, mips, at) {
   if (format === 'video') return loadVideo(dev, url);
   if (format === 'live') { const t = blank(dev, size, layers); (dev.live ??= {})[url] = t; return t.createView({ dimension: '2d-array' }); }
+  if (format.startsWith('plain')) { const t = dev.createTexture({ size: [1, 1, 1], format: format === 'plain' ? 'rgba8unorm' : 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); dev.queue.writeTexture({ texture: t }, Uint8Array.from(url.slice(-8).match(/../g), h => parseInt(h, 16)), {}, [1, 1, 1]); return t.createView({ dimension: '2d-array' }); }
   const all = new Uint8Array(await (loadFile[url] ??= patient(url).then(r => { if (!r.ok) throw Error(url + ' ' + r.status); return r.arrayBuffer(); })));
-  if (format.startsWith('image')) return loadImage(dev, size ? all.subarray(at, at + size) : all, format === 'image-srgb' ? 'rgba8unorm-srgb' : 'rgba8unorm');
+  if (format.startsWith('image')) return loadImage(dev, size ? all.subarray(at, at + size) : all, format.startsWith('image-srgb') ? 'rgba8unorm-srgb' : 'rgba8unorm', format.endsWith('-over'));
   const t = dev.createTexture({ size: [size, size, layers], mipLevelCount: mips, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const bare = { r8unorm: 1, rgba8unorm: 4 }[format]; if (bare) { for (let m = 0; m < mips; m++) { const w = size >> m; dev.queue.writeTexture({ texture: t, mipLevel: m }, all, { offset: at, bytesPerRow: w * bare, rowsPerImage: w }, [w, w, layers]); at += w * w * bare * layers; } return t.createView({ dimension: '2d-array' }); }
   for (let m = 0; m < mips; m++) { const w = size >> m, row = w * 4; dev.queue.writeTexture({ texture: t, mipLevel: m }, all, { offset: at, bytesPerRow: row, rowsPerImage: w / 4 }, [w, w, layers]); at += row * (w / 4) * layers; }
@@ -172,9 +173,9 @@ function fit(dev, from, to) {
 }
 function films(dev) { for (const f of dev.films) if (f.fresh || !f.v.requestVideoFrameCallback) { f.fresh = false; dev.queue.copyExternalImageToTexture({ source: f.v }, { texture: f.t }, [f.t.width, f.t.height]); } }
 /// A picture the browser can read (PNG, JPEG, WebP, AVIF), with its smaller copies, each drawn from the one before.
-async function loadImage(dev, bytes, format) {
+async function loadImage(dev, bytes, format, over) {
   if (bytes[0] === 0xab && bytes[1] === 0x4b && bytes[5] === 0x32) return loadKtx2(dev, bytes, format.slice(10));
-  const picture = await createImageBitmap(new Blob([bytes]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), { width: w, height: h } = picture, mips = 1 + Math.floor(Math.log2(Math.max(w, h)));
+  const picture = await createImageBitmap(new Blob([bytes]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: over ? 'flipY' : 'from-image' }), { width: w, height: h } = picture, mips = 1 + Math.floor(Math.log2(Math.max(w, h)));
   const t = dev.createTexture({ size: [w, h, 1], mipLevelCount: mips, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
   dev.queue.copyExternalImageToTexture({ source: picture }, { texture: t }, [w, h]); picture.close(); return shrunk(dev, t, format, mips);
 }

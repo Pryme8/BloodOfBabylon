@@ -1,0 +1,49 @@
+namespace bob
+
+priv fn lies_at(a: V3, b: V3) -> bool { a.sub(b).size() < 0.001 }
+priv fn spot_at(x: f32, y: f32, z: f32) -> Place { Place { at: v3(x, y, z) } }
+
+test "what hangs on a thing goes where it goes, and only what moved is worked out" {
+    let s = Scene.new()
+    let crowd = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), s.material(plain()), 8, .Moving, true)
+    let t = Tree.new()
+    // the lamp is added before what it will hang on
+    let lamp = t.add(.None, spot_at(5.0, 0.0, 0.0))
+    let tank = t.add(.None, spot_at(10.0, 0.0, 0.0))
+    let turret = t.add(.Some(tank), Place { at: v3(0.0, 2.0, 0.0), scale: 2.0 })
+    let other = t.add(.None, spot_at(-1.0, 0.0, 0.0))
+    assert t.hang(lamp, .Some(turret)) && lies_at(t.now(lamp).at, v3(5.0, 0.0, 0.0))
+    t.move_to(lamp, spot_at(0.0, 0.0, 1.0))
+    assert t.wear(mut s, lamp, crowd, 0.1, 0.2, 0.3, 0.4)
+    t.step(mut s)
+    assert t.moved.len() == 4 && lies_at(t.world(lamp).at, v3(10.0, 2.0, 2.0))
+    t.step(mut s)
+    assert t.moved.len() == 0
+    // a quarter to the right: what was ahead is now to the right
+    t.move_to(turret, Place { at: v3(0.0, 2.0, 0.0), turn: yaw(std.f32.PI * 0.5), scale: 2.0 })
+    t.step(mut s)
+    let q = s.crowds[crowd].list[0]
+    assert t.moved.len() == 2 && lies_at(v3(q.x, q.y, q.z), v3(12.0, 2.0, 0.0)) && q.scale == 2.0 && q.c == 0.3
+    assert lies_at(t.world(other).at, v3(-1.0, 0.0, 0.0))
+    assert !t.hang(tank, .Some(lamp)) && !t.hang(tank, .Some(tank))
+}
+
+test "a copy brings along what hangs on it, and what is dropped leaves its place to others" {
+    let s = Scene.new()
+    let crowd = s.crowd(s.mesh(block(1.0, 1.0, 1.0)), s.material(plain()), 3, .Moving, true)
+    let t = Tree.new()
+    let a = t.add(.None, spot_at(1.0, 0.0, 0.0))
+    let b = t.add(.Some(a), spot_at(0.0, 1.0, 0.0))
+    assert t.wear(mut s, b, crowd, 1.0, 0.0, 0.0, 0.5)
+    let c = t.again(mut s, a)
+    t.move_to(c, spot_at(7.0, 0.0, 0.0))
+    t.step(mut s)
+    assert t.len() == 4 && s.crowds[crowd].list.len() == 2
+    assert lies_at(v3(s.crowds[crowd].list[1].x, s.crowds[crowd].list[1].y, 0.0), v3(7.0, 1.0, 0.0)) && s.crowds[crowd].list[0].x == 1.0
+    t.drop(mut s, a)
+    assert !t.has(a) && !t.has(b) && t.has(c) && s.crowds[crowd].list[0].scale == GONE
+    let d = t.add(.Some(c), spot_at(0.0, 0.0, 3.0))
+    assert t.wear(mut s, d, crowd, 0.0, 1.0, 0.0, 0.5)
+    t.step(mut s)
+    assert s.crowds[crowd].list.len() == 2 && lies_at(t.world(d).at, v3(7.0, 0.0, 3.0)) && s.crowds[crowd].list[0].z == 3.0
+}

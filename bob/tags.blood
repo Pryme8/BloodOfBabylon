@@ -1,0 +1,211 @@
+/// What people write beside the shapes in a modelling program: names of empty things, and properties of their own (in Blender: Custom Properties, and "Custom Properties" ticked when it
+/// exports). A level says where the players begin, which door a key opens and how much is in a chest, and the game reads it here.
+///   let tags = Tags.read(level)?
+///   for i in tags.with("spawn") { game.begin_at(tags.list[i].at, tags.number(i, "spawn") ?? 0.0) }
+namespace bob
+
+/// One thing of the file by name, and where it stands, in the same space as what Model.read gives. All of a file's nodes are here, with properties or without.
+pub struct Tag { pub name: str, pub at: Place, priv extras: u64 }
+/// Written things of any sort, as they come: each knows how many lie in it, so the next one is that much farther on. kind: 0 nothing, 1 yes, 2 no, 3 number, 4 text, 5 list, 6 names with values.
+priv struct Said { kind: u8, name: str, text: str, number: f32, long: u64 }
+pub struct Tags { pub list: Vec<Tag>, priv said: Vec<Said> }
+/// No file of a model: how far it made sense.
+@derive(Copy)
+pub struct NoModel { pub at: u64 }
+priv const NOWHERE: u64 = 0xffff_ffff
+
+priv struct Reader { b: Vec<u8>, at: u64, said: Vec<Said> }
+priv fn Reader.skip(mut r: Reader) { while r.at < r.b.len() && (r.b[r.at] <= 32 || r.b[r.at] == 44 || r.b[r.at] == 58) { r.at += 1 } }
+priv fn Reader.text(mut r: Reader) -> str fails { NoModel } {
+    let o: Vec<u8> = []
+    r.at += 1
+    while r.at < r.b.len() && r.b[r.at] != 34 {
+        let c = r.b[r.at]
+        if c == 92 && r.at + 1 < r.b.len() {
+            r.at += 1
+            let e = r.b[r.at]
+            if e == 117 {
+                let v: u32 = 0
+                for k in 1u64..5 {
+                    if r.at + k >= r.b.len() { fail NoModel { at: r.at } }
+                    let d = r.b[r.at + k].to_u32()
+                    v = v * 16 + (if d < 58 { d - 48 } else { (d | 32) - 87 })
+                }
+                r.at += 4
+                if v < 0x80 { o.push(v.to_u8()) } else if v < 0x800 {
+                    o.push((0xc0 | (v >> 6)).to_u8())
+                    o.push((0x80 | (v & 63)).to_u8())
+                } else {
+                    o.push((0xe0 | (v >> 12)).to_u8())
+                    o.push((0x80 | ((v >> 6) & 63)).to_u8())
+                    o.push((0x80 | (v & 63)).to_u8())
+                }
+            } else { o.push(if e == 110 { 10 } else if e == 116 { 9 } else if e == 114 { 13 } else { e }) }
+        } else { o.push(c) }
+        r.at += 1
+    }
+    if r.at >= r.b.len() { fail NoModel { at: r.at } }
+    r.at += 1
+    std.text.from_utf8(o) ?? ""
+}
+priv fn Reader.any(mut r: Reader, move name: str, deep: u32) fails { NoModel } {
+    r.skip()
+    if r.at >= r.b.len() || deep > 64 { fail NoModel { at: r.at } }
+    let (c, me) = (r.b[r.at], r.said.len())
+    r.said.push(Said { kind: 0, name, text: "", number: 0.0, long: 1 })
+    if c == 34 {
+        r.said[me].kind = 4
+        r.said[me].text = r.text()?
+    } else if c == 123 || c == 91 {
+        r.said[me].kind = if c == 123 { 6 } else { 5 }
+        r.at += 1
+        loop {
+            r.skip()
+            if r.at >= r.b.len() { fail NoModel { at: r.at } }
+            if r.b[r.at] == 125 || r.b[r.at] == 93 { break }
+            let key = if c == 123 { r.text()? } else { "" }
+            r.any(move key, deep + 1)?
+        }
+        r.at += 1
+    } else if c == 116 || c == 102 || c == 110 {
+        r.said[me].kind = if c == 116 { 1 } else if c == 102 { 2 } else { 0 }
+        r.at += if c == 102 { 5 } else { 4 }
+    } else {
+        let from = r.at
+        while r.at < r.b.len() && (r.b[r.at] == 45 || r.b[r.at] == 43 || r.b[r.at] == 46 || (r.b[r.at] >= 48 && r.b[r.at] < 58) || (r.b[r.at] | 32) == 101) { r.at += 1 }
+        if r.at == from { fail NoModel { at: from } }
+        r.said[me].kind = 3
+        r.said[me].number = number_in(r.b[from..r.at])
+    }
+    r.said[me].long = r.said.len() - me
+}
+priv fn number_in(b: [u8]) -> f32 {
+    let (v, power, sign, at) = (0.0f64, 0i32, 1.0f64, 0u64)
+    let part = false
+    while at < b.len() {
+        let c = b[at]
+        if c == 45 { sign = -1.0 } else if c == 46 { part = true } else if (c | 32) == 101 {
+            let (e, minus) = (0i32, false)
+            for k in at + 1..b.len() { if b[k] == 45 { minus = true } else if b[k] >= 48 { e = std.num.min(e * 10 + b[k].to_i32() - 48, 99) } }
+            power += if minus { 0 - e } else { e }
+            break
+        } else if c >= 48 {
+            v = v * 10.0 + (c - 48).to_f64()
+            if part { power -= 1 }
+        }
+        at += 1
+    }
+    while power > 0 {
+        v *= 10.0
+        power -= 1
+    }
+    while power < 0 {
+        v /= 10.0
+        power += 1
+    }
+    (v * sign).to_f32()
+}
+
+/// Reads a .glb, or the text of a .gltf.
+pub fn Tags.read(file: [u8]) -> Tags fails { NoModel } {
+    let r = Reader { b: [], at: 0, said: [] }
+    let glb = file.len() > 20 && file[0] == 103 && file[1] == 108 && file[2] == 84 && file[3] == 70
+    let (from, to) = if glb { (20u64, 20 + (file[12].to_u64() | (file[13].to_u64() << 8) | (file[14].to_u64() << 16) | (file[15].to_u64() << 24))) } else { (0u64, file.len()) }
+    if to > file.len() || to == from { fail NoModel { at: file.len() } }
+    r.b.reserve(to - from)
+    for k in from..to { r.b.push(file[k]) }
+    r.any("", 0)?
+    let t = Tags { list: [], said: std.mem.take(mut r.said) }
+    let nodes = t.inside(t.find(0, "nodes"))
+    let up: Vec<u64> = Vec.filled(nodes.len(), NOWHERE)
+    for i in 0..nodes.len() { for c in t.inside(t.find(nodes[i], "children")) { if t.said[c].number.to_u64() < nodes.len() { up[t.said[c].number.to_u64()] = i } } }
+    for i in 0..nodes.len() {
+        let p = t.place_of(nodes[i])
+        let at = up[i]
+        // a file whose nodes hang on each other in a ring is not one
+        let left = nodes.len()
+        while at != NOWHERE && left > 0 {
+            p = p.on(t.place_of(nodes[at]))
+            at = up[at]
+            left -= 1
+        }
+        // the file's z points the other way
+        p.at.z = 0.0 - p.at.z
+        p.turn = Turn { x: 0.0 - p.turn.x, y: 0.0 - p.turn.y, z: p.turn.z, w: p.turn.w }
+        let name = t.find(nodes[i], "name")
+        t.list.push(Tag { name: if name == NOWHERE { "" } else { t.said[name].text.clone() }, at: p, extras: t.find(nodes[i], "extras") })
+    }
+    t
+}
+/// The one of that name in a thing of names and values.
+priv fn Tags.find(t: Tags, on: u64, name: str) -> u64 {
+    if on == NOWHERE || t.said[on].kind != 6 { return NOWHERE }
+    let at = on + 1
+    while at < on + t.said[on].long {
+        if t.said[at].name == name { return at }
+        at += t.said[at].long
+    }
+    NOWHERE
+}
+priv fn Tags.inside(t: Tags, on: u64) -> Vec<u64> {
+    let o: Vec<u64> = []
+    if on == NOWHERE || t.said[on].kind < 5 { return o }
+    o.reserve(t.said[on].long)
+    let at = on + 1
+    while at < on + t.said[on].long {
+        o.push(at)
+        at += t.said[at].long
+    }
+    o
+}
+priv fn Tags.numbers_at(t: Tags, on: u64) -> Vec<f32> { [t.said[k].number for k in t.inside(on)] }
+priv fn Tags.place_of(t: Tags, node: u64) -> Place {
+    let (a, r, s, m) = (t.numbers_at(t.find(node, "translation")), t.numbers_at(t.find(node, "rotation")), t.numbers_at(t.find(node, "scale")), t.numbers_at(t.find(node, "matrix")))
+    if m.len() == 16 {
+        let (x, y, z) = (v3(m[0], m[1], m[2]), v3(m[4], m[5], m[6]), v3(m[8], m[9], m[10]))
+        let size = std.f32.max(x.size(), 1.0e-9)
+        return Place { at: v3(m[12], m[13], m[14]), turn: turn_of(x.mul(1.0 / size), y.mul(1.0 / std.f32.max(y.size(), 1.0e-9)), z.mul(1.0 / std.f32.max(z.size(), 1.0e-9))), scale: size }
+    }
+    Place { at: if a.len() == 3 { v3(a[0], a[1], a[2]) } else { v3(0.0, 0.0, 0.0) }, turn: if r.len() == 4 { Turn { x: r[0], y: r[1], z: r[2], w: r[3] } } else { NO_TURN }, scale: if s.len() == 3 { s[0] } else { 1.0 } }
+}
+
+/// The first thing of that name.
+pub fn Tags.named(t: Tags, name: str) -> Option<u64> {
+    for i in 0..t.list.len() { if t.list[i].name == name { return .Some(i) } }
+    .None
+}
+/// All that have a property of that name.
+pub fn Tags.with(t: Tags, key: str) -> Vec<u64> {
+    let o: Vec<u64> = Vec.with_capacity<u64>(t.list.len())
+    for i in 0..t.list.len() { if t.find(t.list[i].extras, key) != NOWHERE { o.push(i) } }
+    o
+}
+/// A property: as a number, as text, or whether it is set (true, or any number but 0).
+pub fn Tags.number(t: Tags, i: u64, key: str) -> Option<f32> requires i < t.list.len() {
+    let k = t.find(t.list[i].extras, key)
+    if k == NOWHERE || t.said[k].kind != 3 { Option<f32>.None } else { Option<f32>.Some(t.said[k].number) }
+}
+pub fn Tags.text(t: Tags, i: u64, key: str) -> Option<str> requires i < t.list.len() {
+    let k = t.find(t.list[i].extras, key)
+    if k == NOWHERE || t.said[k].kind != 4 { Option<str>.None } else { Option<str>.Some(t.said[k].text.clone()) }
+}
+pub fn Tags.yes(t: Tags, i: u64, key: str) -> bool requires i < t.list.len() {
+    let k = t.find(t.list[i].extras, key)
+    k != NOWHERE && (t.said[k].kind == 1 || (t.said[k].kind == 3 && t.said[k].number != 0.0))
+}
+/// A property that is a list of numbers, such as a colour or a place.
+pub fn Tags.numbers(t: Tags, i: u64, key: str) -> Vec<f32> requires i < t.list.len() { t.numbers_at(t.find(t.list[i].extras, key)) }
+/// What the file says of itself: "copyright" and "generator", and out of its XMP papers "dc:title", "dc:creator" and the like.
+pub fn Tags.about(t: Tags, key: str) -> Option<str> {
+    let asset = t.find(0, "asset")
+    let all: Vec<u64> = [asset, t.find(asset, "extras")]
+    for p in t.inside(t.find(t.find(t.find(0, "extensions"), "KHR_xmp_json_ld"), "packets")) { all.push(p) }
+    for a in all { if t.worded(t.find(a, key)) is .Some(w) { return .Some(w) } }
+    .None
+}
+/// Text that lies here, or deeper: papers put names in lists, and titles by language.
+priv fn Tags.worded(t: Tags, on: u64) -> Option<str> {
+    if on == NOWHERE { return .None }
+    for k in on..on + t.said[on].long { if t.said[k].kind == 4 && t.said[k].name != "@type" && t.said[k].name != "@language" { return .Some(t.said[k].text.clone()) } }
+    .None
+}

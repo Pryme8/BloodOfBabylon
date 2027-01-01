@@ -1,0 +1,222 @@
+/// Things that hang on other things: a turret on a tank, a lamp on the turret, a cup on a tray. Each knot has a place of its own, given in the space of what it hangs on, and step() works
+/// out where in the world it is. Only what moved, or hangs on something that did, is worked out and sent.
+namespace bob
+
+/// Where something is, how it is turned and how large it is.
+@derive(Copy)
+pub struct Place { pub at: V3, pub turn: Turn = NO_TURN, pub scale: f32 = 1.0 }
+pub const HERE: Place = Place { at: V3 { x: 0.0, y: 0.0, z: 0.0 }, turn: NO_TURN, scale: 1.0 }
+/// p, which is given in the space of `up`, in the space `up` is given in.
+@inline
+pub fn Place.on(p: Place, up: Place) -> Place { Place { at: up.at.add(up.turn.rot(p.at.mul(up.scale))), turn: up.turn.after(p.turn), scale: up.scale * p.scale } }
+/// The other way round: p as it looks from `up`.
+pub fn Place.seen_from(p: Place, up: Place) -> Place {
+    let back = up.turn.back()
+    Place { at: back.rot(p.at.sub(up.at)).mul(1.0 / up.scale), turn: back.after(p.turn), scale: p.scale / up.scale }
+}
+/// As a copy of a shape, with its four numbers.
+pub fn Place.inst(p: Place, a: f32, b: f32, c: f32, d: f32) -> Inst { Inst { x: p.at.x, y: p.at.y, z: p.at.z, scale: p.scale, turn: p.turn, a, b, c, d } }
+
+/// up: what it hangs on, or NONE. wears: the crowd or, if `kind`, the thing with levels whose copy shows it, or NONE.
+@derive(Copy)
+priv struct Knot { up: u32, stale: bool, live: bool, kind: bool, wears: u32, copy: u32, beat: u32 }
+/// moved: the knots whose place in the world changed in the last step(), for whoever wants to know.
+pub struct Tree { priv own: Vec<Place>, priv world: Vec<Place>, priv knots: Vec<Knot>, priv order: Vec<u32>, priv free: Vec<u32>, priv spare: Vec<[u32; 2]>, priv loose: bool, priv stale: bool, priv beat: u32, pub moved: Vec<u64> }
+pub fn Tree.new() -> Tree { Tree { own: [], world: [], knots: [], order: [], free: [], spare: [], loose: false, stale: false, beat: 0, moved: [] } }
+
+/// A knot at a place in the space of the one it hangs on, or in the world.
+pub fn Tree.add(mut t: Tree, up: Option<u64>, place: Place) -> u64 {
+    let k = Knot { up: if up is .Some(u) { u.to_u32() } else { NONE }, stale: true, live: true, kind: false, wears: NONE, copy: 0, beat: 0 }
+    t.loose = true
+    t.stale = true
+    if t.free.len() > 0 {
+        let i = t.free.pop() ?? 0
+        t.knots[i.to_u64()] = k
+        t.own[i.to_u64()] = place
+        t.world[i.to_u64()] = place
+        return i.to_u64()
+    }
+    t.knots.push(k)
+    t.own.push(place)
+    t.world.push(place)
+    t.knots.len() - 1
+}
+pub fn Tree.len(t: Tree) -> u64 { t.knots.len() - t.free.len() }
+pub fn Tree.has(t: Tree, i: u64) -> bool { i < t.knots.len() && t.knots[i].live }
+/// What it hangs on.
+pub fn Tree.up(t: Tree, i: u64) -> Option<u64> requires t.has(i) { if t.knots[i].up == NONE { Option<u64>.None } else { Option<u64>.Some(t.knots[i].up.to_u64()) } }
+/// Its place in the space of what it hangs on, and a new one.
+pub fn Tree.place(t: Tree, i: u64) -> Place requires t.has(i) { t.own[i] }
+pub fn Tree.move_to(mut t: Tree, i: u64, place: Place) requires t.has(i) {
+    t.own[i] = place
+    t.knots[i].stale = true
+    t.stale = true
+}
+/// Where in the world it was at the last step().
+pub fn Tree.world(t: Tree, i: u64) -> Place requires t.has(i) { t.world[i] }
+
+/// Shows it as a copy in a crowd, which must be `.Moving` if it is to move often. a to d: the copy's numbers. Whether there was room.
+pub fn Tree.wear(mut t: Tree, mut s: Scene, i: u64, crowd: u64, a: f32, b: f32, c: f32, d: f32) -> bool requires t.has(i) && crowd < s.crowds.len() {
+    t.bare(mut s, i)
+    let q = t.world[i].inst(a, b, c, d)
+    let copy = s.crowds[crowd].list.len().to_u32()
+    let found = for k in 0..t.spare.len() {
+        if t.spare[k][0] == crowd.to_u32() {
+            copy = t.spare[k][1]
+            let _ = t.spare.swap_remove(k) ?? [0, 0]
+            break true
+        }
+    } else { false }
+    if found { s.crowds[crowd].list[copy.to_u64()] = q } else {
+        if copy.to_u64() >= s.crowds[crowd].room { return false }
+        s.crowds[crowd].list.push(q)
+    }
+    t.dressed(i, crowd, copy, false)
+    true
+}
+/// The same with a thing that has levels of detail.
+pub fn Tree.wear_kind(mut t: Tree, mut s: Scene, i: u64, kind: u64, a: f32, b: f32, c: f32, d: f32) requires t.has(i) && kind < s.kinds.len() {
+    t.bare(mut s, i)
+    let copy = s.place(kind, t.world[i].inst(a, b, c, d))
+    t.dressed(i, kind, copy.to_u32(), true)
+}
+priv fn Tree.dressed(mut t: Tree, i: u64, wears: u64, copy: u32, kind: bool) {
+    t.knots[i].wears = wears.to_u32()
+    t.knots[i].copy = copy
+    t.knots[i].kind = kind
+    t.knots[i].stale = true
+    t.stale = true
+}
+/// Shows it as nothing.
+pub fn Tree.bare(mut t: Tree, mut s: Scene, i: u64) requires t.has(i) {
+    let k = t.knots[i]
+    if k.wears == NONE { return }
+    if k.kind { s.remove(k.wears.to_u64(), k.copy.to_u64()) } else {
+        s.crowds[k.wears.to_u64()].list[k.copy.to_u64()].scale = GONE
+        s.crowds[k.wears.to_u64()].sent = false
+        t.spare.push([k.wears, k.copy])
+    }
+    t.knots[i].wears = NONE
+}
+
+/// Does i hang on `on`, at whatever remove?
+pub fn Tree.under(t: Tree, i: u64, on: u64) -> bool requires t.has(i) {
+    let at = i.to_u32()
+    while at != NONE {
+        if at == on.to_u32() { return true }
+        at = t.knots[at.to_u64()].up
+    }
+    false
+}
+/// Hangs it on something else, or on nothing. It stays where it is in the world: picked up, put down, got out of the car. False if that would hang it on itself.
+pub fn Tree.hang(mut t: Tree, i: u64, up: Option<u64>) -> bool requires t.has(i) {
+    let here = t.now(i)
+    if up is .Some(u) {
+        if !t.has(u) || t.under(u, i) { return false }
+        t.own[i] = here.seen_from(t.now(u))
+        t.knots[i].up = u.to_u32()
+    } else {
+        t.own[i] = here
+        t.knots[i].up = NONE
+    }
+    t.knots[i].stale = true
+    t.loose = true
+    t.stale = true
+    true
+}
+/// Where in the world it is at this moment, whatever step() has seen of it.
+pub fn Tree.now(t: Tree, i: u64) -> Place requires t.has(i) {
+    let p = t.own[i]
+    let at = t.knots[i].up
+    while at != NONE {
+        p = p.on(t.own[at.to_u64()])
+        at = t.knots[at.to_u64()].up
+    }
+    p
+}
+
+/// Another just like it, with everything that hangs on it, hanging where it hangs. Returns the new one.
+pub fn Tree.again(mut t: Tree, mut s: Scene, i: u64) -> u64 requires t.has(i) {
+    t.line_up()
+    let twin: Vec<u32> = Vec.filled(t.knots.len(), NONE)
+    for k in t.order.clone() {
+        let from = k.to_u64()
+        let q = t.knots[from]
+        if from != i && (q.up == NONE || twin[q.up.to_u64()] == NONE) { continue }
+        let up = if from == i { q.up } else { twin[q.up.to_u64()] }
+        let n = t.add(if up == NONE { Option<u64>.None } else { Option<u64>.Some(up.to_u64()) }, t.own[from])
+        twin[from] = n.to_u32()
+        if q.wears != NONE {
+            let w = q.wears.to_u64()
+            let o = if q.kind { s.kinds[w].copies[q.copy.to_u64()] } else { s.crowds[w].list[q.copy.to_u64()] }
+            if q.kind { t.wear_kind(mut s, n, w, o.a, o.b, o.c, o.d) } else { let _ = t.wear(mut s, n, w, o.a, o.b, o.c, o.d) }
+        }
+    }
+    twin[i].to_u64()
+}
+/// Takes it away with everything that hangs on it. Their numbers go to knots that are added later.
+pub fn Tree.drop(mut t: Tree, mut s: Scene, i: u64) requires t.has(i) {
+    t.line_up()
+    let going: Vec<bool> = Vec.filled(t.knots.len(), false)
+    for k in t.order.clone() {
+        let at = k.to_u64()
+        if at != i && (t.knots[at].up == NONE || !going[t.knots[at].up.to_u64()]) { continue }
+        going[at] = true
+    }
+    for k in 0..going.len() {
+        if !going[k] { continue }
+        t.bare(mut s, k)
+        t.knots[k].live = false
+        t.free.push(k.to_u32())
+    }
+    t.loose = true
+}
+
+/// What others hang on comes before them.
+priv fn Tree.line_up(mut t: Tree) {
+    if !t.loose { return }
+    t.loose = false
+    t.order.clear()
+    t.order.reserve(t.knots.len())
+    let done: Vec<bool> = Vec.filled(t.knots.len(), false)
+    let way: Vec<u32> = []
+    for i in 0..t.knots.len() {
+        if !t.knots[i].live { continue }
+        let at = i.to_u32()
+        while at != NONE && !done[at.to_u64()] {
+            done[at.to_u64()] = true
+            way.push(at)
+            at = t.knots[at.to_u64()].up
+        }
+        while way.len() > 0 { t.order.push(way.pop() ?? 0) }
+    }
+}
+/// Works out where everything is and shows it there. Once a frame; it costs nothing when nothing moved.
+pub fn Tree.step(mut t: Tree, mut s: Scene) {
+    t.moved.clear()
+    if !t.stale { return }
+    t.line_up()
+    t.stale = false
+    t.beat += 1
+    for n in 0..t.order.len() {
+        let i = t.order[n].to_u64()
+        let k = t.knots[i]
+        let up = k.up.to_u64()
+        if !k.stale && (k.up == NONE || t.knots[up].beat != t.beat) { continue }
+        let p = if k.up == NONE { t.own[i] } else { t.own[i].on(t.world[up]) }
+        t.world[i] = p
+        t.knots[i].beat = t.beat
+        t.knots[i].stale = false
+        t.moved.push(i)
+        if k.wears == NONE { continue }
+        let (w, c) = (k.wears.to_u64(), k.copy.to_u64())
+        if k.kind {
+            let o = s.kinds[w].copies[c]
+            s.kinds[w].copies[c] = p.inst(o.a, o.b, o.c, o.d)
+        } else {
+            let o = s.crowds[w].list[c]
+            s.crowds[w].list[c] = p.inst(o.a, o.b, o.c, o.d)
+            s.crowds[w].sent = false
+        }
+    }
+}

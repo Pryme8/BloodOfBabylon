@@ -50,7 +50,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | PBR Specular-Glossiness | ✅ | ✅ |  |
 | Standard Material (Blinn-Phong) | ✅ | — |  |
 | Mesh Vertex Colors | ✅ | ✅ | `Wrap.tint`, as `s.tint` in a material |
-| Background Material | ✅ | — |  |
+| Background Material | ✅ | ✅ | `bob.fading`, and the sky behind it |
 | Normal Mapping | ✅ | ✅ | needs no tangents |
 | Emissive Textures | ✅ | ✅ |  |
 | Occlusion (AO) Maps | ✅ | ✅ | also from a second set of places |
@@ -61,18 +61,18 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Opacity Textures | ✅ | ✅ | the alpha of a glTF colour picture, or `cover` |
 | Bump / Height Mapping | ✅ | ✅ | `Model.deepen`: heights with depth to them |
 | Lightmap Textures | ✅ | ✅ | `Model.bake` |
-| Ambient Textures | ✅ | — |  |
+| Ambient Textures | ✅ | ✅ | occlusion pictures of models, each with its strength |
 | Reflection Textures | ✅ | ⚡ | the surroundings only |
 | UV Scaling / Offset | ✅ | ✅ | as the glTF file says |
 | UV2 Channel | ✅ | ✅ | `s.uv2` |
 | Node Material | ✅ | — |  |
 | Shader Material | ✅ | ✅ | every material is one |
-| Material Plugins | ✅ | — |  |
+| Material Plugins | ✅ | ⚡ | a layer (`coat`, `fuzz`, `grain`, `flesh`, …) is put in by naming it; not any code anywhere |
 | Material Stencil | ✅ | — |  |
 | PBR Clear Coat | ✅ | ✅ | with a roughness and a normal of its own |
 | PBR Sheen | ✅ | ✅ |  |
 | PBR Anisotropy | ✅ | ✅ |  |
-| PBR Subsurface / Translucency | ✅ | — |  |
+| PBR Subsurface / Translucency | ✅ | ✅ | `flesh` in any material, and KHR_materials_diffuse_transmission; how thick a thing is comes from the sun's shadow picture, so none is asked for |
 | Material Variants (KHR_materials_variants) | ✅ | ✅ | `Model.wear` for all copies, `Placed.wear` for one, while it runs |
 | PBR Iridescence | ✅ | ✅ | `shimmer` |
 | Grid Material | ✅ | ⚡ | a few lines of WGSL; none ready-made |
@@ -114,9 +114,9 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | Ground Plane | ✅ | ✅ | `Land.flat` |
 | Ground from Heightmap | ✅ | ✅ | `Land`, with levels; from numbers, not from a picture |
 | Thin Instances | ✅ | ✅ | every crowd, culled four planes at a time |
-| Observable Transforms | ✅ | — |  |
-| Transform Hierarchy | ✅ | — |  |
-| Clone Transform Node | ✅ | — |  |
+| Observable Transforms | ✅ | ⚡ | `Tree.moved` lists what moved in the last step; nobody is called |
+| Transform Hierarchy | ✅ | ✅ | `Tree`: turret on tank, lamp on turret; only what moved is worked out |
+| Clone Transform Node | ✅ | ✅ | `Tree.again`, with everything that hangs on it |
 | Cylinder | ✅ | ✅ | `tube` |
 | Plane | ✅ | ✅ | `plane` |
 | Disc / Ring | ✅ | ✅ | `disc`; no part of a circle |
@@ -156,7 +156,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | DDS Cube Skybox | ✅ | — |  |
 | Cubemap Skybox | ✅ | ✅ | `.env`, `.hdr`, or six pictures by `web/sky.js` |
 | HDR Skybox | ✅ | ✅ | the same cube |
-| Ground + Skybox Background | ✅ | — |  |
+| Ground + Skybox Background | ✅ | ✅ | `bob.fading(near, far)` on a disc: shadows fall on it and it has no edge |
 | Fog (Linear / Exp / Exp²) | ✅ | ⚡ | exponential, thinner with height |
 | Environment Rotation | ✅ | ✅ | `around.turn`, set before start() |
 | Environment Skybox Blur | ✅ | ✅ | `around.blur` |
@@ -219,7 +219,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | KHR_animation_pointer | ✅ | ✅ | `Placed.animate`: colour, rough, metal, glow, where pictures lie, visibility |
 | KHR_node_visibility | ✅ | ✅ | `Placed.show`, for each copy |
 | KHR_audio / KHR_audio_emitter | — | — |  |
-| KHR_xmp_json_ld | ✅ | — |  |
+| KHR_xmp_json_ld | ✅ | ✅ | `Tags.about` |
 | EXT_mesh_gpu_instancing | ✅ | ✅ | each copy is an ordinary one |
 | EXT_meshopt_compression | ✅ | ✅ | made plain once, on loading |
 | EXT_texture_webp | ✅ | ✅ |  |
@@ -228,7 +228,7 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | MSFT_lod | — | — |  |
 | MSFT_minecraftMesh | — | — |  |
 | MSFT_audio_emitter | — | — |  |
-| ExtrasAsMetadata | ✅ | — |  |
+| ExtrasAsMetadata | ✅ | ✅ | `Tags.read`: names, places and own properties of every node |
 
 ## Textures
 
@@ -236,11 +236,11 @@ Ahead of Lite already: weather and sky, bounced light, crowds of figures, shapes
 | --- | :-: | :-: | --- |
 | 2D Textures | ✅ | ✅ |  |
 | Cube Textures | ✅ | ⚡ | the surroundings only |
-| Solid Color Textures | ✅ | — |  |
+| Solid Color Textures | ✅ | ✅ | `Picture.plain` |
 | GPU Mipmap Generation | ✅ | ✅ | for every picture that comes as an image |
 | sRGB Handling | ✅ | ✅ | colour pictures by their kind, `Picture.image` |
 | Sampler Configuration | ✅ | ⚡ | near or smooth, and what happens at the edge, as the glTF file says |
-| InvertY Control | ✅ | — |  |
+| InvertY Control | ✅ | ⚡ | `Picture.upended`; not for KTX2 |
 | Procedural Textures | — | — |  |
 | Video Textures | ⚡ | ✅ | `Picture.video` |
 | Dynamic Textures | ✅ | ✅ | `Picture.live` and `game.paint` |

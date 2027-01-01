@@ -93,7 +93,9 @@ priv struct ModelThrough { transmissionFactor: f32 = 0.0, transmissionTexture: O
 @derive(std.Json)
 priv struct ModelThick { thicknessFactor: f32 = 0.0, thicknessTexture: Option<ModelPicture>, attenuationDistance: f32 = 0.0, attenuationColor: Vec<f32> = [] }
 @derive(std.Json)
-priv struct ModelPaintMore { KHR_materials_unlit: Option<ModelUnlit>, KHR_materials_emissive_strength: Option<ModelStrong>, KHR_materials_ior: Option<ModelBend>, KHR_materials_specular: Option<ModelShine>, KHR_materials_transmission: Option<ModelThrough>, KHR_materials_clearcoat: Option<ModelCoat>, KHR_materials_sheen: Option<ModelFuzz>, KHR_materials_anisotropy: Option<ModelGrain>, KHR_materials_iridescence: Option<ModelShimmer>, KHR_materials_pbrSpecularGlossiness: Option<ModelOlder>, KHR_materials_volume: Option<ModelThick>, KHR_materials_dispersion: Option<ModelSpread> }
+priv struct ModelFlesh { diffuseTransmissionFactor: f32 = 0.0, diffuseTransmissionTexture: Option<ModelPicture>, diffuseTransmissionColorFactor: Vec<f32> = [], diffuseTransmissionColorTexture: Option<ModelPicture> }
+@derive(std.Json)
+priv struct ModelPaintMore { KHR_materials_unlit: Option<ModelUnlit>, KHR_materials_emissive_strength: Option<ModelStrong>, KHR_materials_ior: Option<ModelBend>, KHR_materials_specular: Option<ModelShine>, KHR_materials_transmission: Option<ModelThrough>, KHR_materials_clearcoat: Option<ModelCoat>, KHR_materials_sheen: Option<ModelFuzz>, KHR_materials_anisotropy: Option<ModelGrain>, KHR_materials_iridescence: Option<ModelShimmer>, KHR_materials_pbrSpecularGlossiness: Option<ModelOlder>, KHR_materials_volume: Option<ModelThick>, KHR_materials_dispersion: Option<ModelSpread>, KHR_materials_diffuse_transmission: Option<ModelFlesh> }
 @derive(std.Json)
 priv struct ModelPaint { pbrMetallicRoughness: Option<ModelMetal>, normalTexture: Option<ModelPicture>, occlusionTexture: Option<ModelPicture>, emissiveTexture: Option<ModelPicture>, emissiveFactor: Vec<f32> = [], alphaMode: str = "OPAQUE", alphaCutoff: f32 = 0.5, doubleSided: bool = false, extensions: Option<ModelPaintMore>, knobs: bool = false }
 @derive(Copy, std.Json)
@@ -601,6 +603,22 @@ priv fn Model.add_light(mut m: Model, d: ModelFile, i: u64, s: Stand) {
 /// colours for the eye, not measures such as roughness. A material reads it as `texture_2d_array<f32>`, layer 0; its smaller copies are made on arrival.
 pub fn Picture.image(file: str, at: u64, long: u32, colour: bool) -> Picture { Picture { file: file.clone(), format: if colour { "image-srgb" } else { "image" }, size: long, layers: 1, mips: 0, at } }
 
+/// A picture that is one colour all over, for a material that wants one where there is none: nothing is fetched. Each from 0 to 1. `colour` as in Picture.image.
+pub fn Picture.plain(r: f32, g: f32, b: f32, a: f32, colour: bool) -> Picture {
+    let file = "#"
+    for v in [r, g, b, a] {
+        let n = (std.f32.clamp(v, 0.0, 1.0) * 255.0 + 0.5).to_u32().to_u64()
+        file.push("0123456789abcdef"[n / 16..n / 16 + 1])
+        file.push("0123456789abcdef"[n % 16..n % 16 + 1])
+    }
+    Picture { file, format: if colour { "plain-srgb" } else { "plain" }, size: 1, layers: 1, mips: 1, at: 0 }
+}
+/// The same picture with its lowest row on top, for those made for programs that count from below. Only for PNG, JPEG, WebP and AVIF.
+pub fn Picture.upended(move p: Picture) -> Picture requires p.format.starts_with("image") {
+    p.format = if p.format.ends_with("-over") { p.format[0..p.format.len() - 5].clone() } else { "${p.format}-over" }
+    p
+}
+
 /// A picture that moves: a film the browser can play, silent and over and over. It has no smaller copies, so it shimmers from very far.
 pub fn Picture.video(url: str) -> Picture { Picture { file: url.clone(), format: "video", size: 0, layers: 1, mips: 1, at: 0 } }
 /// A picture the page draws itself, wide by tall, black until it does: `game.paint(name, canvas)` whenever it changed, from a canvas, a camera, another page's picture.
@@ -693,7 +711,7 @@ priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
     }
     // what lies over or instead of the plain surface, see layers.blood
     let (kept, set) = ("", "")
-    let more = p.extensions.clone() ?? ModelPaintMore { KHR_materials_unlit: .None, KHR_materials_emissive_strength: .None, KHR_materials_ior: .None, KHR_materials_specular: .None, KHR_materials_transmission: .None, KHR_materials_clearcoat: .None, KHR_materials_sheen: .None, KHR_materials_anisotropy: .None, KHR_materials_iridescence: .None, KHR_materials_pbrSpecularGlossiness: .None, KHR_materials_volume: .None, KHR_materials_dispersion: .None }
+    let more = p.extensions.clone() ?? ModelPaintMore { KHR_materials_unlit: .None, KHR_materials_emissive_strength: .None, KHR_materials_ior: .None, KHR_materials_specular: .None, KHR_materials_transmission: .None, KHR_materials_clearcoat: .None, KHR_materials_sheen: .None, KHR_materials_anisotropy: .None, KHR_materials_iridescence: .None, KHR_materials_pbrSpecularGlossiness: .None, KHR_materials_volume: .None, KHR_materials_dispersion: .None, KHR_materials_diffuse_transmission: .None }
     let through = if more.KHR_materials_transmission is .Some(q) { q.transmissionFactor } else { 0.0f32 }
     let shine: f32 = 0.04
     if more.KHR_materials_ior is .Some(q) { shine = ((q.ior - 1.0) / (q.ior + 1.0)) * ((q.ior - 1.0) / (q.ior + 1.0)) }
@@ -724,6 +742,12 @@ priv fn paint_of(d: ModelFile, p: ModelPaint, url: str, data: u64) -> Paint {
         let (thick, murk) = if more.KHR_materials_volume is .Some(q) { ("${q.thicknessFactor}${if w.look(d, q.thicknessTexture, url, data, false) is .Some(c) { " * $c.g" } else { "" }}", "${triple(q.attenuationColor, 1.0)}, ${q.attenuationDistance}") } else { ("0.0", "1.0, 1.0, 1.0, 0.0") }
         set.push("    through = vec4f($through$some, $bend, $thick, $spread); murk = vec4f($murk);\n")
     }
+    if more.KHR_materials_diffuse_transmission is .Some(q) { if q.diffuseTransmissionFactor > 0.0 {
+        // where the file does not say how thick it is, it means thin sheets such as leaves
+        let far = if more.KHR_materials_volume is .Some(v) { if v.attenuationDistance > 0.0 { v.attenuationDistance } else { 0.1f32 } } else { 0.1f32 }
+        kept.push("var<private> flesh: vec4f;\n")
+        set.push("    let gets = ${q.diffuseTransmissionFactor}${if w.look(d, q.diffuseTransmissionTexture, url, data, false) is .Some(c) { " * $c.a" } else { "" }}; flesh = vec4f(vec3f(${triple(q.diffuseTransmissionColorFactor, 1.0)})${if w.look(d, q.diffuseTransmissionColorTexture, url, data, true) is .Some(c) { " * $c.rgb" } else { "" }} * gets, $far); base = vec4f(base.rgb * (1.0 - gets), base.a);\n")
+    } }
     if more.KHR_materials_clearcoat is .Some(q) { if q.clearcoatFactor > 0.0 {
         kept.push("var<private> coat: vec2f;\nvar<private> coat_n: vec3f;\n")
         set.push("    coat = vec2f(${q.clearcoatFactor}${if w.look(d, q.clearcoatTexture, url, data, false) is .Some(c) { " * $c.r" } else { "" }}, ${q.clearcoatRoughnessFactor}${if w.look(d, q.clearcoatRoughnessTexture, url, data, false) is .Some(c) { " * $c.g" } else { "" }}); coat_n = s.ln;\n")

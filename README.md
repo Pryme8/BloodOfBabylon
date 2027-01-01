@@ -321,6 +321,25 @@ while the page loads. Try `demo/index.html?model=your.glb&light=your.env`; `&mor
 
 **Limits:** one picture for the whole scene, fixed at start(). It throws no shadows: set `scene.sun` for those. A simulated sky goes before it.
 
+## Things that hang on things
+
+```blood
+let t = bob.Tree.new()
+let tank = t.add(.None, bob.Place { at: bob.v3(0.0, 0.5, 0.0) })
+let turret = t.add(.Some(tank), bob.Place { at: bob.v3(0.0, 0.3, 0.0) })
+t.wear(mut s, turret, domes, 0.2, 0.24, 0.12, 0.5)     // show it as a copy in that crowd; wear_kind for things with levels of detail
+t.move_to(tank, place)                                 // the turret goes along
+let other = t.again(mut s, tank)                       // another tank with all that hangs on it
+t.hang(cup, .Some(hand))                               // picked up: it stays where it is and goes with the hand from now on
+t.step(mut s)                                          // once a frame; only what moved is worked out, and `t.moved` says what did
+```
+
+What people wrote beside the shapes in a modelling program is read with `Tags`: where the players begin, which door a key opens. In Blender give an empty a custom property and tick
+"Custom Properties" under Include when exporting; then `tags.with("spawn")` finds it, `tags.list[i].at` says where it stands, and `number`, `text`, `yes` and `numbers` read what it says.
+
+`demo/?lights=toys` shows two such tanks, the second a copy of the first, and beside them wax, jade and leaves: `bob.flesh(0.35)` lets light 35 cm into a thing. On ground made of
+`bob.fading(near, far)` shadows fall as on any other, but it fades into the sky and has no edge.
+
 ## Glass, cut-outs and both sides of a face
 
 ```blood
